@@ -3,15 +3,18 @@
 //!
 //! The work is split in two, as the objectives' G3 asks: [`plan`] resolves the
 //! closure and checks every signature without changing anything, and
-//! [`apply`] (or [`install`], one path at a time) carries a plan out.
+//! [`apply`] carries a plan out.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 use rhizo_core::StorePath;
 use rhizo_core::graph::Graph;
 use rhizo_core::nar;
 use rhizo_core::narinfo::NarInfo;
 pub use rhizo_core::store_root::StoreRoot;
+use rhizo_core::tasks::{self, Task};
 
 use crate::keys::{PublicKey, trusted_signers};
 use crate::{BinaryCache, CacheError};
@@ -101,40 +104,62 @@ pub enum Event<'a> {
     Valid { path: &'a StorePath, nar_size: u64 },
 }
 
-/// Downloads, verifies and installs every path in `plan`, in order.
+/// How many paths [`apply`] downloads and unpacks at once. Beyond a few,
+/// unpacking keeps the CPU busier than the network.
+pub const PARALLEL_DOWNLOADS: usize = 8;
+
+/// Downloads, verifies and installs every path in `plan`. Downloads run in
+/// parallel and in any order, but each path is installed only after the
+/// paths it refers to, so the valid set stays closed at every moment.
 pub fn apply(
     cache: &BinaryCache,
     store: &StoreRoot,
     plan: &Plan,
-    mut on_event: impl FnMut(Event<'_>),
+    on_event: impl FnMut(Event<'_>) + Send,
 ) -> Result<(), CacheError> {
-    for p in &plan.fetch {
-        install(cache, store, p, &mut on_event)?;
+    store.prepare()?;
+    let n = plan.fetch.len();
+    // Tasks 0..n download and n..2n install.
+    let index: BTreeMap<&StorePath, usize> =
+        plan.fetch.iter().enumerate().map(|(i, p)| (&p.info.store_path, i)).collect();
+    let mut jobs: Vec<Task> = vec![Task { after: Vec::new(), kind: 0 }; n];
+    for (i, p) in plan.fetch.iter().enumerate() {
+        let references = p.info.references.iter().filter(|r| **r != p.info.store_path);
+        let after = references.filter_map(|r| index.get(r)).map(|r| n + r).chain([i]).collect();
+        jobs.push(Task { after, kind: 1 });
     }
-    Ok(())
+    let on_event = Mutex::new(on_event);
+    let emit = |e: Event| (on_event.lock().expect("event callback panicked"))(e);
+    let result = tasks::run(&jobs, &[PARALLEL_DOWNLOADS, 1], |t| match t.checked_sub(n) {
+        None => download(cache, store, &plan.fetch[t], emit),
+        Some(i) => install(store, &plan.fetch[i], emit),
+    });
+    if result.is_err() {
+        plan.fetch.iter().try_for_each(|p| discard(store, p))?;
+    }
+    result
 }
 
-/// Downloads, verifies and installs one planned path. Its references must
-/// already be valid.
-pub fn install(
+fn download_dir(store: &StoreRoot, path: &StorePath) -> PathBuf {
+    store.store_dir().join(format!(".rhizo-tmp-{}", path.base_name()))
+}
+
+/// Downloads and verifies one planned path, for [`install`] to put in
+/// place. Does nothing if the path is valid already.
+pub fn download(
     cache: &BinaryCache,
     store: &StoreRoot,
     planned: &Planned,
-    mut on_event: impl FnMut(Event<'_>),
+    on_event: impl Fn(Event<'_>),
 ) -> Result<(), CacheError> {
     let info = &planned.info;
     let path = &info.store_path;
     if store.is_valid(path) {
         return Ok(());
     }
-    store.prepare()?;
     on_event(Event::Fetching { path, file_size: info.file_size });
-    let dest = store.real_path(path);
-    let tmp = store.store_dir().join(format!(".rhizo-tmp-{}", path.base_name()));
+    let tmp = download_dir(store, path);
     nar::remove_tree(&tmp)?;
-    // Left over from an interrupted run: present on disk, never recorded.
-    nar::remove_tree(&dest)?;
-
     let restored = cache.nar(info).and_then(|r| {
         nar::restore(r, &tmp).map_err(|e| match e.kind() {
             // A malformed NAR is bad data, not a local I/O problem.
@@ -155,12 +180,30 @@ pub fn install(
         }),
         Err(e) => Err(e),
     };
-    if let Err(e) = check {
+    if check.is_err() {
         nar::remove_tree(&tmp)?;
-        return Err(e);
     }
-    std::fs::rename(&tmp, &dest)?;
+    check
+}
+
+/// Puts a downloaded path in place and records it as valid. Its references
+/// must be valid already.
+pub fn install(store: &StoreRoot, planned: &Planned, on_event: impl Fn(Event<'_>)) -> Result<(), CacheError> {
+    let info = &planned.info;
+    let path = &info.store_path;
+    if store.is_valid(path) {
+        return Ok(());
+    }
+    let dest = store.real_path(path);
+    // Left over from an interrupted run: present on disk, never recorded.
+    nar::remove_tree(&dest)?;
+    std::fs::rename(download_dir(store, path), &dest)?;
     store.register(info)?;
     on_event(Event::Valid { path, nar_size: info.nar_size });
     Ok(())
+}
+
+/// Removes a download that was never installed.
+pub fn discard(store: &StoreRoot, planned: &Planned) -> Result<(), CacheError> {
+    Ok(nar::remove_tree(&download_dir(store, &planned.info.store_path))?)
 }

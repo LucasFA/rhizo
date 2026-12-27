@@ -22,14 +22,7 @@ pub fn build(o: &Opts) -> Result<ExitCode, String> {
         [f] => f,
         _ => return Err(format!("index: expected at most one flake reference\n\n{USAGE}")),
     };
-    let jobs = match o.value("--jobs") {
-        None => index::default_jobs(),
-        Some(n) => n
-            .parse()
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| format!("index: --jobs must be a positive number, not {n:?}"))?,
-    };
+    let jobs = o.count("--jobs")?.unwrap_or_else(index::default_jobs);
     let result = (|| {
         let flake = host::lock_flake(flake_ref)?;
         let system = system(o)?;

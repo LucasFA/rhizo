@@ -18,6 +18,9 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     if o.args.is_empty() {
         return Err(format!("build: expected an installable\n\n{USAGE}"));
     }
+    // Every build may use all CPUs, so half as many builds as CPUs is plenty.
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let jobs = o.count("--jobs")?.unwrap_or(cpus.div_ceil(2));
     let (cache, keys) = cache_and_keys(o)?;
     let store = StoreRoot::new(root);
     let fail = |e: BuildError| {
@@ -54,7 +57,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     }
 
     // Apply.
-    let applied = realise::apply(&cache, &store, &sandbox, &plan, |ev| print_event(&ev, json));
+    let applied = realise::apply(&cache, &store, &sandbox, &plan, jobs, |ev| print_event(&ev, json));
     if let Err(e) = applied {
         return fail(e);
     }

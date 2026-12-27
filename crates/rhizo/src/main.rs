@@ -55,13 +55,15 @@ commands:
                                       cache (default https://cache.nixos.org) into
                                       DIR/nix/store, checking signatures and NAR hashes;
                                       --dry-run prints the plan without fetching
-  build --store-root=DIR [--dry-run] [--json] [--rebuild] [--cache=URL] [--trusted-key=...]... <installable>...
+  build --store-root=DIR [--dry-run] [--json] [--rebuild] [--jobs=N] [--cache=URL] [--trusted-key=...]... <installable>...
                                       realise installables (`nixpkgs#hello`, a flake
                                       reference, or `/nix/store/…drv^out`) in DIR:
                                       substitute what the cache has, build the rest in
                                       a sandbox. --rebuild builds the targets themselves
                                       and compares their NAR hashes with the cache's.
-                                      Evaluation is delegated to the host's nix.
+                                      --jobs is the number of builds at a time (default
+                                      half the CPUs). Evaluation is delegated to the
+                                      host's nix.
   closure [--json] [--sort=added|size|name] [query options] <installable>...
                                       list the runtime closure with each path's size
                                       and the size it adds (what would leave the
@@ -148,6 +150,15 @@ impl<'a> Opts<'a> {
         self.opts.iter().rev().find(|(n, _)| *n == name).and_then(|(_, v)| *v)
     }
 
+    /// The value of an option that takes a positive number.
+    pub(crate) fn count(&self, name: &str) -> Result<Option<usize>, String> {
+        let Some(v) = self.value(name) else { return Ok(None) };
+        match v.parse() {
+            Ok(n) if n > 0 => Ok(Some(n)),
+            _ => Err(format!("{name} must be a positive number, not {v:?}")),
+        }
+    }
+
     pub(crate) fn values(&self, name: &str) -> Vec<&'a str> {
         self.opts.iter().filter(|(n, _)| *n == name).filter_map(|(_, v)| *v).collect()
     }
@@ -192,7 +203,15 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         ["build", rest @ ..] => {
             let o = Opts::parse(
                 rest,
-                &["--json", "--dry-run", "--rebuild", "--store-root=", "--cache=", "--trusted-key="],
+                &[
+                    "--json",
+                    "--dry-run",
+                    "--rebuild",
+                    "--jobs=",
+                    "--store-root=",
+                    "--cache=",
+                    "--trusted-key=",
+                ],
             )?;
             build::run(&o)
         }

@@ -3,10 +3,11 @@
 //! or must be built, and then doing it.
 //!
 //! [`Planner`] produces a [`Plan`] without changing anything; [`apply`]
-//! carries it out in order. Steps are ordered so that every step's inputs
-//! are valid before it runs.
+//! carries it out, running steps that don't depend on each other at the
+//! same time. Steps are listed after the steps that provide their inputs.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Mutex;
 
 use rhizo_cache::keys::PublicKey;
 use rhizo_cache::substitute::{self, Planned};
@@ -15,6 +16,7 @@ use rhizo_core::derivation::{Derivation, DrvError, DrvHasher};
 use rhizo_core::narinfo::NarInfo;
 use rhizo_core::store::read_drv;
 use rhizo_core::store_root::StoreRoot;
+use rhizo_core::tasks::{self, Task};
 use rhizo_core::{StorePath, nar};
 
 use crate::sandbox::{self, BuildJob, Sandbox};
@@ -224,59 +226,113 @@ pub enum Event<'a> {
     Valid { path: &'a StorePath, nar_size: u64 },
 }
 
-/// Carries out `plan`, step by step.
+/// The tasks that carry out a plan, for [`tasks::run`].
+enum Work<'a> {
+    Download(&'a Planned),
+    Install(&'a Planned),
+    Import(&'a NarInfo),
+    Build(&'a BuildStep),
+}
+
+/// Limits for [`tasks::run`], by [`Task::kind`]: downloads, installs and
+/// imports, builds.
+const DOWNLOAD: usize = 0;
+const STORE: usize = 1;
+const BUILD: usize = 2;
+
+/// Turns the steps into tasks. A step waits for the steps before it that
+/// provide what it needs, and for any that provide the same path.
+fn schedule<'a>(plan: &'a Plan, sandbox: &Sandbox) -> (Vec<Task>, Vec<Work<'a>>) {
+    let (mut jobs, mut work) = (Vec::new(), Vec::new());
+    let mut providers: HashMap<&StorePath, Vec<usize>> = HashMap::new();
+    for step in &plan.steps {
+        let (needs, provides, kind, what): (Vec<&StorePath>, Vec<&StorePath>, _, _) = match step {
+            Step::Substitute(p) => {
+                jobs.push(Task { after: Vec::new(), kind: DOWNLOAD });
+                work.push(Work::Download(p));
+                (p.info.references.iter().collect(), vec![&p.info.store_path], STORE, Work::Install(p))
+            }
+            Step::Import(i) => (i.references.iter().collect(), vec![&i.store_path], STORE, Work::Import(i)),
+            Step::Build(b) => {
+                let shell = sandbox.shell.iter().filter_map(|(p, _)| providers.get_key_value(p));
+                let needs = b.needs.iter().chain(shell.map(|(p, _)| *p)).collect();
+                (needs, b.outputs.values().collect(), BUILD, Work::Build(b))
+            }
+        };
+        let mut after: BTreeSet<usize> =
+            needs.iter().chain(&provides).filter_map(|p| providers.get(p)).flatten().copied().collect();
+        if let Work::Install(_) = what {
+            after.insert(jobs.len() - 1);
+        }
+        provides.into_iter().for_each(|p| providers.entry(p).or_default().push(jobs.len()));
+        jobs.push(Task { after: after.into_iter().collect(), kind });
+        work.push(what);
+    }
+    (jobs, work)
+}
+
+/// Carries out `plan`: downloads in parallel, up to `max_builds` builds at a
+/// time, and everything as soon as what it needs is valid.
 pub fn apply(
     cache: &BinaryCache,
     store: &StoreRoot,
     sandbox: &Sandbox,
     plan: &Plan,
-    mut on_event: impl FnMut(Event<'_>) + Send,
+    max_builds: usize,
+    on_event: impl FnMut(Event<'_>) + Send,
 ) -> Result<(), BuildError> {
     store.prepare()?;
-    for step in &plan.steps {
-        match step {
-            Step::Substitute(p) => substitute::install(cache, store, p, |e| match e {
-                substitute::Event::Fetching { path, file_size } => {
-                    on_event(Event::Fetching { path, file_size })
-                }
-                substitute::Event::Valid { path, nar_size } => on_event(Event::Valid { path, nar_size }),
-            })?,
-            Step::Import(info) => {
-                let path = &info.store_path;
-                if store.is_valid(path) {
-                    continue;
-                }
-                on_event(Event::Importing { path });
-                let dest = store.real_path(path);
-                nar::remove_tree(&dest)?;
-                host::copy_path(info, &dest)?;
-                store.register(info)?;
-                on_event(Event::Valid { path, nar_size: info.nar_size });
+    let (jobs, work) = schedule(plan, sandbox);
+    let on_event = Mutex::new(on_event);
+    let emit = |e: Event| (on_event.lock().expect("event callback panicked"))(e);
+    let fetch_event = |e: substitute::Event| match e {
+        substitute::Event::Fetching { path, file_size } => emit(Event::Fetching { path, file_size }),
+        substitute::Event::Valid { path, nar_size } => emit(Event::Valid { path, nar_size }),
+    };
+    let limits = [substitute::PARALLEL_DOWNLOADS, 1, max_builds.max(1)];
+    let result = tasks::run(&jobs, &limits, |t| match work[t] {
+        Work::Download(p) => Ok(substitute::download(cache, store, p, fetch_event)?),
+        Work::Install(p) => Ok(substitute::install(store, p, fetch_event)?),
+        Work::Import(info) => {
+            let path = &info.store_path;
+            if store.is_valid(path) {
+                return Ok(());
             }
-            Step::Build(b) => {
-                if b.outputs.values().all(|o| store.is_valid(o)) {
-                    continue;
-                }
-                on_event(Event::Building { drv: &b.drv_path });
-                let inputs = store.closure(&b.needs)?;
-                let mut visible = inputs.clone();
-                if let Some((shell, _)) = &sandbox.shell {
-                    visible.extend(store.closure([shell])?);
-                }
-                let job = BuildJob {
-                    drv_path: &b.drv_path,
-                    drv: &b.drv,
-                    outputs: &b.outputs,
-                    inputs: &inputs,
-                    visible: &visible,
-                };
-                let drv = &b.drv_path;
-                let infos = sandbox::build(store, sandbox, &job, |line| on_event(Event::Log { drv, line }))?;
-                for i in &infos {
-                    on_event(Event::Valid { path: &i.store_path, nar_size: i.nar_size });
-                }
-            }
+            emit(Event::Importing { path });
+            let dest = store.real_path(path);
+            nar::remove_tree(&dest)?;
+            host::copy_path(info, &dest)?;
+            store.register(info)?;
+            emit(Event::Valid { path, nar_size: info.nar_size });
+            Ok(())
         }
+        Work::Build(b) => {
+            if b.outputs.values().all(|o| store.is_valid(o)) {
+                return Ok(());
+            }
+            emit(Event::Building { drv: &b.drv_path });
+            let inputs = store.closure(&b.needs)?;
+            let mut visible = inputs.clone();
+            if let Some((shell, _)) = &sandbox.shell {
+                visible.extend(store.closure([shell])?);
+            }
+            let job = BuildJob {
+                drv_path: &b.drv_path,
+                drv: &b.drv,
+                outputs: &b.outputs,
+                inputs: &inputs,
+                visible: &visible,
+            };
+            let drv = &b.drv_path;
+            let infos = sandbox::build(store, sandbox, &job, |line| emit(Event::Log { drv, line }))?;
+            for i in &infos {
+                emit(Event::Valid { path: &i.store_path, nar_size: i.nar_size });
+            }
+            Ok(())
+        }
+    });
+    if result.is_err() {
+        plan.substitutions().try_for_each(|p| substitute::discard(store, p))?;
     }
-    Ok(())
+    result
 }

@@ -18,6 +18,7 @@ pub mod nixbase32;
 pub mod store;
 pub mod store_path;
 pub mod store_root;
+pub mod tasks;
 
 pub use derivation::{Derivation, DrvError, DrvHasher};
 pub use store_path::StorePath;

@@ -68,7 +68,7 @@ fn instantiate(t: &Path, name: &str, expr: &str) -> StorePath {
 fn realise(store: &StoreRoot, sb: &Sandbox, cache: &BinaryCache, drv: &StorePath) -> Result<(), BuildError> {
     let mut planner = Planner::new(cache, &[], store, sb);
     planner.add_target(&Target { drv_path: drv.clone(), outputs: Default::default() })?;
-    realise::apply(cache, store, sb, &planner.finish(), |_| {})
+    realise::apply(cache, store, sb, &planner.finish(), 2, |_| {})
 }
 
 /// Builds `drv` with rhizo and with the host's Nix, and checks that every
@@ -272,6 +272,47 @@ fn fixed_output_hash_is_checked() {
 }
 
 #[test]
+fn independent_builds_overlap() {
+    let Some(sb) = sandbox() else { return };
+    let t = TempDir::new("parallel");
+    // Three leaves that take a while, and a root that needs them all.
+    let drv = instantiate(
+        &t.0,
+        "parallel",
+        r#"let
+          sys = { system = builtins.currentSystem; builder = "/bin/sh"; };
+          leaf = n: derivation (sys // {
+            name = "rhizo-test-parallel-${toString n}";
+            args = [ "-c" "read -t 1 x < /dev/zero; echo ${toString n} > $out" ];
+          });
+        in derivation (sys // {
+          name = "rhizo-test-parallel";
+          leaves = map leaf [ 1 2 3 ];
+          args = [ "-c" "for l in $leaves; do read -r n < $l; echo $n; done > $out" ];
+        })"#,
+    );
+    let store = StoreRoot::new(t.0.join("root"));
+    let cache = empty_cache();
+    let mut planner = Planner::new(&cache, &[], &store, &sb);
+    planner.add_target(&Target { drv_path: drv.clone(), outputs: Default::default() }).unwrap();
+    let plan = planner.finish();
+    let (mut running, mut peak) = (0, 0);
+    realise::apply(&cache, &store, &sb, &plan, 3, |e| match e {
+        realise::Event::Building { drv: d } => {
+            assert!(*d != drv || running == 0, "the root started before its leaves were done");
+            running += 1;
+            peak = peak.max(running);
+        }
+        realise::Event::Valid { path, .. } if path.name().contains("parallel") => running -= 1,
+        _ => {}
+    })
+    .unwrap();
+    assert_eq!(peak, 3);
+    let root = &plan.targets[0].1["out"];
+    assert_eq!(fs::read_to_string(store.real_path(root)).unwrap(), "1\n2\n3\n");
+}
+
+#[test]
 fn failing_builder_reports_its_log() {
     let Some(sb) = sandbox() else { return };
     let t = TempDir::new("fail");
@@ -303,7 +344,7 @@ fn rebuilt_hello_matches_cache_nixos_org() {
     planner.add_target(&target).unwrap();
     let plan = planner.finish();
     assert_eq!(plan.builds().count(), 1);
-    realise::apply(&cache, &store, &sb, &plan, |_| {}).unwrap();
+    realise::apply(&cache, &store, &sb, &plan, 1, |_| {}).unwrap();
     let out = &plan.targets[0].1["out"];
     let theirs = cache.narinfo(out).unwrap().expect("hello in cache.nixos.org");
     assert_eq!(store.info(out).unwrap().nar_hash, theirs.nar_hash);

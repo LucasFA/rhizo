@@ -276,6 +276,8 @@ Open:
       the valid set stays closed under references.
       - Caches: `https://` and `file://`. Compression: zstd, xz or none,
         decoded in pure Rust.
+      - Downloads run 8 at a time (`git`, 87 paths: 4.4 s instead of 10.7 s).
+        Only installing waits for references.
     - Results:
       - `hello` (5 paths, 8.7 MiB) and `python3` (23 paths, 72 MiB in 15 s)
         come from cache.nixos.org and run with *only* the rhizo store
@@ -284,7 +286,6 @@ Open:
         freshly generated keys, and check that tampered NARs and untrusted
         signers are rejected.
   - Open:
-    - Parallel downloads (currently sequential; deprioritized).
     - Writing `.drv` files to the store.
     - A store root at `/nix/store` itself, which needs our own daemon (M7).
       Until then, a store root is a chroot-style directory.
@@ -310,6 +311,10 @@ Open:
     - **`exportReferencesGraph`:** both forms, the files that
       `nix-store --load-db` reads and the `.attrs.json` attributes.
       nixpkgs' `closureInfo` comes out identical to Nix's.
+    - **Concurrency:** steps run as soon as what they need is valid, over a
+      small dependency scheduler (`rhizo-core::tasks`): downloads in
+      parallel, and `--jobs` builds at a time. After a failure nothing new
+      starts, and running builds are waited for.
     - **After the build:** outputs are canonicalized and fixed-output
       hashes checked (sha256, sha512, and the old sha1 and md5). References are found by scanning the
       NAR for hash parts of the declared inputs and outputs. Like Nix, the
@@ -415,7 +420,6 @@ Open:
       evaluation. Showing whether Hydra built a path, from `store-paths.xz`,
       is not done.
     - Builds of derivations that need system features (`kvm`, …).
-    - Concurrent builds.
 - **M3. Surface language MVP (C4).** Type checker and compile-to-derivation;
   package a tool on top of nixpkgs' `stdenv`, exposed as a flake output.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
