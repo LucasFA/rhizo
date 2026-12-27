@@ -1,15 +1,18 @@
-//! Closure queries: `rhizo closure`, `rhizo why` and `rhizo diff`.
+//! Closure queries: `rhizo closure`, `rhizo why` and `rhizo diff`; and
+//! `rhizo rebuilds`, which is about derivations.
 //!
-//! Path metadata comes from `--store-root` if given, then the host store,
+//! For the closure queries, path metadata comes from `--store-root` if given, then the host store,
 //! then the binary cache (unless `--offline`); only narinfos are fetched.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, ExitCode};
 
-use rhizo_build::BuildError;
 use rhizo_build::query::{self, Sources};
+use rhizo_build::{BuildError, host};
 use rhizo_core::StorePath;
+use rhizo_core::drv_graph::DrvGraph;
 use rhizo_core::graph::{self, Graph};
+use rhizo_core::store::read_drv;
 use rhizo_core::store_root::StoreRoot;
 
 use crate::{Opts, USAGE, cache_and_keys, json_str};
@@ -201,6 +204,94 @@ pub fn why(o: &Opts) -> Result<ExitCode, String> {
     })
 }
 
+/// The paths of `g` that `what` names: a store path means itself or the
+/// derivation it is an output of; a name means the derivations with that
+/// package name, or failing that, the paths whose name contains it.
+/// Downloads come last, since `openssl` hardly means openssl's tarball.
+fn named<'g>(g: &'g DrvGraph, what: &str) -> Result<BTreeSet<&'g str>, BuildError> {
+    if what.starts_with('/') {
+        let path = what.split('/').take(4).collect::<Vec<_>>().join("/");
+        StorePath::parse(&path).map_err(|e| BuildError::Usage(e.to_string()))?;
+        return Ok(g.paths().filter(|p| *p == path || g.outputs(p).contains(&path)).collect());
+    }
+    let named: Vec<(&str, &str)> = g.paths().map(|p| (p, drv_name(p))).collect();
+    let pick = |keep: &dyn Fn(&str, &str) -> bool| -> BTreeSet<&'g str> {
+        named.iter().filter(|(p, n)| keep(p, n)).map(|(p, _)| *p).collect()
+    };
+    let exact = |n: &str| graph::parse_name(n).0 == what;
+    let built = |p: &str| p.ends_with(".drv") && !g.is_fixed(p);
+    let choices = [
+        pick(&|p, n| exact(n) && built(p)),
+        pick(&|_, n| exact(n)),
+        pick(&|p, n| n.contains(what) && built(p)),
+        pick(&|_, n| n.contains(what)),
+    ];
+    Ok(choices.into_iter().find(|c| !c.is_empty()).unwrap_or_default())
+}
+
+/// The name in a store path, without the hash and `.drv`.
+fn drv_name(path: &str) -> &str {
+    let name = path.split_once('-').map_or(path, |(_, n)| n);
+    name.strip_suffix(".drv").unwrap_or(name)
+}
+
+/// `rhizo rebuilds <installable>... <target>`: the derivations in the build
+/// closure of the installables that have to be built again if `target` changes.
+pub fn rebuilds(o: &Opts) -> Result<ExitCode, String> {
+    let [ref installables @ .., target] = o.args[..] else {
+        return Err(format!("rebuilds: expected installables and a path or package name\n\n{USAGE}"));
+    };
+    if installables.is_empty() {
+        return Err(format!("rebuilds: expected an installable before {target:?}\n\n{USAGE}"));
+    }
+    let json = o.has("--json");
+    let result = (|| {
+        let roots = installables
+            .iter()
+            .map(|i| Ok(host::resolve(i)?.drv_path.to_string()))
+            .collect::<Result<Vec<_>, BuildError>>()?;
+        let g = DrvGraph::load(roots, read_drv)?;
+        let changed = named(&g, target)?;
+        if changed.is_empty() {
+            if json {
+                outln!(r#"{{"target":{},"found":false}}"#, json_str(target));
+            } else {
+                outln!("nothing matching {target:?} is used to build {}", installables.join(", "));
+            }
+            return Ok(ExitCode::from(1));
+        }
+        let rebuilds = g.rebuilds(&changed);
+        let depth = rebuilds.iter().map(|r| r.depth).max().unwrap_or(0);
+        if json {
+            for r in &rebuilds {
+                let (drv, because) = (json_str(r.drv), json_str(r.because));
+                outln!(r#"{{"drv":{drv},"because":{because},"depth":{}}}"#, r.depth);
+            }
+            let changed: Vec<String> = changed.iter().map(|p| json_str(p)).collect();
+            outln!(
+                r#"{{"summary":{{"target":{},"changed":[{}],"rebuilds":{},"derivations":{},"depth":{depth}}}}}"#,
+                json_str(target),
+                changed.join(","),
+                rebuilds.len(),
+                g.len()
+            );
+        } else {
+            outln!("if this changes:");
+            changed.iter().for_each(|p| outln!("  {p}"));
+            outln!(
+                "{} of {} derivations rebuild, at least {depth} of them one after another",
+                rebuilds.len(),
+                g.len()
+            );
+            for r in &rebuilds {
+                outln!("{:>4}  {}  (uses {})", r.depth, drv_name(r.drv), drv_name(r.because));
+            }
+        }
+        Ok(ExitCode::SUCCESS)
+    })();
+    result.or_else(|e| fail(e, json))
+}
+
 /// `rhizo diff <before> <after>`: how two closures differ, by package name.
 pub fn diff(o: &Opts) -> Result<ExitCode, String> {
     let [before, after] = o.args[..] else {
@@ -221,14 +312,12 @@ pub fn diff(o: &Opts) -> Result<ExitCode, String> {
         warn_missing(&ga, json);
         let changes = graph::diff(&b, &a);
         let (sb, sa): (u64, u64) = (b.values().sum(), a.values().sum());
-        let versions = |v: &std::collections::BTreeSet<String>| {
+        let versions = |v: &BTreeSet<String>| {
             v.iter().map(|s| if s.is_empty() { "∅" } else { s.as_str() }).collect::<Vec<_>>().join(", ")
         };
         if json {
             for c in &changes {
-                let vs = |v: &std::collections::BTreeSet<String>| {
-                    v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",")
-                };
+                let vs = |v: &BTreeSet<String>| v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
                 outln!(
                     r#"{{"name":{},"kind":"{}","before":[{}],"after":[{}],"sizeBefore":{},"sizeAfter":{}}}"#,
                     json_str(&c.name),

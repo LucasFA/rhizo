@@ -3,12 +3,14 @@
 //!
 //! `RHIZO_PARITY_NIXPKGS=0` skips the tests that evaluate nixpkgs.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rhizo_core::store::Checker;
+use rhizo_core::drv_graph::DrvGraph;
+use rhizo_core::store::{Checker, read_drv};
 use rhizo_core::{hash, nar, nixbase32, store_path};
 
 fn nix(args: &[&str]) -> Option<Vec<u8>> {
@@ -352,4 +354,56 @@ fn flake_lock_inputs_match_nix() {
         tree(&lock, &lock.root).dump(),
         Json::Object([("inputs".to_owned(), archive.get("inputs").unwrap().clone())].into()).dump()
     );
+}
+
+/// Changes one derivation or source at a time and compares the derivations
+/// predicted to rebuild with those whose output paths really changed.
+#[test]
+fn rebuilds_match_what_nix_changes() {
+    if !have_nix() {
+        return;
+    }
+    let t = TempDir::new("rebuilds");
+    let file = t.0.join("graph.nix");
+    let expr = r#"{ changed ? "" }: let
+      salt = name: if name == changed then "changed" else "";
+      drv = name: inputs: extra: derivation ({
+        name = "rhizo-test-${name}"; system = builtins.currentSystem; builder = "/bin/sh";
+        inherit inputs; salt = salt name;
+      } // extra);
+      src = builtins.toFile "rhizo-test-src" "source ${salt "src"}";
+      curl = drv "curl" [ src ] { };
+      tarball = drv "tarball" [ curl ] {
+        outputHashMode = "flat"; outputHashAlgo = "sha256";
+        outputHash = builtins.hashString "sha256" (salt "tarball");
+      };
+      lib = drv "lib" [ tarball ] { outputs = [ "out" "dev" ]; };
+      tool = drv "tool" [ curl lib.dev ] { };
+      other = drv "other" [ src ] { };
+      app = drv "app" [ lib tool other ] { };
+    in app"#;
+    fs::write(&file, expr).unwrap();
+    let load = |changed: &str| {
+        let root =
+            nix_str(&["nix-instantiate", file.to_str().unwrap(), "--argstr", "changed", changed]).unwrap();
+        DrvGraph::load([root], read_drv).unwrap()
+    };
+    let name = |p: &str| p.split_once("rhizo-test-").unwrap().1.trim_end_matches(".drv").to_owned();
+    let outputs = |g: &DrvGraph| -> BTreeMap<String, Vec<String>> {
+        g.paths().filter(|p| p.ends_with(".drv")).map(|p| (name(p), g.outputs(p).to_vec())).collect()
+    };
+    let before = load("");
+    let outputs_before = outputs(&before);
+    assert_eq!(outputs_before.len(), 6);
+    for changed in ["src", "curl", "tarball", "lib", "tool", "other", "app"] {
+        let paths = before.paths().filter(|p| name(p) == changed).collect();
+        let mut predicted: BTreeSet<String> = before.rebuilds(&paths).iter().map(|r| name(r.drv)).collect();
+        if changed != "src" {
+            predicted.insert(changed.to_owned());
+        }
+        let after = outputs(&load(changed));
+        let actual: BTreeSet<String> =
+            after.into_iter().filter(|(n, outs)| outputs_before[n] != *outs).map(|(n, _)| n).collect();
+        assert_eq!(predicted, actual, "changing {changed}");
+    }
 }

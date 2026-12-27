@@ -61,6 +61,16 @@ added    gdbm                              1.26-lib             +452.6 KiB
 "Added" is what would leave the closure without that path: python3 is 153.5
 MiB of git's closure.
 
+`rhizo rebuilds` answers the same kind of question about building: what has to
+be built again if something changes.
+
+```console
+$ rhizo rebuilds nixpkgs#git zlib | sed -n 5,7p
+473 of 1252 derivations rebuild, at least 93 of them one after another
+   1  python-3.14.6  (uses zlib-1.4)
+   2  glibc-2.44  (uses python-3.14.6)
+```
+
 `rhizo index` evaluates every package of a flake once (nixpkgs takes about 4
 minutes) and keeps the output paths. After that, lookups evaluate nothing, and neither do
 `closure`, `why` and `diff`:

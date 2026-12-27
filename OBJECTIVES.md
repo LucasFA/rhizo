@@ -394,9 +394,19 @@ Open:
       flake, and a sample of nixpkgs.
     - **Not needed after all:** `packages.json.br` and `store-paths.xz` don't
       map attributes to paths.
+  - Done: `rhizo rebuilds <installable>... <path-or-name>` (G7), "what
+    rebuilds if Y changes", over the derivation graph
+    (`rhizo-core::drv_graph`).
+    - It lists the derivations to build again in build order, each with the
+      input that causes it and its depth: how many builds must come one
+      after another before it.
+    - A change stops at fixed outputs: a tarball stays the same when the
+      `curl` that downloads it changes.
+    - **Checked against Nix:** the test changes each node of a small graph in
+      turn and compares output paths. In nixpkgs, overriding `zlib` with an
+      overlay changes 431 of the 1,252 derivations behind `git`, and exactly
+      those 431 are predicted.
   - Open:
-    - "What rebuilds if Y changes" (needs the derivation graph, not the
-      reference graph).
     - Index: sets that nixpkgs marks in no way (`pypy3Packages`,
       `linuxPackages_6_18`, `coqPackages_9_1`) are not in it and still need
       evaluation. Showing whether Hydra built a path, from `store-paths.xz`,

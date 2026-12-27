@@ -77,6 +77,10 @@ commands:
                                       cache), --cache=URL, --trusted-key=NAME:KEY;
                                       metadata comes from DIR, the host store, then
                                       the cache; nothing but narinfos is downloaded
+  rebuilds [--json] <installable>... <path-or-name>
+                                      list the derivations that build again if the path
+                                      (or package name) changes, among those needed to
+                                      build the installables; exit 1 if it isn't used
   index [--json] [--refresh] [--system=SYSTEM] [--jobs=N] [<flake>]
                                       evaluate every package of a flake (default
                                       nixpkgs) once and keep its output paths, so that
@@ -199,6 +203,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         ["lookup", rest @ ..] => index::lookup(&Opts::parse(rest, &["--json", "--system="])?),
         ["closure", rest @ ..] => query::closure(&Opts::parse(rest, query::OPTIONS)?),
         ["why", rest @ ..] => query::why(&Opts::parse(rest, query::OPTIONS)?),
+        ["rebuilds", rest @ ..] => query::rebuilds(&Opts::parse(rest, &["--json"])?),
         ["diff", rest @ ..] => query::diff(&Opts::parse(rest, query::OPTIONS)?),
         ["substitute", rest @ ..] => {
             let o =
