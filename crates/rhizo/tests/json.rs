@@ -1,0 +1,252 @@
+//! Runs every command with `--json` and checks each line it prints against
+//! `rhizo schema`. Tests skip (and say so) without `nix` or `bwrap`.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use rhizo_core::json::{self, Json};
+
+const RHIZO: &str = env!("CARGO_BIN_EXE_rhizo");
+
+fn run(args: &[&str]) -> String {
+    let out = Command::new(args[0]).args(&args[1..]).output().expect("spawn");
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// Checks `v` against the parts of JSON Schema that the schema uses.
+/// Another keyword is a panic, so that nothing in the schema is ignored.
+fn validate(root: &Json, schema: &Json, v: &Json) -> Result<(), String> {
+    let of_type = |t: &Json| match (t.as_str().expect("a type name"), v) {
+        ("string", Json::String(_)) | ("boolean", Json::Bool(_)) | ("null", Json::Null) => true,
+        ("array", Json::Array(_)) | ("object", Json::Object(_)) => true,
+        ("integer", Json::Number(n)) => n.parse::<i64>().is_ok(),
+        _ => false,
+    };
+    for (keyword, k) in schema.as_object().expect("a schema object") {
+        let ok = match keyword.as_str() {
+            "description" => true,
+            "$ref" => {
+                let name = k.as_str().and_then(|r| r.strip_prefix("#/$defs/")).expect("a local $ref");
+                validate(root, definition(root, name), v)?;
+                true
+            }
+            "const" => k == v,
+            "enum" => k.as_array().unwrap().contains(v),
+            "type" => k.as_array().map_or_else(|| of_type(k), |ts| ts.iter().any(of_type)),
+            "required" => k.as_array().unwrap().iter().all(|k| v.get(k.as_str().unwrap()).is_some()),
+            "items" => {
+                v.as_array().into_iter().flatten().try_for_each(|x| validate(root, k, x))?;
+                true
+            }
+            "properties" => {
+                for (name, s) in k.as_object().unwrap() {
+                    if let Some(x) = v.get(name) {
+                        validate(root, s, x).map_err(|e| format!("{name}: {e}"))?;
+                    }
+                }
+                true
+            }
+            "additionalProperties" => {
+                let known = schema.get("properties");
+                for (name, x) in v.as_object().into_iter().flatten() {
+                    match k {
+                        _ if known.is_some_and(|p| p.get(name).is_some()) => {}
+                        Json::Bool(false) => return Err(format!("unexpected property {name}")),
+                        s => validate(root, s, x).map_err(|e| format!("{name}: {e}"))?,
+                    }
+                }
+                true
+            }
+            other => panic!("the validator doesn't know {other}"),
+        };
+        if !ok {
+            return Err(format!("{} is not {keyword} {}", v.dump(), k.dump()));
+        }
+    }
+    Ok(())
+}
+
+fn definition<'a>(root: &'a Json, name: &str) -> &'a Json {
+    root.get("$defs").and_then(|d| d.get(name)).unwrap_or_else(|| panic!("no definition of {name}"))
+}
+
+struct Checker {
+    schema: Json,
+    dir: PathBuf,
+    /// The kinds of lines printed so far.
+    seen: RefCell<BTreeSet<String>>,
+}
+
+impl Checker {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rhizo-json-{tag}-{}", std::process::id()));
+        rhizo_core::nar::remove_tree(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let schema = json::parse(&run(&[RHIZO, "schema"])).unwrap();
+        Self { schema, dir, seen: RefCell::default() }
+    }
+
+    /// The kinds of lines that `command` can print, by definition name.
+    fn kinds(&self, command: &str) -> Vec<&str> {
+        let lines = self.schema.get("commands").and_then(|c| c.get(command)?.get("oneOf")?.as_array());
+        let lines = lines.unwrap_or_else(|| panic!("{command} is not in the schema"));
+        lines.iter().map(|r| r.get("$ref").unwrap().as_str().unwrap().rsplit('/').next().unwrap()).collect()
+    }
+
+    /// Runs `rhizo <command> --json <args>`, checks the exit code, and checks
+    /// that every line is exactly one of the kinds the command can print.
+    fn check(&self, command: &str, args: &[&str], code: i32) -> Vec<Json> {
+        let out = Command::new(RHIZO)
+            .args(command.split(' '))
+            .arg("--json")
+            .args(args)
+            .env("XDG_CACHE_HOME", self.dir.join("cache"))
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let context = format!("{command} {args:?}:\n{text}{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(code), "{context}");
+        assert!(!text.is_empty(), "{context}");
+        let mut lines = Vec::new();
+        for line in text.lines() {
+            let v = json::parse(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            let results: Vec<_> = self
+                .kinds(command)
+                .into_iter()
+                .map(|k| (k, validate(&self.schema, definition(&self.schema, k), &v)))
+                .collect();
+            let matching: Vec<&str> = results.iter().filter(|(_, r)| r.is_ok()).map(|(k, _)| *k).collect();
+            assert_eq!(matching.len(), 1, "{line}\n{results:#?}\n{context}");
+            self.seen.borrow_mut().insert(format!("{command}: {}", matching[0]));
+            lines.push(v);
+        }
+        lines
+    }
+
+    fn write(&self, name: &str, text: &str) -> String {
+        let file = self.dir.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+        file.to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for Checker {
+    fn drop(&mut self) {
+        let _ = rhizo_core::nar::remove_tree(&self.dir);
+    }
+}
+
+fn code(lines: &[Json]) -> &str {
+    lines.last().and_then(|l| l.get("error")?.get("code")?.as_str()).unwrap_or("")
+}
+
+#[test]
+fn offline_commands_match_the_schema() {
+    let c = Checker::new("offline");
+    let file = c.write("a file", "text");
+    assert_eq!(c.check("nar hash", &[&file, &file], 0).len(), 2);
+    assert_eq!(code(&c.check("nar hash", &["/nonexistent"], 2)), "cli.input");
+    let lock = c.write(
+        "flake.lock",
+        r#"{"nodes": {
+          "a": {"inputs": {"c": ["b"], "gone": []}, "locked": {"lastModified": 1, "narHash":
+            "sha256-9v7b6pvlx1WyNgmmyRbquy/NZUev21epOQBK3x6jFUM=", "owner": "o", "repo": "r", "rev": "1", "type": "github"}},
+          "b": {"flake": false, "locked": {"owner": "o", "repo": "r", "rev": "2", "type": "github"}},
+          "root": {"inputs": {"a": "a", "b": "b"}}
+        }, "root": "root", "version": 7}"#,
+    );
+    let lines = c.check("flake inputs", &[&lock], 0);
+    let duplicates = lines.last().unwrap().get("summary").and_then(|s| s.get("duplicates")?.as_array());
+    assert_eq!(duplicates.map(<[Json]>::len), Some(1));
+    c.check("flake inputs", &[&file], 2);
+    // Usage errors are JSON too, without the usage text.
+    let e = c.check("closure", &["--no-such-option"], 2);
+    assert_eq!(code(&e), "cli.input");
+    assert!(!e[0].dump().contains("commands:"));
+}
+
+#[test]
+fn every_kind_of_line_matches_the_schema() {
+    if !Command::new("nix").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return eprintln!("skipping: nix not found");
+    }
+    if std::env::var_os("RHIZO_BWRAP").is_none() && Command::new("bwrap").arg("--version").output().is_err() {
+        return eprintln!("skipping: bwrap not found");
+    }
+    let c = Checker::new("all");
+    let system = run(&["nix", "config", "show", "system"]);
+    let flake = r#"{ outputs = _: let
+      drv = name: script: extra: derivation ({
+        inherit name; system = "SYSTEM"; builder = "/bin/sh"; args = [ "-c" script ];
+      } // extra);
+      dep = drv "rhizo-json-dep-1" "echo dep > $out" { };
+      old = drv "rhizo-json-dep-2" "echo old > $out" { };
+      app = d: drv "rhizo-json-app" "echo building; echo ${d} > $out" { };
+    in { packages.SYSTEM = {
+      inherit dep; app = app dep; before = app old;
+      fails = drv "rhizo-json-fails" "exit 1" { };
+      refused = dep // { drvPath = throw "no"; };
+      aborts = dep // { drvPath = abort "no"; };
+    }; }; }"#;
+    c.write("flake/flake.nix", &flake.replace("SYSTEM", &system));
+    let flake = format!("path:{}", c.dir.join("flake").display());
+    let (app, before) = (&*format!("{flake}#app"), &*format!("{flake}#before"));
+
+    let drv = run(&["nix", "eval", "--raw", &format!("{app}.drvPath")]);
+    c.check("drv check", &["--closure", &drv], 0);
+    c.check("drv check", &["/nonexistent.drv"], 1);
+    c.check("rebuilds", &[app, "rhizo-json-dep"], 0);
+    c.check("rebuilds", &[app, "nothing-like-this"], 1);
+
+    let root = format!("--store-root={}", c.dir.join("root").display());
+    let nowhere = "--cache=file:///nonexistent-rhizo-test-cache";
+    c.check("build", &[&root, nowhere, "--dry-run", app], 0);
+    c.check("build", &[&root, nowhere, app, before], 0);
+    assert_eq!(code(&c.check("build", &[&root, nowhere, &format!("{flake}#fails")], 1)), "build.failed");
+    c.check("closure", &[&root, "--offline", app], 0);
+    c.check("why", &[&root, "--offline", app, "rhizo-json-dep"], 0);
+    c.check("why", &[&root, "--offline", app, "nothing-like-this"], 1);
+    c.check("diff", &[&root, "--offline", before, app], 0);
+
+    assert_eq!(code(&c.check("lookup", &[&flake, "app"], 1)), "index.missing");
+    c.check("index", &["--jobs=1", &flake], 0);
+    c.check("index", &[&flake], 0);
+    let found = c.check("lookup", &[&flake, "app"], 0);
+    let path = found[0].get("outputs").and_then(|o| o.get("out")?.as_str()).unwrap();
+    c.check("lookup", &[&flake, "refused", "aborts", "nosuch", path], 1);
+
+    // A signed cache with one path, for `substitute`, and for `build` to
+    // substitute from.
+    let key = c.write("key", &run(&["nix", "key", "generate-secret", "--key-name", "rhizo-json-1"]));
+    let public = Command::new("nix")
+        .args(["key", "convert-secret-to-public"])
+        .stdin(fs::File::open(&key).unwrap())
+        .output()
+        .unwrap();
+    let public = String::from_utf8(public.stdout).unwrap();
+    let dep = run(&["nix", "build", "--no-link", "--print-out-paths", &format!("{flake}#dep")]);
+    let cache = format!("file://{}", c.dir.join("nix-cache").display());
+    run(&["nix", "copy", "--to", &format!("{cache}?secret-key={key}"), &dep]);
+    let from = [format!("--cache={cache}"), format!("--trusted-key={}", public.trim())];
+    let root = |n: &str| format!("--store-root={}", c.dir.join(n).display());
+    c.check("substitute", &[&root("s"), &from[0], &from[1], &dep], 0);
+    c.check("build", &[&root("b"), &from[0], &from[1], app], 0);
+    assert_eq!(code(&c.check("substitute", &[&root("s"), &from[0], path], 1)), "cache.not-found");
+
+    // Together, that was every kind of line but the ones tested offline.
+    let seen = c.seen.borrow();
+    for command in c.schema.get("commands").unwrap().as_object().unwrap().keys() {
+        if ["nar hash", "flake inputs"].contains(&command.as_str()) {
+            continue;
+        }
+        for kind in c.kinds(command) {
+            let line = format!("{command}: {kind}");
+            assert!(kind == "error" || seen.contains(&line), "no test prints {line}");
+        }
+    }
+}

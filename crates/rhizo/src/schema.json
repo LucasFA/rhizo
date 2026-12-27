@@ -1,0 +1,454 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rhizo --json output",
+  "description": "With --json, every command prints one JSON object per line. `commands` gives the lines that each command can print. `version` goes up when a line changes incompatibly. A later rhizo with the same version may add properties and kinds of lines, so ignore what you don't know.",
+  "version": 1,
+  "commands": {
+    "nar hash": {"oneOf": [{"$ref": "#/$defs/narHash"}, {"$ref": "#/$defs/error"}]},
+    "drv check": {
+      "oneOf": [
+        {"$ref": "#/$defs/drvCheck"}, {"$ref": "#/$defs/drvCheckError"}, {"$ref": "#/$defs/drvCheckSummary"},
+        {"$ref": "#/$defs/error"}
+      ]
+    },
+    "substitute": {
+      "oneOf": [
+        {"$ref": "#/$defs/substitutePlan"}, {"$ref": "#/$defs/fetching"}, {"$ref": "#/$defs/valid"},
+        {"$ref": "#/$defs/substituteDone"}, {"$ref": "#/$defs/error"}
+      ]
+    },
+    "build": {
+      "oneOf": [
+        {"$ref": "#/$defs/buildPlan"}, {"$ref": "#/$defs/fetching"}, {"$ref": "#/$defs/importing"},
+        {"$ref": "#/$defs/building"}, {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/valid"},
+        {"$ref": "#/$defs/buildResult"}, {"$ref": "#/$defs/error"}
+      ]
+    },
+    "closure": {
+      "oneOf": [{"$ref": "#/$defs/closurePath"}, {"$ref": "#/$defs/closureSummary"}, {"$ref": "#/$defs/error"}]
+    },
+    "why": {"oneOf": [{"$ref": "#/$defs/whyFound"}, {"$ref": "#/$defs/whyNotFound"}, {"$ref": "#/$defs/error"}]},
+    "rebuilds": {
+      "oneOf": [
+        {"$ref": "#/$defs/rebuild"}, {"$ref": "#/$defs/rebuildsSummary"}, {"$ref": "#/$defs/rebuildsNotFound"},
+        {"$ref": "#/$defs/error"}
+      ]
+    },
+    "diff": {"oneOf": [{"$ref": "#/$defs/diffName"}, {"$ref": "#/$defs/diffSummary"}, {"$ref": "#/$defs/error"}]},
+    "index": {
+      "oneOf": [
+        {"$ref": "#/$defs/indexListed"}, {"$ref": "#/$defs/indexEvaluated"}, {"$ref": "#/$defs/index"},
+        {"$ref": "#/$defs/error"}
+      ]
+    },
+    "lookup": {
+      "oneOf": [
+        {"$ref": "#/$defs/lookupPackage"}, {"$ref": "#/$defs/lookupNone"}, {"$ref": "#/$defs/lookupFailed"},
+        {"$ref": "#/$defs/lookupPath"}, {"$ref": "#/$defs/error"}
+      ]
+    },
+    "flake inputs": {
+      "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
+    }
+  },
+  "$defs": {
+    "storePath": {"description": "/nix/store/<hash>-<name>", "type": "string"},
+    "errorInfo": {
+      "type": "object",
+      "properties": {
+        "code": {"description": "Stable; look at this, not at the message.", "type": "string"},
+        "message": {"type": "string"}
+      },
+      "required": ["code", "message"], "additionalProperties": false
+    },
+    "error": {
+      "description": "The command failed. This is the last line.",
+      "type": "object",
+      "properties": {"error": {"$ref": "#/$defs/errorInfo"}},
+      "required": ["error"], "additionalProperties": false
+    },
+    "narHash": {
+      "type": "object",
+      "properties": {"path": {"type": "string"}, "narHash": {"type": "string"}, "narSize": {"type": "integer"}},
+      "required": ["path", "narHash", "narSize"], "additionalProperties": false
+    },
+    "drvCheck": {
+      "description": "Recorded against computed paths of one derivation. `ok` is true if everything agrees.",
+      "type": "object",
+      "properties": {
+        "drv": {"type": "string"}, "ok": {"type": "boolean"},
+        "roundtrip": {"description": "Printing the parsed derivation gives the same bytes.", "type": "boolean"},
+        "computedDrvPath": {"type": "string"},
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {"recorded": {"type": "string"}, "computed": {"type": "string"}},
+            "required": ["recorded", "computed"], "additionalProperties": false
+          }
+        }
+      },
+      "required": ["drv", "ok", "roundtrip", "computedDrvPath", "outputs"],
+      "additionalProperties": false
+    },
+    "drvCheckError": {
+      "type": "object",
+      "properties": {"drv": {"type": "string"}, "ok": {"const": false}, "error": {"$ref": "#/$defs/errorInfo"}},
+      "required": ["drv", "ok", "error"], "additionalProperties": false
+    },
+    "drvCheckSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {"ok": {"type": "integer"}, "mismatch": {"type": "integer"}, "error": {"type": "integer"}},
+          "required": ["ok", "mismatch", "error"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
+    "substitutePlan": {
+      "description": "What will be done; the only line with --dry-run.",
+      "type": "object",
+      "properties": {
+        "plan": {
+          "type": "object",
+          "properties": {
+            "fetch": {
+              "description": "Each path after the paths it refers to.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {"$ref": "#/$defs/storePath"}, "narSize": {"type": "integer"},
+                  "fileSize": {"type": ["integer", "null"]},
+                  "signers": {"type": "array", "items": {"type": "string"}}
+                },
+                "required": ["path", "narSize", "fileSize", "signers"],
+                "additionalProperties": false
+              }
+            },
+            "present": {"type": "array", "items": {"$ref": "#/$defs/storePath"}},
+            "downloadSize": {"type": ["integer", "null"]}, "narSize": {"type": "integer"}
+          },
+          "required": ["fetch", "present", "downloadSize", "narSize"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["plan"], "additionalProperties": false
+    },
+    "substituteDone": {
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "object", "properties": {"fetched": {"type": "integer"}}, "required": ["fetched"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["done"], "additionalProperties": false
+    },
+    "buildPlan": {
+      "description": "What will be done; the only line with --dry-run.",
+      "type": "object",
+      "properties": {
+        "plan": {
+          "type": "object",
+          "properties": {
+            "substitute": {"type": "array", "items": {"$ref": "#/$defs/storePath"}},
+            "import": {
+              "description": "Copied from the host's /nix/store.",
+              "type": "array", "items": {"$ref": "#/$defs/storePath"}
+            },
+            "build": {"description": "Derivations.", "type": "array", "items": {"type": "string"}},
+            "downloadSize": {"type": ["integer", "null"]},
+            "sandbox": {
+              "type": "object",
+              "properties": {"tool": {"type": "string"}, "binSh": {"type": ["string", "null"]}},
+              "required": ["tool", "binSh"], "additionalProperties": false
+            }
+          },
+          "required": ["substitute", "import", "build", "downloadSize", "sandbox"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["plan"], "additionalProperties": false
+    },
+    "fetching": {
+      "type": "object",
+      "properties": {
+        "event": {"const": "fetching"}, "path": {"$ref": "#/$defs/storePath"},
+        "fileSize": {"type": ["integer", "null"]}
+      },
+      "required": ["event", "path", "fileSize"], "additionalProperties": false
+    },
+    "importing": {
+      "type": "object",
+      "properties": {"event": {"const": "importing"}, "path": {"$ref": "#/$defs/storePath"}},
+      "required": ["event", "path"], "additionalProperties": false
+    },
+    "building": {
+      "type": "object",
+      "properties": {"event": {"const": "building"}, "drv": {"type": "string"}},
+      "required": ["event", "drv"], "additionalProperties": false
+    },
+    "log": {
+      "description": "A line of the builder's output.", "type": "object",
+      "properties": {"event": {"const": "log"}, "drv": {"type": "string"}, "line": {"type": "string"}},
+      "required": ["event", "drv", "line"], "additionalProperties": false
+    },
+    "valid": {
+      "description": "The path is complete, and so is its closure.",
+      "type": "object",
+      "properties": {
+        "event": {"const": "valid"}, "path": {"$ref": "#/$defs/storePath"}, "narSize": {"type": "integer"}
+      },
+      "required": ["event", "path", "narSize"], "additionalProperties": false
+    },
+    "buildResult": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "type": "object",
+          "properties": {
+            "drv": {"type": "string"}, "output": {"type": "string"}, "path": {"$ref": "#/$defs/storePath"},
+            "narHash": {"type": "string"},
+            "matchesCache": {
+              "description": "With --rebuild: whether the cache has the same contents, or null if it doesn't have the path.",
+              "type": ["boolean", "null"]
+            }
+          },
+          "required": ["drv", "output", "path", "narHash", "matchesCache"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["result"], "additionalProperties": false
+    },
+    "closurePath": {
+      "type": "object",
+      "properties": {
+        "path": {"$ref": "#/$defs/storePath"}, "narSize": {"type": "integer"},
+        "addedSize": {"description": "What would leave the closure without this path.", "type": "integer"},
+        "source": {"description": "Who knew about the path.", "enum": ["store-root", "host", "cache", "none"]}
+      },
+      "required": ["path", "narSize", "addedSize", "source"],
+      "additionalProperties": false
+    },
+    "closureSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "paths": {"type": "integer"}, "narSize": {"type": "integer"},
+            "missing": {
+              "description": "Paths that no source knows. The closure is incomplete if there are any.",
+              "type": "array", "items": {"$ref": "#/$defs/storePath"}
+            }
+          },
+          "required": ["paths", "narSize", "missing"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
+    "whyFound": {
+      "type": "object",
+      "properties": {
+        "target": {"type": "string"}, "found": {"const": true}, "path": {"$ref": "#/$defs/storePath"},
+        "chain": {
+          "description": "From the installable to the path.",
+          "type": "array", "items": {"$ref": "#/$defs/storePath"}
+        },
+        "referrers": {"type": "array", "items": {"$ref": "#/$defs/storePath"}}
+      },
+      "required": ["target", "found", "path", "chain", "referrers"],
+      "additionalProperties": false
+    },
+    "whyNotFound": {
+      "type": "object",
+      "properties": {
+        "target": {"type": "string"}, "found": {"const": false},
+        "missing": {"type": "array", "items": {"$ref": "#/$defs/storePath"}}
+      },
+      "required": ["target", "found", "missing"], "additionalProperties": false
+    },
+    "diffName": {
+      "description": "A package name whose paths differ.",
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "kind": {"enum": ["added", "removed", "changed", "rebuilt"]},
+        "before": {"description": "Versions.", "type": "array", "items": {"type": "string"}},
+        "after": {"type": "array", "items": {"type": "string"}},
+        "sizeBefore": {"type": "integer"}, "sizeAfter": {"type": "integer"}
+      },
+      "required": ["name", "kind", "before", "after", "sizeBefore", "sizeAfter"],
+      "additionalProperties": false
+    },
+    "diffSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": "object",
+              "properties": {"paths": {"type": "integer"}, "narSize": {"type": "integer"}},
+              "required": ["paths", "narSize"], "additionalProperties": false
+            },
+            "after": {
+              "type": "object",
+              "properties": {"paths": {"type": "integer"}, "narSize": {"type": "integer"}},
+              "required": ["paths", "narSize"], "additionalProperties": false
+            },
+            "missing": {"type": "array", "items": {"$ref": "#/$defs/storePath"}}
+          },
+          "required": ["before", "after", "missing"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
+    "rebuild": {
+      "description": "A derivation that builds again, listed after those it waits for.",
+      "type": "object",
+      "properties": {
+        "drv": {"type": "string"},
+        "because": {"description": "The input that causes it.", "type": "string"},
+        "depth": {"description": "How many builds have to run one after another up to this one.", "type": "integer"}
+      },
+      "required": ["drv", "because", "depth"], "additionalProperties": false
+    },
+    "rebuildsSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "target": {"type": "string"},
+            "changed": {
+              "description": "The derivations and sources that the target names.",
+              "type": "array", "items": {"type": "string"}
+            },
+            "rebuilds": {"type": "integer"}, "derivations": {"type": "integer"}, "depth": {"type": "integer"}
+          },
+          "required": ["target", "changed", "rebuilds", "derivations", "depth"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
+    "rebuildsNotFound": {
+      "type": "object",
+      "properties": {"target": {"type": "string"}, "found": {"const": false}},
+      "required": ["target", "found"], "additionalProperties": false
+    },
+    "indexListed": {
+      "type": "object",
+      "properties": {"event": {"const": "listed"}, "attrs": {"type": "integer"}},
+      "required": ["event", "attrs"], "additionalProperties": false
+    },
+    "indexEvaluated": {
+      "type": "object",
+      "properties": {"event": {"const": "evaluated"}, "done": {"type": "integer"}, "attrs": {"type": "integer"}},
+      "required": ["event", "done", "attrs"], "additionalProperties": false
+    },
+    "index": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "object",
+          "properties": {
+            "url": {"type": "string"}, "rev": {"type": ["string", "null"]}, "system": {"type": "string"},
+            "file": {"type": "string"},
+            "built": {"description": "False if the index was there already.", "type": "boolean"},
+            "packages": {"type": "integer"}, "refused": {"type": "integer"}, "failed": {"type": "integer"}
+          },
+          "required": ["url", "rev", "system", "file", "built", "packages", "refused", "failed"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["index"], "additionalProperties": false
+    },
+    "lookupPackage": {
+      "type": "object",
+      "properties": {
+        "attr": {"type": "string"}, "status": {"const": "ok"},
+        "install": {
+          "description": "The outputs that stand for the package when none are named.",
+          "type": "array", "items": {"type": "string"}
+        },
+        "outputs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/storePath"}}
+      },
+      "required": ["attr", "status", "install", "outputs"],
+      "additionalProperties": false
+    },
+    "lookupNone": {
+      "description": "The flake refuses to evaluate the attribute (unfree, broken, insecure), or the index doesn't have it.",
+      "type": "object",
+      "properties": {"attr": {"type": "string"}, "status": {"enum": ["refused", "unknown"]}},
+      "required": ["attr", "status"], "additionalProperties": false
+    },
+    "lookupFailed": {
+      "type": "object",
+      "properties": {"attr": {"type": "string"}, "status": {"const": "failed"}, "message": {"type": "string"}},
+      "required": ["attr", "status", "message"], "additionalProperties": false
+    },
+    "lookupPath": {
+      "description": "The attributes a store path comes from; none if it is no package's output.",
+      "type": "object",
+      "properties": {
+        "path": {"$ref": "#/$defs/storePath"},
+        "attrs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"attr": {"type": "string"}, "output": {"type": "string"}},
+            "required": ["attr", "output"], "additionalProperties": false
+          }
+        }
+      },
+      "required": ["path", "attrs"], "additionalProperties": false
+    },
+    "flakeInput": {
+      "type": "object",
+      "properties": {
+        "input": {"description": "The path of input names, joined by `/`.", "type": "string"},
+        "follows": {"description": "The input it follows.", "type": ["array", "null"], "items": {"type": "string"}},
+        "node": {
+          "description": "The name in flake.lock; null if it resolves to nothing.",
+          "type": ["string", "null"]
+        },
+        "flake": {"type": "boolean"}, "url": {"type": ["string", "null"]}, "storePath": {"type": ["string", "null"]},
+        "lastModified": {"type": ["integer", "null"]},
+        "locked": {"description": "As in flake.lock.", "type": ["object", "null"]}
+      },
+      "required": ["input", "follows", "node", "flake", "url", "storePath", "lastModified", "locked"],
+      "additionalProperties": false
+    },
+    "flakeSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "inputs": {"type": "integer"}, "lockVersion": {"type": "integer"},
+            "duplicates": {
+              "description": "Sources locked at more than one version.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {"type": "string"}, "versions": {"type": "integer"},
+                  "inputs": {"type": "array", "items": {"type": "string"}}
+                },
+                "required": ["source", "versions", "inputs"], "additionalProperties": false
+              }
+            }
+          },
+          "required": ["inputs", "lockVersion", "duplicates"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    }
+  }
+}

@@ -137,7 +137,11 @@ fn print_plan(plan: &Plan, sandbox: &Sandbox, json: bool) {
 fn print_event(ev: &Event, json: bool) {
     let p = |s: &dyn std::fmt::Display| json_str(&s.to_string());
     match ev {
-        Event::Fetching { path, .. } if json => outln!(r#"{{"event":"fetching","path":{}}}"#, p(path)),
+        Event::Fetching { path, file_size } if json => outln!(
+            r#"{{"event":"fetching","path":{},"fileSize":{}}}"#,
+            p(path),
+            file_size.map_or("null".into(), |n| n.to_string())
+        ),
         Event::Importing { path } if json => outln!(r#"{{"event":"importing","path":{}}}"#, p(path)),
         Event::Building { drv } if json => outln!(r#"{{"event":"building","drv":{}}}"#, p(drv)),
         Event::Log { drv, line } if json => {

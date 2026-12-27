@@ -96,6 +96,8 @@ commands:
                                       (default ./flake.lock): what each resolves to,
                                       `follows` included, and sources locked at more
                                       than one version; nothing is fetched
+  schema                              print the JSON Schema of what every command prints
+                                      with --json
   help                                show this message
 
 exit codes: 0 success, 1 a check or operation failed, 2 usage or input error
@@ -107,7 +109,13 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(code) => code,
         Err(msg) => {
-            eprintln!("rhizo: {msg}");
+            if args.contains(&"--json") {
+                // Without the usage text that follows some messages.
+                let msg = json_str(msg.split("\n\n").next().unwrap_or(&msg));
+                outln!(r#"{{"error":{{"code":"cli.input","message":{msg}}}}}"#);
+            } else {
+                eprintln!("rhizo: {msg}");
+            }
             ExitCode::from(2)
         }
     }
@@ -168,6 +176,10 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
     match args {
         [] | ["help" | "--help" | "-h", ..] => {
             out!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        ["schema"] => {
+            out!("{}", include_str!("schema.json"));
             Ok(ExitCode::SUCCESS)
         }
         ["nar", "dump", path] => {

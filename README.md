@@ -100,6 +100,9 @@ nixpkgs                  github:NixOS/nixpkgs/7687e73ff4391c39d61e37f5628756e47b
 systems                  github:nix-systems/default/d36eeed142f88b5a636f2e3856a53c61654cf29b (2026-10-05) [not a flake]
 ```
 
+Every command takes `--json` and prints one object per line. `rhizo schema`
+prints the JSON Schema of those lines, and errors carry a stable `code`.
+
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
 therefore hashes, are unchanged.

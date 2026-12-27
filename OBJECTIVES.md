@@ -256,7 +256,10 @@ Open:
     tests, and CI (`.github/workflows/ci.yml`), which runs
     `scripts/check-commits` over every commit of a push or pull request. A
     skipped test fails it, since `cargo test` reports those as passed.
-  - Open: the formal JSON schema.
+  - Done: the JSON schema (G2). `rhizo schema` prints a versioned JSON Schema
+    of every line each command prints with `--json`. A test runs the commands,
+    checks every line, and fails if a kind of line in the schema is never
+    printed.
 - **M1. Store and derivations (C0, C1).**
   - Done:
     - Nix base 32, store paths (text, source, output, fixed output), NAR
