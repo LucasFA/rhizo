@@ -171,6 +171,57 @@ fn structured_attrs_match_nix() {
     assert_same_as_nix(&t.0, &sb, &drv);
 }
 
+/// The store path of the bash that runs the tests, and its executable.
+fn bash() -> String {
+    let bash = fs::canonicalize(run(&["sh", "-c", "command -v bash"])).unwrap();
+    let store = bash.ancestors().find(|a| a.parent() == Some(Path::new("/nix/store"))).unwrap();
+    format!("(builtins.storePath {})", store.display())
+}
+
+#[test]
+fn exported_reference_graphs_match_nix() {
+    let Some(sb) = sandbox() else { return };
+    let t = TempDir::new("graph");
+    let common = r#"
+      sys = { system = builtins.currentSystem; builder = "/bin/sh"; };
+      src = builtins.toFile "rhizo-test-graph-src" "a text source";
+      fixed = derivation (sys // {
+        name = "rhizo-test-graph-fixed"; args = [ "-c" "echo hello > $out" ];
+        outputHashMode = "recursive"; outputHashAlgo = "sha256"; outputHash = "HASH";
+      });
+      dep = derivation (sys // {
+        name = "rhizo-test-graph-dep"; outputs = [ "out" "dev" ];
+        args = [ "-c" "echo $dev ${fixed} $out > $out; echo ${bash} ${src} > $dev" ];
+      });"#;
+    let hello = t.0.join("hello");
+    fs::write(&hello, "hello\n").unwrap();
+    let common = common.replace("HASH", &hash::hex(&nar::hash_path(&hello).unwrap().0));
+    let bash = bash();
+    let files = format!(
+        r#"let bash = {bash}; {common} in derivation (sys // {{
+          name = "rhizo-test-graph-files";
+          exportReferencesGraph = [ "one" dep "two" "${{dep.dev}}" ];
+          args = [ "-c" ''
+            for f in one two; do echo "$f:"; while read -r l; do echo "$l"; done < $f; done > $out
+          '' ];
+        }})"#
+    );
+    assert_same_as_nix(&t.0, &sb, &instantiate(&t.0, "files", &files));
+    let attrs = format!(
+        r#"let bash = {bash}; {common} in derivation {{
+          name = "rhizo-test-graph-attrs"; system = builtins.currentSystem;
+          builder = "${{bash}}/bin/bash";
+          __structuredAttrs = true;
+          exportReferencesGraph = {{ list = [ dep src ]; string = "${{dep.dev}}"; inside = [ "${{bash}}/bin" ]; }};
+          args = [ "-c" ''
+            source "$NIX_ATTRS_SH_FILE"
+            printf '%s\n' "$(<"$NIX_ATTRS_JSON_FILE")" "$(<"$NIX_ATTRS_SH_FILE")" > "''${{outputs[out]}}"
+          '' ];
+        }}"#
+    );
+    assert_same_as_nix(&t.0, &sb, &instantiate(&t.0, "attrs", &attrs));
+}
+
 #[test]
 fn fixed_output_hash_is_checked() {
     let Some(sb) = sandbox() else { return };

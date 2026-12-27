@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::Command;
 
 use rhizo_core::json::{self, Json};
-use rhizo_core::narinfo::{NarInfo, parse_sha256};
+use rhizo_core::narinfo::NarInfo;
 use rhizo_core::{StorePath, base64, nar};
 
 use crate::BuildError;
@@ -146,27 +146,9 @@ pub fn sandbox_shell() -> Result<Option<(StorePath, String)>, BuildError> {
 /// What the host store records about `path`. URL and compression are left
 /// empty: the contents come from the host's `/nix/store`, not a cache.
 pub fn path_info(path: &StorePath) -> Result<NarInfo, BuildError> {
-    let p = path.to_string();
-    let hash = run("nix-store", &["--query", "--hash", &p])?;
-    let size = run("nix-store", &["--query", "--size", &p])?;
-    let refs = run("nix-store", &["--query", "--references", &p])?;
-    let bad = |what: &str| BuildError::Host(format!("{p}: unexpected {what} from nix-store"));
-    let mut references: Vec<StorePath> =
-        refs.lines().map(StorePath::parse).collect::<Result<_, _>>().map_err(|_| bad("references"))?;
-    references.sort();
-    Ok(NarInfo {
-        store_path: path.clone(),
-        url: String::new(),
-        compression: "none".into(),
-        file_hash: None,
-        file_size: None,
-        nar_hash: parse_sha256(&hash).ok_or_else(|| bad("hash"))?,
-        nar_size: size.parse().map_err(|_| bad("size"))?,
-        references,
-        deriver: None,
-        sigs: Vec::new(),
-        ca: None,
-    })
+    path_infos(std::slice::from_ref(path))?
+        .remove(0)
+        .ok_or_else(|| BuildError::Host(format!("{path} is not in the host store")))
 }
 
 /// [`path_info`] for many paths in one `nix path-info` call: `None` for a
@@ -222,7 +204,7 @@ pub fn path_infos(paths: &[StorePath]) -> Result<Vec<Option<NarInfo>>, BuildErro
                 references,
                 deriver: None,
                 sigs: Vec::new(),
-                ca: None,
+                ca: entry.get("ca").and_then(Json::as_str).map(str::to_owned),
             }))
         })
         .collect()

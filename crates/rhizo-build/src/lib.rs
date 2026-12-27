@@ -5,6 +5,7 @@
 //! after the `.drv` files exist is rhizo's own.
 
 pub mod attrs_sh;
+mod export_graph;
 pub mod host;
 pub mod index;
 pub mod query;

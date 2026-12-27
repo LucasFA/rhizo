@@ -29,6 +29,7 @@ use crate::BuildError;
 use rhizo_core::json::{self, Json};
 
 use crate::attrs_sh::attrs_sh;
+use crate::export_graph;
 use crate::scan::RefScanner;
 use crate::weak_hash::WeakHash;
 
@@ -82,7 +83,12 @@ const HOSTS: &str = "127.0.0.1 localhost\n::1 localhost\n";
 /// then the derivation's variables (unless it uses structured attributes,
 /// which go to `.attrs.json` and `.attrs.sh` instead); then the
 /// build-directory variables; then, for fixed outputs, the impure variables.
-fn environment(job: &BuildJob, sb: &Sandbox, top: &Path) -> Result<BTreeMap<String, String>, BuildError> {
+fn environment(
+    job: &BuildJob,
+    sb: &Sandbox,
+    store: &StoreRoot,
+    top: &Path,
+) -> Result<BTreeMap<String, String>, BuildError> {
     let drv = job.drv;
     let unsupported = |what: &str| BuildError::Unsupported(format!("{}: {what}", job.drv_path));
     let structured = match drv.env.get("__json") {
@@ -92,12 +98,6 @@ fn environment(job: &BuildJob, sb: &Sandbox, top: &Path) -> Result<BTreeMap<Stri
         },
         None => None,
     };
-    if drv.env.contains_key("exportReferencesGraph")
-        || structured.as_ref().is_some_and(|m| m.contains_key("exportReferencesGraph"))
-    {
-        return Err(unsupported("exportReferencesGraph"));
-    }
-
     let mut env = BTreeMap::from([
         ("PATH".to_owned(), "/path-not-set".to_owned()),
         ("HOME".to_owned(), "/homeless-shelter".to_owned()),
@@ -105,6 +105,11 @@ fn environment(job: &BuildJob, sb: &Sandbox, top: &Path) -> Result<BTreeMap<Stri
         ("NIX_BUILD_CORES".to_owned(), sb.cores.to_string()),
     ]);
     if structured.is_none() {
+        if let Some(spec) = drv.env.get("exportReferencesGraph") {
+            for (file, text) in export_graph::files(spec, job.inputs, store).map_err(|e| unsupported(&e))? {
+                fs::write(top.join("build").join(file), text)?;
+            }
+        }
         let pass_as_file: BTreeSet<&str> =
             drv.env.get("passAsFile").map(|v| v.split_whitespace().collect()).unwrap_or_default();
         for (k, v) in &drv.env {
@@ -149,6 +154,9 @@ fn environment(job: &BuildJob, sb: &Sandbox, top: &Path) -> Result<BTreeMap<Stri
     if let Some(mut attrs) = structured {
         let outputs = job.outputs.iter().map(|(o, p)| (o.clone(), Json::String(p.to_string()))).collect();
         attrs.insert("outputs".into(), Json::Object(outputs));
+        if let Some(spec) = attrs.get("exportReferencesGraph").cloned() {
+            attrs.extend(export_graph::attrs(&spec, job.inputs, store).map_err(|e| unsupported(&e))?);
+        }
         fs::write(top.join("build/.attrs.json"), Json::Object(attrs.clone()).dump())?;
         fs::write(top.join("build/.attrs.sh"), attrs_sh(&attrs))?;
         env.insert("NIX_ATTRS_JSON_FILE".into(), "/build/.attrs.json".into());
@@ -220,7 +228,7 @@ pub fn build(
         }
     }
     let fixed = job.drv.fixed_output()?.is_some();
-    let env = environment(job, sb, &top)?;
+    let env = environment(job, sb, store, &top)?;
 
     let log_dir = store.var_dir().join("logs");
     fs::create_dir_all(&log_dir)?;
@@ -285,6 +293,12 @@ pub fn build(
             .map_err(|reason| BuildError::Output { drv: job.drv_path.to_string(), reason })?;
     }
 
+    // How the path of a fixed output follows from its contents.
+    let ca = job.drv.fixed_output()?.and_then(|fo| {
+        let method = if fo.method == IngestionMethod::Recursive { "r:" } else { "" };
+        Some(format!("fixed:{method}{}:{}", fo.algo, nixbase32::encode(&hash::from_hex(fo.hash_hex)?)))
+    });
+
     // Scan every output against the inputs and all outputs.
     let candidates: Vec<&StorePath> = job.inputs.iter().chain(job.outputs.values()).collect();
     let mut infos = BTreeMap::new();
@@ -305,7 +319,7 @@ pub fn build(
                 references: refs.into_iter().collect(),
                 deriver: Some(base.clone()),
                 sigs: Vec::new(),
-                ca: None,
+                ca: ca.clone(),
             },
         );
     }
