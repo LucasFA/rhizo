@@ -5,9 +5,11 @@
 //! store). These definitions must match Nix bit for bit; the tests in
 //! `tests/parity.rs` check them against a real `nix` when one is installed.
 
+pub mod base64;
 pub mod derivation;
 pub mod hash;
 pub mod nar;
+pub mod narinfo;
 pub mod nixbase32;
 pub mod store;
 pub mod store_path;

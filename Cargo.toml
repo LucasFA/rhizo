@@ -5,7 +5,7 @@ members = ["crates/rhizo-core", "crates/rhizo"]
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.87"
 
 [workspace.dependencies]
 rhizo-core = { path = "crates/rhizo-core" }
