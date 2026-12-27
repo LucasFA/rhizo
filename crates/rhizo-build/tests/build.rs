@@ -189,6 +189,30 @@ fn fixed_output_hash_is_checked() {
     let drv = instantiate(&t.0, "good", &fod("rhizo-test-fixed", &good));
     realise(&store, &sb, &empty_cache(), &drv).unwrap();
 
+    // Old algorithms, flat and over the NAR, in outputs that Nix accepts too.
+    for (algo, mode, h) in [
+        ("sha1", "flat", "f572d396fae9206628714fb2ce00f72e94f2258f"),
+        ("md5", "flat", "b1946ac92492d2347c6235b4d2611184"),
+        (
+            "sha512",
+            "flat",
+            "e7c22b994c59d9cf2b48e549b1e24666636045930d3da7c1acb299d1c3b7f931f94aae41edda2c2b207a36e10f8bcb8d45223e54878f5b316e7ce3b6bc019629",
+        ),
+        ("sha1", "recursive", "NAR"),
+    ] {
+        let h = if h == "NAR" {
+            let f = t.0.join("hello");
+            fs::write(&f, "hello\n").unwrap();
+            run(&["nix", "hash", "path", "--type", algo, "--base16", f.to_str().unwrap()])
+        } else {
+            h.to_owned()
+        };
+        let expr = fod(&format!("rhizo-test-{algo}-{mode}"), &h)
+            .replace("\"sha256\"", &format!("{algo:?}"))
+            .replace("\"flat\"", &format!("{mode:?}"));
+        assert_same_as_nix(&t.0, &sb, &instantiate(&t.0, &format!("{algo}-{mode}"), &expr));
+    }
+
     let bad = hash::hex(&hash::sha256(b"something else\n"));
     let drv = instantiate(&t.0, "bad", &fod("rhizo-test-fixed-bad", &bad));
     let e = realise(&store, &sb, &empty_cache(), &drv).unwrap_err();

@@ -30,6 +30,7 @@ use rhizo_core::json::{self, Json};
 
 use crate::attrs_sh::attrs_sh;
 use crate::scan::RefScanner;
+use crate::weak_hash::WeakHash;
 
 /// The sandbox's fixed facts, which go into provenance.
 #[derive(Debug, Clone)]
@@ -385,13 +386,18 @@ fn check_fixed_output(
 ) -> Result<(), String> {
     fn digest<D: Digest + Write>(path: &Path, method: IngestionMethod) -> io::Result<Vec<u8>> {
         let mut d = D::new();
-        match method {
-            IngestionMethod::Recursive => nar::dump(path, &mut d)?,
-            _ => {
-                io::copy(&mut File::open(path)?, &mut d)?;
-            }
-        }
+        feed(path, method, &mut d)?;
         Ok(d.finalize().to_vec())
+    }
+    fn weak(path: &Path, method: IngestionMethod, mut h: WeakHash) -> io::Result<Vec<u8>> {
+        feed(path, method, &mut h)?;
+        Ok(h.finish())
+    }
+    fn feed(path: &Path, method: IngestionMethod, to: &mut impl Write) -> io::Result<()> {
+        match method {
+            IngestionMethod::Recursive => nar::dump(path, to),
+            _ => io::copy(&mut File::open(path)?, to).map(|_| ()),
+        }
     }
     if method == IngestionMethod::Flat && !fs::symlink_metadata(path).map_err(|e| e.to_string())?.is_file() {
         return Err("flat fixed output is not a regular file".into());
@@ -399,6 +405,8 @@ fn check_fixed_output(
     let got = match algo {
         "sha256" => digest::<Sha256>(path, method),
         "sha512" => digest::<Sha512>(path, method),
+        "sha1" => weak(path, method, WeakHash::sha1()),
+        "md5" => weak(path, method, WeakHash::md5()),
         other => return Err(format!("unsupported fixed-output hash algorithm {other}")),
     }
     .map_err(|e| e.to_string())?;
