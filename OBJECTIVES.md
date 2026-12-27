@@ -86,8 +86,11 @@ implementation.
 - **G9. Minimal core.** A line-count and dependency budget for the core,
   reviewed at every milestone. The target is a core that one person can read
   in a weekend.
-  - Current count: about 1,100 lines in `rhizo-core`, with one dependency
-    (`sha2`).
+  - Current count: about 1,700 lines in `rhizo-core` (including its unit
+    tests) with one dependency (`sha2`). `rhizo-cache` has about 500 lines
+    and four direct dependencies (`ureq`/`rustls` with `ring`,
+    `ed25519-dalek`, `ruzstd`, `lzma-rs`), all pure Rust except `ring`. Its
+    network and crypto dependencies are kept out of the core on purpose.
 
 ## 4. Non-goals (for now)
 
@@ -257,8 +260,30 @@ Open:
       (621 derivations), `python3`, `git`, `ripgrep`, `ghc`, `firefox` (3,474)
       and `texliveMedium` (5,171).
     - The NAR hash of a 219 MB nixpkgs source tree matches Nix's database.
-  - Open: narinfo parsing and signature verification, an HTTP substituter for
-    `hello` from cache.nixos.org, and writing `.drv` files to the store.
+    - NAR unpacking into canonical store form (read-only, mtime 1). It rejects
+      `..` and `/` in names, unsorted or duplicate entries, nonzero padding,
+      oversized tokens and trailing data.
+    - narinfo parsing, the signing fingerprint, and ed25519 verification
+      against `cache.nixos.org-1`.
+    - `rhizo substitute --store-root=DIR [--dry-run] [--json]`: a plan step
+      (closure, signers, sizes) and then an apply step. Paths are installed
+      dependencies-first, each one atomically (temporary directory, then
+      verify the NAR hash, then rename, then write the validity record), so
+      the valid set stays closed under references.
+      - Caches: `https://` and `file://`. Compression: zstd, xz or none,
+        decoded in pure Rust.
+    - Results:
+      - `hello` (5 paths, 8.7 MiB) and `python3` (23 paths, 72 MiB in 15 s)
+        come from cache.nixos.org and run with *only* the rhizo store
+        mounted at `/nix/store`.
+      - Tests use caches written by `nix copy` (xz, zstd, none) with
+        freshly generated keys, and check that tampered NARs and untrusted
+        signers are rejected.
+  - Open:
+    - Parallel downloads (currently sequential).
+    - Writing `.drv` files to the store.
+    - A store root at `/nix/store` itself, which needs our own daemon (M7).
+      Until then, a store root is a chroot-style directory.
 - **M2. Consume nixpkgs and flakes by delegation.** `rhizo build nixpkgs#hello
   --json` with plan and apply, the closure query API, `flake.lock` reading,
   and the output-path index shortcut.

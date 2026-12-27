@@ -1,13 +1,17 @@
 //! `rhizo`: the command-line interface.
 //!
 //! Every command prints human-readable text by default and newline-delimited
-//! JSON with `--json`. Exit codes: 0 success, 1 a check failed, 2 usage or
-//! input error.
+//! JSON with `--json`. Exit codes: 0 success, 1 a check or operation failed,
+//! 2 usage or input error.
 
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use rhizo_cache::keys::{self, PublicKey};
+use rhizo_cache::substitute::{self, Event, StoreRoot};
+use rhizo_cache::{BinaryCache, CacheError};
+use rhizo_core::StorePath;
 use rhizo_core::store::{Checker, DrvCheck};
 use rhizo_core::{nar, nixbase32};
 
@@ -21,7 +25,14 @@ commands:
                                       check that rhizo computes the same .drv and
                                       output paths as Nix recorded; with --closure,
                                       also every derivation the given ones depend on
+  substitute --store-root=DIR [--dry-run] [--json] [--cache=URL] [--trusted-key=NAME:KEY]... <path>...
+                                      download <path>s and their closures from a binary
+                                      cache (default https://cache.nixos.org) into
+                                      DIR/nix/store, checking signatures and NAR hashes;
+                                      --dry-run prints the plan without fetching
   help                                show this message
+
+exit codes: 0 success, 1 a check or operation failed, 2 usage or input error
 ";
 
 fn main() -> ExitCode {
@@ -36,13 +47,46 @@ fn main() -> ExitCode {
     }
 }
 
-/// Splits `--flag` options from positional arguments.
-fn flags<'a>(args: &[&'a str], known: &[&str]) -> Result<(Vec<&'a str>, Vec<&'a str>), String> {
-    let (f, p): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
-    if let Some(bad) = f.iter().find(|a| !known.contains(a)) {
-        return Err(format!("unknown option {bad}\n\n{USAGE}"));
+/// Options and positional arguments. `known` lists the accepted options;
+/// a trailing `=` (as in `--cache=`) means the option takes a value.
+struct Opts<'a> {
+    opts: Vec<(&'a str, Option<&'a str>)>,
+    args: Vec<&'a str>,
+}
+
+impl<'a> Opts<'a> {
+    fn parse(args: &[&'a str], known: &[&str]) -> Result<Self, String> {
+        let mut o = Opts { opts: Vec::new(), args: Vec::new() };
+        for &a in args {
+            if !a.starts_with("--") {
+                o.args.push(a);
+                continue;
+            }
+            let (name, value) = match a.split_once('=') {
+                Some((n, v)) => (n, Some(v)),
+                None => (a, None),
+            };
+            let takes_value = known.iter().any(|k| k.strip_suffix('=') == Some(name));
+            match (value, takes_value, known.contains(&name)) {
+                (None, false, true) | (Some(_), true, _) => o.opts.push((name, value)),
+                (None, true, _) => return Err(format!("option {name} needs a value: {name}=...")),
+                _ => return Err(format!("unknown option {a}\n\n{USAGE}")),
+            }
+        }
+        Ok(o)
     }
-    Ok((f, p))
+
+    fn has(&self, name: &str) -> bool {
+        self.opts.iter().any(|(n, _)| *n == name)
+    }
+
+    fn value(&self, name: &str) -> Option<&'a str> {
+        self.opts.iter().rev().find(|(n, _)| *n == name).and_then(|(_, v)| *v)
+    }
+
+    fn values(&self, name: &str) -> Vec<&'a str> {
+        self.opts.iter().filter(|(n, _)| *n == name).filter_map(|(_, v)| *v).collect()
+    }
 }
 
 fn run(args: &[&str]) -> Result<ExitCode, String> {
@@ -58,8 +102,8 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         ["nar", "hash", rest @ ..] => {
-            let (f, paths) = flags(rest, &["--json"])?;
-            let json = f.contains(&"--json");
+            let o = Opts::parse(rest, &["--json"])?;
+            let (json, paths) = (o.has("--json"), o.args);
             if paths.is_empty() {
                 return Err(format!("nar hash: expected a path\n\n{USAGE}"));
             }
@@ -75,11 +119,16 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         ["drv", "check", rest @ ..] => {
-            let (f, drvs) = flags(rest, &["--json", "--closure"])?;
-            if drvs.is_empty() {
+            let o = Opts::parse(rest, &["--json", "--closure"])?;
+            if o.args.is_empty() {
                 return Err(format!("drv check: expected a .drv path\n\n{USAGE}"));
             }
-            drv_check(&drvs, f.contains(&"--json"), f.contains(&"--closure"))
+            drv_check(&o.args, o.has("--json"), o.has("--closure"))
+        }
+        ["substitute", rest @ ..] => {
+            let o =
+                Opts::parse(rest, &["--json", "--dry-run", "--store-root=", "--cache=", "--trusted-key="])?;
+            substitute(&o)
         }
         _ => Err(format!("unknown command\n\n{USAGE}")),
     }
@@ -116,6 +165,106 @@ fn drv_check(drvs: &[&str], json: bool, closure: bool) -> Result<ExitCode, Strin
         println!("{ok} ok, {failed} mismatched, {errors} errors ({} derivations)", results.len());
     }
     Ok(if failed + errors == 0 { ExitCode::SUCCESS } else { ExitCode::from(1) })
+}
+
+fn substitute(o: &Opts) -> Result<ExitCode, String> {
+    let json = o.has("--json");
+    let root = o.value("--store-root").ok_or(
+        "substitute: --store-root=DIR is required (rhizo cannot write /nix/store until it has its own daemon)",
+    )?;
+    if o.args.is_empty() {
+        return Err(format!("substitute: expected a store path\n\n{USAGE}"));
+    }
+    let paths = o
+        .args
+        .iter()
+        .map(|p| StorePath::parse(p).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut key_specs = o.values("--trusted-key");
+    if key_specs.is_empty() {
+        key_specs.push(keys::CACHE_NIXOS_ORG_KEY);
+    }
+    let keys = key_specs
+        .iter()
+        .map(|k| PublicKey::parse(k).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let cache = BinaryCache::new(o.value("--cache").unwrap_or(rhizo_cache::CACHE_NIXOS_ORG));
+    let store = StoreRoot::new(root);
+
+    let fail = |e: CacheError| {
+        if json {
+            println!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
+        } else {
+            eprintln!("rhizo: {e}");
+        }
+        Ok(ExitCode::from(1))
+    };
+
+    let plan = match substitute::plan(&cache, &keys, &store, &paths) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    let mib = |n: u64| n as f64 / (1024.0 * 1024.0);
+    if json {
+        let fetch: Vec<String> = plan
+            .fetch
+            .iter()
+            .map(|p| {
+                let signers: Vec<String> = p.signers.iter().map(|s| json_str(s)).collect();
+                format!(
+                    r#"{{"path":{},"narSize":{},"fileSize":{},"signers":[{}]}}"#,
+                    json_str(&p.info.store_path.to_string()),
+                    p.info.nar_size,
+                    p.info.file_size.map_or("null".into(), |n| n.to_string()),
+                    signers.join(",")
+                )
+            })
+            .collect();
+        let present: Vec<String> = plan.present.iter().map(|p| json_str(&p.to_string())).collect();
+        println!(
+            r#"{{"plan":{{"fetch":[{}],"present":[{}],"downloadSize":{},"narSize":{}}}}}"#,
+            fetch.join(","),
+            present.join(","),
+            plan.download_size().map_or("null".into(), |n| n.to_string()),
+            plan.nar_size()
+        );
+    } else {
+        let dl = plan.download_size().map_or("unknown size".into(), |n| format!("{:.1} MiB", mib(n)));
+        println!(
+            "will fetch {} paths ({dl} to download, {:.1} MiB unpacked); {} already present",
+            plan.fetch.len(),
+            mib(plan.nar_size()),
+            plan.present.len()
+        );
+        for p in &plan.fetch {
+            println!("  {}", p.info.store_path);
+        }
+    }
+    if o.has("--dry-run") {
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let result = substitute::apply(&cache, &store, &plan, |ev| match ev {
+        Event::Fetching { path, file_size } if json => println!(
+            r#"{{"event":"fetching","path":{},"fileSize":{}}}"#,
+            json_str(&path.to_string()),
+            file_size.map_or("null".into(), |n| n.to_string())
+        ),
+        Event::Fetching { .. } => {}
+        Event::Valid { path, nar_size } if json => {
+            println!(r#"{{"event":"valid","path":{},"narSize":{nar_size}}}"#, json_str(&path.to_string()))
+        }
+        Event::Valid { path, .. } => println!("fetched {path}"),
+    });
+    match result {
+        Ok(()) => {
+            if json {
+                println!(r#"{{"done":{{"fetched":{}}}}}"#, plan.fetch.len());
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => fail(e),
+    }
 }
 
 fn mismatch_details(c: &DrvCheck) -> String {

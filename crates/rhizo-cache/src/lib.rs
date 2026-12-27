@@ -1,0 +1,199 @@
+//! A client for Nix binary caches, and substitution into a store root.
+//!
+//! A binary cache is three functions over HTTP: `GET nix-cache-info`,
+//! `GET <hash>.narinfo`, and `GET <url>` for the compressed NAR the narinfo
+//! names. Only the narinfo's fingerprint is signed, so everything downloaded
+//! is checked against the signed NAR hash before it becomes valid.
+
+pub mod keys;
+pub mod substitute;
+
+use std::fmt;
+use std::io::{self, BufReader, Read};
+use std::path::Path;
+
+use rhizo_core::StorePath;
+use rhizo_core::narinfo::{NarInfo, NarInfoError};
+
+pub const CACHE_NIXOS_ORG: &str = "https://cache.nixos.org";
+
+#[derive(Debug)]
+pub enum CacheError {
+    Http { url: String, reason: String },
+    NarInfo { path: String, error: NarInfoError },
+    Untrusted { path: String },
+    Unsupported(String),
+    Io(io::Error),
+    Integrity { path: String, reason: String },
+}
+
+impl CacheError {
+    /// A stable code for machine consumers.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Http { .. } => "cache.http",
+            Self::NarInfo { .. } => "cache.narinfo",
+            Self::Untrusted { .. } => "cache.untrusted",
+            Self::Unsupported(_) => "cache.unsupported",
+            Self::Io(_) => "cache.io",
+            Self::Integrity { .. } => "cache.integrity",
+        }
+    }
+}
+
+impl fmt::Display for CacheError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Http { url, reason } => write!(f, "{url}: {reason}"),
+            Self::NarInfo { path, error } => write!(f, "narinfo for {path}: {error}"),
+            Self::Untrusted { path } => write!(f, "{path}: no signature by a trusted key"),
+            Self::Unsupported(what) => write!(f, "unsupported: {what}"),
+            Self::Io(e) => e.fmt(f),
+            Self::Integrity { path, reason } => write!(f, "{path}: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for CacheError {}
+
+impl From<io::Error> for CacheError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// An HTTP binary cache.
+pub struct BinaryCache {
+    base: String,
+    agent: ureq::Agent,
+}
+
+impl BinaryCache {
+    pub fn new(base_url: &str) -> Self {
+        // ureq uses the process-wide rustls provider; we build with `ring`.
+        // Installing fails harmlessly if one is already installed. rustls
+        // deprecates `ring` for lacking post-quantum key exchange; that is
+        // acceptable here because downloads are trusted through the signed
+        // narinfo and the NAR hash, not through TLS.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let agent = ureq::Agent::config_builder()
+            .user_agent(concat!("rhizo/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        Self { base: base_url.trim_end_matches('/').to_owned(), agent }
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base
+    }
+
+    /// Fetches `rel` relative to the cache. `file://` caches (as written by
+    /// `nix copy --to file://DIR`) are read from disk.
+    fn get(&self, rel: &str) -> Result<Option<Box<dyn Read + Send>>, CacheError> {
+        let url = format!("{}/{rel}", self.base);
+        if rel.starts_with('/') || rel.split('/').any(|c| c == "..") {
+            return Err(CacheError::Http { url, reason: "path escapes the cache".into() });
+        }
+        if let Some(dir) = self.base.strip_prefix("file://") {
+            return match std::fs::File::open(Path::new(dir).join(rel)) {
+                Ok(f) => Ok(Some(Box::new(f))),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(CacheError::Http { url, reason: e.to_string() }),
+            };
+        }
+        match self.agent.get(&url).call() {
+            Ok(r) => Ok(Some(Box::new(r.into_body().into_reader()))),
+            Err(ureq::Error::StatusCode(404)) => Ok(None),
+            Err(e) => Err(CacheError::Http { url, reason: e.to_string() }),
+        }
+    }
+
+    /// The narinfo for `path`, or `None` if the cache doesn't have it. The
+    /// result is parsed but its signatures are not checked yet.
+    pub fn narinfo(&self, path: &StorePath) -> Result<Option<NarInfo>, CacheError> {
+        let digest = &path.base_name()[..32];
+        let Some(body) = self.get(&format!("{digest}.narinfo"))? else {
+            return Ok(None);
+        };
+        let mut text = String::new();
+        // A narinfo is a few hundred bytes; refuse anything absurd.
+        body.take(1 << 20).read_to_string(&mut text).map_err(|e| CacheError::Http {
+            url: format!("{}/{digest}.narinfo", self.base),
+            reason: e.to_string(),
+        })?;
+        let info =
+            NarInfo::parse(&text).map_err(|error| CacheError::NarInfo { path: path.to_string(), error })?;
+        if info.store_path != *path {
+            return Err(CacheError::Integrity {
+                path: path.to_string(),
+                reason: format!("cache answered with {}", info.store_path),
+            });
+        }
+        Ok(Some(info))
+    }
+
+    /// A reader over the *decompressed* NAR that `info` describes.
+    pub fn nar(&self, info: &NarInfo) -> Result<Box<dyn Read + Send>, CacheError> {
+        let body = self.get(&info.url)?.ok_or_else(|| CacheError::Http {
+            url: format!("{}/{}", self.base, info.url),
+            reason: "not found".into(),
+        })?;
+        decompress(&info.compression, body)
+    }
+}
+
+/// Wraps `r` in a decoder for `compression` (`none`, `zstd` or `xz`).
+pub fn decompress(compression: &str, r: Box<dyn Read + Send>) -> Result<Box<dyn Read + Send>, CacheError> {
+    match compression {
+        "none" | "" => Ok(r),
+        "zstd" => Ok(Box::new(ZstdFrames { decoder: None, source: Some(r) })),
+        "xz" => {
+            // lzma-rs only decodes into a writer, so decode on a thread and
+            // read the other end of a pipe.
+            let (rd, mut wr) = io::pipe()?;
+            std::thread::spawn(move || {
+                let mut input = BufReader::new(r);
+                if let Err(e) = lzma_rs::xz_decompress(&mut input, &mut wr) {
+                    // Dropping the writer ends the stream early; the NAR
+                    // parser or the hash check then reports the failure.
+                    eprintln!("rhizo: xz: {e}");
+                }
+            });
+            Ok(Box::new(rd))
+        }
+        other => Err(CacheError::Unsupported(format!("compression {other:?}"))),
+    }
+}
+
+/// Decodes a stream of one or more concatenated zstd frames.
+struct ZstdFrames {
+    decoder: Option<ruzstd::decoding::StreamingDecoder<Box<dyn Read + Send>, ruzstd::decoding::FrameDecoder>>,
+    source: Option<Box<dyn Read + Send>>,
+}
+
+impl Read for ZstdFrames {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if let Some(d) = &mut self.decoder {
+                let n = d.read(buf)?;
+                if n > 0 || buf.is_empty() {
+                    return Ok(n);
+                }
+                // This frame is done; another may follow.
+                let d = self.decoder.take().expect("decoder present");
+                self.source = Some(d.into_inner());
+            }
+            let mut src = self.source.take().expect("source present");
+            let mut probe = [0u8; 1];
+            if src.read(&mut probe)? == 0 {
+                self.source = Some(src);
+                return Ok(0);
+            }
+            let chained: Box<dyn Read + Send> = Box::new(io::Cursor::new(probe).chain(src));
+            let d = ruzstd::decoding::StreamingDecoder::new(chained)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("zstd: {e}")))?;
+            self.decoder = Some(d);
+        }
+    }
+}

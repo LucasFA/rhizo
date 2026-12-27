@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rhizo-core", "crates/rhizo"]
+members = ["crates/rhizo-core", "crates/rhizo-cache", "crates/rhizo"]
 
 [workspace.package]
 version = "0.0.1"
@@ -9,6 +9,7 @@ rust-version = "1.87"
 
 [workspace.dependencies]
 rhizo-core = { path = "crates/rhizo-core" }
+rhizo-cache = { path = "crates/rhizo-cache" }
 sha2 = "0.10"
 
 [workspace.lints.rust]
