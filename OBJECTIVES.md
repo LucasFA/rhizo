@@ -122,7 +122,7 @@ What we want from Pijul is that a *change* has an identity and is consistent on
 its own, independent of where it sits in history. We approximate that in Git:
 
 - Every commit builds and passes tests on its own. CI runs
-  `git rebase --exec '<check>'` over each pull request, not only the tip.
+  `scripts/check-commits` over each pull request, not only the tip.
 - Each change carries a stable `Change-Id:` trailer, added by
   `.githooks/commit-msg` (enable it with `git config core.hooksPath .githooks`).
   The ID survives rebases and cherry-picks. `git patch-id` serves as a
@@ -253,8 +253,10 @@ Open:
 - **M0. Foundations.** Repository, CI that checks every commit, a
   differential-test harness against CppNix, and the JSON diagnostic schema.
   - Done: repository, flake with dev shell and package, Change-Id hook, parity
-    tests.
-  - Open: CI, and the formal JSON schema.
+    tests, and CI (`.github/workflows/ci.yml`), which runs
+    `scripts/check-commits` over every commit of a push or pull request. A
+    skipped test fails it, since `cargo test` reports those as passed.
+  - Open: the formal JSON schema.
 - **M1. Store and derivations (C0, C1).**
   - Done:
     - Nix base 32, store paths (text, source, output, fixed output), NAR

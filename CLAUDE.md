@@ -18,7 +18,8 @@
 - In a fresh clone, run `git config core.hooksPath .githooks` before the first
   commit, or commits get no `Change-Id:`.
 - Check a series of commits one by one before handing it over:
-  `git rebase <base> --exec 'nix develop -c bash -c "cargo test -q && cargo clippy -q --all-targets -- -D warnings && cargo fmt --check" && nix build'`.
+  `scripts/check-commits [<base>]` (default `origin/main`). CI runs the same
+  script. It fails if a test was skipped.
 - Tests that need `nix`, `bwrap` (build sandbox) or the network skip when
   those are missing (`RHIZO_NETWORK=0` and `RHIZO_PARITY_NIXPKGS=0` skip
   on purpose). A green run without them proves much less, so say which ones

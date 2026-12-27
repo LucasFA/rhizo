@@ -110,6 +110,7 @@ therefore hashes, are unchanged.
 git config core.hooksPath .githooks   # adds Change-Id trailers (OBJECTIVES.md §6)
 nix develop -c cargo test             # unit tests and parity tests against real nix
 nix build                             # the package; parity tests skip in the sandbox
+scripts/check-commits                 # every unpushed commit by itself, as CI does
 ```
 
 `RHIZO_PARITY_NIXPKGS=0` skips the parity tests that evaluate nixpkgs;

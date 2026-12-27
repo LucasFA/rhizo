@@ -168,7 +168,10 @@ fn rejects_unsigned_and_tampered() {
 
 #[test]
 fn substitutes_hello_from_cache_nixos_org() {
-    if !have_nix() || std::env::var("RHIZO_NETWORK").as_deref() == Ok("0") {
+    if std::env::var("RHIZO_NETWORK").as_deref() == Ok("0") {
+        return eprintln!("skipping: RHIZO_NETWORK=0");
+    }
+    if !have_nix() {
         return;
     }
     let hello = run(&["nix", "eval", "--raw", "nixpkgs#hello.outPath"]);

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Checks every commit in <base>..<head> by itself (OBJECTIVES.md §6): it has a
+# Change-Id, builds, passes the tests, clippy and rustfmt, and `nix build`.
+#
+#   scripts/check-commits [<base> [<head>]]     default: origin/main HEAD
+#
+# Tests skip when a tool or the network is missing, and `cargo test` counts
+# those as passed. Here a skipped test is a failure, unless
+# RHIZO_ALLOW_SKIPS=1 is set. The working tree is not touched.
+set -euo pipefail
+
+base=${1:-origin/main}
+head=${2:-HEAD}
+cd "$(git rev-parse --show-toplevel)"
+commits=$(git rev-list --reverse "$base..$head")
+if [ -z "$commits" ]; then
+  echo "no commits in $base..$head"
+  exit 0
+fi
+
+tmp=$(mktemp -d)
+trap 'git worktree remove --force "$tmp/tree" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+git worktree add -q --detach "$tmp/tree" "$head"
+# Shared by all commits, so that only the first one compiles everything.
+export CARGO_TARGET_DIR="$tmp/target"
+
+check() {
+  git log -1 --format=%B | grep -qE '^Change-Id: I[0-9a-f]{40}$' || {
+    echo "no Change-Id: run \`git config core.hooksPath .githooks\` and amend the commit"
+    return 1
+  }
+  nix develop -c cargo test -- --nocapture || return 1
+  nix develop -c cargo clippy -q --all-targets -- -D warnings || return 1
+  nix develop -c cargo fmt --check || return 1
+  nix build --no-link || return 1
+}
+
+failed=0
+for c in $commits; do
+  git -C "$tmp/tree" checkout -q "$c"
+  title=$(git log -1 --format='%h %s' "$c")
+  ok=1
+  (cd "$tmp/tree" && check) >"$tmp/log" 2>&1 || ok=0
+  skips=$(grep -c 'skipping: ' "$tmp/log" || true)
+  if [ "$ok" = 1 ] && [ "$skips" -gt 0 ] && [ "${RHIZO_ALLOW_SKIPS:-0}" != 1 ]; then
+    ok=0
+  fi
+  if [ "$ok" = 1 ]; then
+    echo "ok    $title ($skips tests skipped)"
+  else
+    failed=1
+    echo "FAIL  $title"
+    grep -o 'skipping: .*' "$tmp/log" | sort | uniq -c || true
+    tail -n 60 "$tmp/log"
+  fi
+done
+exit "$failed"
