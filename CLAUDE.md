@@ -15,3 +15,13 @@
 - CLI: every command takes `--json` (newline-delimited JSON). Exit codes are 0
   for success, 1 when a check fails, 2 for a usage or input error. Errors carry
   a stable `code()`.
+- In a fresh clone, run `git config core.hooksPath .githooks` before the first
+  commit, or commits get no `Change-Id:`.
+- Check a series of commits one by one before handing it over:
+  `git rebase <base> --exec 'nix develop -c bash -c "cargo test -q && cargo clippy -q --all-targets -- -D warnings && cargo fmt --check" && nix build'`.
+- Tests that need `nix`, `bwrap` (build sandbox) or the network skip when
+  those are missing (`RHIZO_NETWORK=0` and `RHIZO_PARITY_NIXPKGS=0` skip
+  on purpose). A green run without them proves much less, so say which ones
+  ran. `cargo test -- --ignored` adds the slow `hello` rebuild against
+  cache.nixos.org.
+- Where work stands and what is next: OBJECTIVES.md §8, the "Open" lists.

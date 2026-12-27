@@ -365,7 +365,24 @@ Open:
   - Open:
     - "What rebuilds if Y changes" (needs the derivation graph, not the
       reference graph).
-    - The output-path index.
+    - **The output-path index (next up).** What channels.nixos.org has, as
+      of 2026-12-27 (`nixos-unstable` at 08188e7):
+      - `store-paths.xz`: 5.5 MB, 210,094 output paths of the channel's
+        jobs, for every system. No attribute names or systems: `hello-2.12.3`
+        appears twice, once per Linux system.
+      - `packages.json.br`: 10.7 MB of brotli (427 MB of JSON, format
+        version 2), 153,907 attributes with `pname`, `version`, `system` and
+        output names. Output paths are `null`, and reading it at all needs a
+        brotli decoder, which is a new dependency (ask first, G9).
+      - So neither file maps an attribute to a store path. Options:
+        1. One delegated evaluation per nixpkgs revision (`nix-env -qaP
+           --out-path --json`, or jinx's `outpaths.nix`), cached by
+           revision. This is the simplest and exact.
+        2. Join `packages.json` (attribute, name, system) with
+           `store-paths.xz` (name to path). This needs no evaluation, but
+           names repeat across systems and versions, so it is ambiguous.
+      - Leaning towards 1, with `store-paths.xz` as a cheap "is it built by
+        Hydra" check.
     - `exportReferencesGraph`.
     - sha1 and md5 fixed outputs.
     - Builds of derivations that need system features (`kvm`, …).
