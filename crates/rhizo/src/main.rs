@@ -27,6 +27,7 @@ macro_rules! outln {
 mod build;
 mod flake;
 mod index;
+mod mcp;
 mod query;
 
 use std::io::{self, Write};
@@ -98,6 +99,8 @@ commands:
                                       than one version; nothing is fetched
   schema                              print the JSON Schema of what every command prints
                                       with --json
+  mcp                                 serve these commands as tools for agents, over the
+                                      Model Context Protocol on stdin and stdout
   help                                show this message
 
 exit codes: 0 success, 1 a check or operation failed, 2 usage or input error
@@ -178,6 +181,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             out!("{USAGE}");
             Ok(ExitCode::SUCCESS)
         }
+        ["mcp"] => mcp::serve(),
         ["schema"] => {
             out!("{}", include_str!("schema.json"));
             Ok(ExitCode::SUCCESS)

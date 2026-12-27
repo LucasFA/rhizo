@@ -88,12 +88,12 @@ implementation.
 - **G9. Minimal core.** A line-count and dependency budget for the core,
   reviewed at every milestone. The target is a core that one person can read
   in a weekend.
-  - Current count: about 2,900 lines in `rhizo-core` (including its unit
+  - Current count: about 3,250 lines in `rhizo-core` (including its unit
     tests) with one dependency (`sha2`). `rhizo-cache` has about 500 lines
     and four direct dependencies (`ureq`/`rustls` with `ring`,
     `ed25519-dalek`, `ruzstd`, `lzma-rs`), all pure Rust except `ring`. Its
     network and crypto dependencies are kept out of the core on purpose.
-    `rhizo-build` has about 1,950 lines, no new crates, and one runtime
+    `rhizo-build` has about 2,400 lines, no new crates, and one runtime
     tool (bubblewrap).
 
 ## 4. Non-goals (for now)
@@ -436,6 +436,15 @@ Open:
   package a tool on top of nixpkgs' `stdenv`, exposed as a flake output.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
+  - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines
+    without a new crate. Every command with `--json` output is a tool, and
+    runs as its own process, so the two cannot differ (a test compares the
+    tools with the schema). Requests run concurrently and can be cancelled,
+    which stops builders too. Also tried with the official Python client.
+  - Open:
+    - Capabilities: any caller can use every tool and any `store-root`. The
+      server should be startable with less, such as read-only.
+    - Long results: a large closure or rebuild list is returned whole.
 - **M5. Rewind builder.** `build --deterministic`, replay, flaky-build
   bisection and reproducibility reports.
 - **M6. Own evaluator (C2, C2f).** Driven by the G1 metric, including

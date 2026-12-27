@@ -103,6 +103,9 @@ systems                  github:nix-systems/default/d36eeed142f88b5a636f2e3856a5
 Every command takes `--json` and prints one object per line. `rhizo schema`
 prints the JSON Schema of those lines, and errors carry a stable `code`.
 
+`rhizo mcp` serves the same commands as tools for agents, over the Model
+Context Protocol. For Claude Code: `claude mcp add rhizo -- rhizo mcp`.
+
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
 therefore hashes, are unchanged.
