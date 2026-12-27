@@ -381,8 +381,9 @@ Open:
         2. Join `packages.json` (attribute, name, system) with
            `store-paths.xz` (name to path). This needs no evaluation, but
            names repeat across systems and versions, so it is ambiguous.
-      - Leaning towards 1, with `store-paths.xz` as a cheap "is it built by
-        Hydra" check.
+      - **Decided (2026-12-27): option 1.** One delegated evaluation per
+        nixpkgs revision, cached by revision; `store-paths.xz` can serve as
+        a cheap "is it built by Hydra" check.
     - `exportReferencesGraph`.
     - sha1 and md5 fixed outputs.
     - Builds of derivations that need system features (`kvm`, …).
