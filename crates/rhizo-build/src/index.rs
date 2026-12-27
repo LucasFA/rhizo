@@ -27,7 +27,7 @@ use crate::BuildError;
 use crate::host::{self, Eval, LockedFlake};
 
 /// Bumped when the file format or the meaning of an entry changes.
-const FORMAT: u64 = 1;
+const FORMAT: u64 = 2;
 
 /// Limits for one evaluation. The byte limit is for the attribute names,
 /// which are passed in one argument, and Linux allows 128 KiB for that.
@@ -43,15 +43,22 @@ const MAX_FAILURES: usize = 100;
 const PACKAGES: &str = "f: s: (f.legacyPackages.${s} or { }) // (f.packages.${s} or { })";
 
 /// Attribute paths of derivations, entering the sets Nix enters
-/// (`recurseForDerivations`). Attributes that throw are left out: they are
-/// removed packages and platform restrictions, with nothing to look up.
+/// (`recurseForDerivations = true`). At the top level, sets marked with an
+/// explicit `false` are entered too: `python3Packages` is marked so only
+/// because `python314Packages` is the same set. Copies of the whole package
+/// set (`pkgsStatic`, `buildPackages`) are not: they have most of its names.
+/// Attributes that throw are left out: they are removed packages and platform
+/// restrictions, with nothing to look up.
 const LIST: &str = r#"pkgs: let
-  kind = v: if !builtins.isAttrs v then "" else
+  names = s: builtins.length (builtins.attrNames s);
+  copy = v: 2 * names (builtins.intersectAttrs v pkgs) > names pkgs;
+  kind = top: v: if !builtins.isAttrs v then "" else
     if v.type or null == "derivation" then "drv" else
-    if v.recurseForDerivations or false == true then "set" else "";
+    if v.recurseForDerivations or false == true then "set" else
+    if top && v.recurseForDerivations or null == false && !copy v then "set" else "";
   go = prefix: set: builtins.concatMap (n: let
       path = prefix ++ [ n ];
-      r = builtins.tryEval (kind set.${n});
+      r = builtins.tryEval (kind (prefix == [ ]) set.${n});
     in if !r.success || r.value == "" then [ ] else if r.value == "drv" then [ path ] else go path set.${n})
     (builtins.attrNames set);
 in go [ ] pkgs"#;

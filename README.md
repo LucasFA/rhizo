@@ -61,14 +61,14 @@ added    gdbm                              1.26-lib             +452.6 KiB
 "Added" is what would leave the closure without that path: python3 is 153.5
 MiB of git's closure.
 
-`rhizo index` evaluates every package of a flake once (nixpkgs takes about 3
+`rhizo index` evaluates every package of a flake once (nixpkgs takes about 4
 minutes) and keeps the output paths. After that, lookups evaluate nothing, and neither do
 `closure`, `why` and `diff`:
 
 ```console
 $ rhizo index nixpkgs
 https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1152040.dc6ea0273c33/nixexprs.tar.zst?narHash=…
-x86_64-linux: 92036 packages, 22788 refused (unfree, broken, …), 0 failed to evaluate
+x86_64-linux: 140715 packages, 29898 refused (unfree, broken, …), 0 failed to evaluate
 
 $ rhizo lookup nixpkgs firefox vscode
 firefox^out  /nix/store/1lgd5di6gs00nzi705rzy6vqsqgn16qw-firefox-162.0.2

@@ -44,12 +44,7 @@ impl Drop for TempDir {
 const FLAKE: &str = r#"{
   outputs = _: let
     drv = name: extra: derivation ({ inherit name; system = "SYSTEM"; builder = "/bin/sh"; } // extra);
-  in {
-    packages.SYSTEM = {
-      both = drv "from-packages" { };
-      only = drv "only" { };
-    };
-    legacyPackages.SYSTEM = {
+    legacy = {
       both = drv "from-legacy" { };
       multi = drv "multi" { outputs = [ "out" "dev" "man" ]; }
         // { meta.outputsToInstall = [ "out" "man" ]; };
@@ -59,6 +54,12 @@ const FLAKE: &str = r#"{
         "do$lar" = drv "dollar" { };
         nested = { recurseForDerivations = true; deep = drv "deep" { }; };
       };
+      alias = {
+        recurseForDerivations = false;
+        aliased = drv "aliased" { };
+        inner = { recurseForDerivations = false; unlisted = drv "unlisted" { }; };
+      };
+      copy = legacy // { recurseForDerivations = false; };
       hidden = { inside = drv "inside" { }; };
       refused = drv "refused" { } // { drvPath = throw "unfree"; };
       aborts = drv "aborts" { } // { drvPath = abort "no way"; };
@@ -67,6 +68,12 @@ const FLAKE: &str = r#"{
       notAPackage = 1;
       lib = { f = x: x; };
     };
+  in {
+    packages.SYSTEM = {
+      both = drv "from-packages" { };
+      only = drv "only" { };
+    };
+    legacyPackages.SYSTEM = legacy;
   };
 }"#;
 
@@ -95,6 +102,7 @@ fn small_flake_matches_nix() {
     let attrs: Vec<String> = index.entries().map(|(a, _)| a.to_owned()).collect();
     let want = [
         "aborts",
+        "alias.aliased",
         "both",
         "floating",
         "multi",
@@ -127,9 +135,10 @@ fn small_flake_matches_nix() {
         }
     }
     let counts = index.counts();
-    assert_eq!((counts.packages, counts.refused, counts.failed), (6, 1, 2));
+    assert_eq!((counts.packages, counts.refused, counts.failed), (7, 1, 2));
     // What the index cannot answer is left to evaluation.
-    for inst in ["#refused", "#aborts", "#hidden.inside", "#multi^nope", "#nope", ""] {
+    for inst in ["#refused", "#aborts", "#hidden.inside", "#alias.inner.unlisted", "#multi^nope", "#nope", ""]
+    {
         assert_eq!(query::indexed_roots(&dir, &format!("{flake_ref}{inst}")), None, "{inst}");
     }
 }

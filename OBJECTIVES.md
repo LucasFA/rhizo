@@ -368,10 +368,14 @@ Open:
       under Nix's flake fingerprint in `~/.cache/rhizo/index`. It uses the
       flake's own `packages` and `legacyPackages`, so an entry is what
       `nixpkgs#attr` means.
+    - **Which sets are entered:** those Nix enters (`recurseForDerivations`),
+      and at the top level also those marked explicitly not to be, such as
+      `python3Packages`, `rPackages` and `emacsPackages`. Copies of the whole
+      package set (`pkgsStatic`, `buildPackages`) are left out.
     - **In chunks:** a single `nix-env -qaP --out-path` over nixpkgs was
       killed for lack of memory on a 16 GB machine. Listing the attributes
       first (4.5 GiB) and evaluating 2,000 at a time (up to 1.5 GiB each)
-      takes 2 min 44 s with 4 processes, and the file is 13 MB.
+      takes under 4 minutes with 4 processes, and the file is 18 MB.
     - **Entries** are a package's outputs, or "refused" (unfree, broken,
       insecure: whatever makes `drvPath` throw), or "failed" with the error,
       for what Nix code cannot catch. Failures are isolated by halving the
@@ -380,10 +384,11 @@ Open:
     - **Closure queries use it** when the flake has an index, and evaluate
       otherwise: `rhizo closure nixpkgs#firefox` takes 4 s instead of 20 s.
       `rhizo build` still evaluates, because it needs the `.drv` files.
-    - **Result** (nixpkgs-unstable dc6ea02, x86_64-linux): 114,824
-      attributes, of which 92,036 have paths, 22,788 are refused and none
-      failed. Of the 129,683 distinct outputs, 102,887 are in the channel's
-      `store-paths.xz` for the same revision.
+    - **Result** (nixpkgs-unstable dc6ea02, x86_64-linux): 170,613
+      attributes, of which 140,715 have paths, 29,898 are refused and none
+      failed. Of the 166,148 distinct outputs, 102,887 are in the channel's
+      `store-paths.xz` for the same revision; most of the rest are
+      `rPackages` and `emacsPackages`, which that Hydra jobset doesn't build.
     - **Checked against Nix:** a random sample of 50 attributes (10 of them
       refused) equals `nix eval`. The tests compare every entry of a small
       flake, and a sample of nixpkgs.
@@ -392,10 +397,10 @@ Open:
   - Open:
     - "What rebuilds if Y changes" (needs the derivation graph, not the
       reference graph).
-    - Index: sets that nixpkgs doesn't recurse into, notably
-      `python3Packages` (`python314Packages` is there), are not in the index
-      and still need evaluation. Showing whether Hydra built a path, from
-      `store-paths.xz`, is not done.
+    - Index: sets that nixpkgs marks in no way (`pypy3Packages`,
+      `linuxPackages_6_18`, `coqPackages_9_1`) are not in it and still need
+      evaluation. Showing whether Hydra built a path, from `store-paths.xz`,
+      is not done.
     - `exportReferencesGraph`.
     - sha1 and md5 fixed outputs.
     - Builds of derivations that need system features (`kvm`, …).
