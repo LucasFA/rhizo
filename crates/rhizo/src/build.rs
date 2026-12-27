@@ -34,7 +34,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
 
     // Plan.
     let planned = (|| {
-        let sandbox = Sandbox::detect(host::sandbox_shell()?)?;
+        let sandbox = Sandbox::detect(host::settings()?)?;
         let targets = o.args.iter().map(|i| host::resolve(i)).collect::<Result<Vec<_>, _>>()?;
         let mut planner = Planner::new(&cache, &keys, &store, &sandbox);
         if o.has("--rebuild") {

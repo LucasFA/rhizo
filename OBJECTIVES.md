@@ -316,6 +316,11 @@ Open:
     - **`exportReferencesGraph`:** both forms, the files that
       `nix-store --load-db` reads and the `.attrs.json` attributes.
       nixpkgs' `closureInfo` comes out identical to Nix's.
+    - **Refusals:** a derivation for another system, or one that needs a
+      system feature the host's Nix doesn't offer, is refused while planning,
+      as Nix does. (Until 2026-12-27 rhizo ran such builders anyway.)
+    - **`builtin:fetchurl`** (what `<nix/fetchurl.nix>` and nixpkgs' bootstrap
+      use) is built in, `unpack` and `executable` included.
     - **Concurrency:** steps run as soon as what they need is valid, over a
       small dependency scheduler (`rhizo-core::tasks`): downloads in
       parallel, and `--jobs` builds at a time. After a failure nothing new
@@ -424,7 +429,9 @@ Open:
       `linuxPackages_6_18`, `coqPackages_9_1`) are not in it and still need
       evaluation. Showing whether Hydra built a path, from `store-paths.xz`,
       is not done.
-    - Builds of derivations that need system features (`kvm`, …).
+    - The `uid-range` and `recursive-nix` system features, and the builtin
+      builders other than `builtin:fetchurl` (`buildenv`, `unpack-channel`).
+    - `/dev/kvm` in the sandbox is untested: no machine with KVM so far.
 - **M3. Surface language MVP (C4).** Type checker and compile-to-derivation;
   package a tool on top of nixpkgs' `stdenv`, exposed as a flake output.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed

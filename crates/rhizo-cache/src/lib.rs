@@ -10,7 +10,6 @@ pub mod substitute;
 
 use std::fmt;
 use std::io::{self, BufReader, Read};
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rhizo_core::StorePath;
@@ -83,26 +82,56 @@ impl From<io::Error> for CacheError {
     }
 }
 
-/// An HTTP binary cache.
-pub struct BinaryCache {
-    base: String,
+/// Gets URLs: `http://`, `https://`, and `file://` from disk.
+pub struct Client {
     agent: ureq::Agent,
 }
 
-impl BinaryCache {
-    pub fn new(base_url: &str) -> Self {
+impl Default for Client {
+    fn default() -> Self {
         // ureq uses the process-wide rustls provider; we build with `ring`.
         // Installing fails harmlessly if one is already installed. rustls
         // deprecates `ring` for lacking post-quantum key exchange; that is
         // acceptable here because downloads are trusted through the signed
-        // narinfo and the NAR hash, not through TLS.
+        // narinfo and the NAR hash, or a fixed output's hash, not through TLS.
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let agent = ureq::Agent::config_builder()
             .user_agent(concat!("rhizo/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
-        Self { base: base_url.trim_end_matches('/').to_owned(), agent }
+        Self { agent }
+    }
+}
+
+impl Client {
+    /// The body of `url`, or `None` if there is nothing (404).
+    pub fn get(&self, url: &str) -> Result<Option<Box<dyn Read + Send>>, CacheError> {
+        let failed = |reason: String| Err(CacheError::Http { url: url.to_owned(), reason });
+        if let Some(path) = url.strip_prefix("file://") {
+            return match std::fs::File::open(path) {
+                Ok(f) => Ok(Some(Box::new(f))),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => failed(e.to_string()),
+            };
+        }
+        match self.agent.get(url).call() {
+            Ok(r) => Ok(Some(Box::new(r.into_body().into_reader()))),
+            Err(ureq::Error::StatusCode(404)) => Ok(None),
+            Err(e) => failed(e.to_string()),
+        }
+    }
+}
+
+/// An HTTP binary cache.
+pub struct BinaryCache {
+    base: String,
+    client: Client,
+}
+
+impl BinaryCache {
+    pub fn new(base_url: &str) -> Self {
+        Self { base: base_url.trim_end_matches('/').to_owned(), client: Client::default() }
     }
 
     pub fn base_url(&self) -> &str {
@@ -116,18 +145,7 @@ impl BinaryCache {
         if rel.starts_with('/') || rel.split('/').any(|c| c == "..") {
             return Err(CacheError::Http { url, reason: "path escapes the cache".into() });
         }
-        if let Some(dir) = self.base.strip_prefix("file://") {
-            return match std::fs::File::open(Path::new(dir).join(rel)) {
-                Ok(f) => Ok(Some(Box::new(f))),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(CacheError::Http { url, reason: e.to_string() }),
-            };
-        }
-        match self.agent.get(&url).call() {
-            Ok(r) => Ok(Some(Box::new(r.into_body().into_reader()))),
-            Err(ureq::Error::StatusCode(404)) => Ok(None),
-            Err(e) => Err(CacheError::Http { url, reason: e.to_string() }),
-        }
+        self.client.get(&url)
     }
 
     /// The narinfo for `path`, or `None` if the cache doesn't have it. The

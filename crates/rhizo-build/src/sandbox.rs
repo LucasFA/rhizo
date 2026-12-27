@@ -18,6 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
+use rhizo_cache::Client;
 use rhizo_core::derivation::Derivation;
 use rhizo_core::narinfo::NarInfo;
 use rhizo_core::store_path::IngestionMethod;
@@ -26,6 +27,7 @@ use rhizo_core::{StorePath, hash, nar, nixbase32};
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::BuildError;
+use crate::host::Settings;
 use rhizo_core::json::{self, Json};
 
 use crate::attrs_sh::attrs_sh;
@@ -40,13 +42,18 @@ pub struct Sandbox {
     pub bwrap_version: String,
     /// The store path holding `/bin/sh`, and the file within it.
     pub shell: Option<(StorePath, String)>,
+    pub systems: BTreeSet<String>,
+    pub features: BTreeSet<String>,
     pub cores: usize,
 }
+
+/// Features that need more from the sandbox than being allowed.
+const UNSUPPORTED_FEATURES: [&str; 2] = ["uid-range", "recursive-nix"];
 
 impl Sandbox {
     /// Finds bwrap: `$RHIZO_BWRAP`, the path the package was built with,
     /// or `bwrap` on `PATH`.
-    pub fn detect(shell: Option<(StorePath, String)>) -> Result<Self, BuildError> {
+    pub fn detect(host: Settings) -> Result<Self, BuildError> {
         let bwrap = std::env::var_os("RHIZO_BWRAP")
             .map(PathBuf::from)
             .or_else(|| option_env!("RHIZO_BWRAP").map(PathBuf::from))
@@ -57,7 +64,52 @@ impl Sandbox {
             .map_err(|e| BuildError::Host(format!("cannot run {}: {e}", bwrap.display())))?;
         let bwrap_version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        Ok(Self { bwrap, bwrap_version, shell, cores })
+        let Settings { shell, systems, mut features } = host;
+        features.retain(|f| !UNSUPPORTED_FEATURES.contains(&f.as_str()));
+        Ok(Self { bwrap, bwrap_version, shell, systems, features, cores })
+    }
+
+    /// Fails if this machine cannot build `drv`: it is for another system,
+    /// or needs a system feature that is missing here.
+    pub fn check(&self, drv_path: &StorePath, drv: &Derivation) -> Result<(), BuildError> {
+        let list = |xs: &BTreeSet<String>| xs.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+        let refuse = |why: String| Err(BuildError::Unsupported(format!("cannot build {drv_path}: {why}")));
+        if let Some(name) = drv.builder.strip_prefix("builtin:") {
+            return match name {
+                "fetchurl" => Ok(()),
+                _ => refuse(format!("rhizo has no builtin builder {name:?}")),
+            };
+        }
+        if !self.systems.contains(&drv.platform) {
+            return refuse(format!(
+                "it is for {}, and this machine builds {}",
+                drv.platform,
+                list(&self.systems)
+            ));
+        }
+        let required: BTreeSet<String> = match structured_attrs(drv_path, drv)? {
+            Some(m) => m
+                .get("requiredSystemFeatures")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|f| f.as_str().map(str::to_owned))
+                .collect(),
+            None => drv
+                .env
+                .get("requiredSystemFeatures")
+                .map(|v| v.split_whitespace().map(str::to_owned).collect())
+                .unwrap_or_default(),
+        };
+        let missing: BTreeSet<String> = required.difference(&self.features).cloned().collect();
+        if !missing.is_empty() {
+            return refuse(format!(
+                "it needs the system features {}, and this machine has {}",
+                list(&missing),
+                list(&self.features)
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -79,6 +131,19 @@ const PASSWD: &str = "root:x:0:0:Nix build user:/build:/noshell\n\
 const GROUP: &str = "root:x:0:\nnixbld:!:100:\nnogroup:x:65534:\n";
 const HOSTS: &str = "127.0.0.1 localhost\n::1 localhost\n";
 
+/// The derivation's structured attributes, if it uses them.
+fn structured_attrs(
+    drv_path: &StorePath,
+    drv: &Derivation,
+) -> Result<Option<BTreeMap<String, Json>>, BuildError> {
+    let Some(j) = drv.env.get("__json") else { return Ok(None) };
+    match json::parse(j) {
+        Ok(Json::Object(m)) => Ok(Some(m)),
+        Ok(_) => Err(BuildError::Unsupported(format!("{drv_path}: __json is not an object"))),
+        Err(e) => Err(BuildError::Unsupported(format!("{drv_path}: __json: {e}"))),
+    }
+}
+
 /// The builder's environment, built the way Nix's `initEnv` does: defaults;
 /// then the derivation's variables (unless it uses structured attributes,
 /// which go to `.attrs.json` and `.attrs.sh` instead); then the
@@ -91,13 +156,7 @@ fn environment(
 ) -> Result<BTreeMap<String, String>, BuildError> {
     let drv = job.drv;
     let unsupported = |what: &str| BuildError::Unsupported(format!("{}: {what}", job.drv_path));
-    let structured = match drv.env.get("__json") {
-        Some(j) => match json::parse(j).map_err(|e| unsupported(&format!("__json: {e}")))? {
-            Json::Object(m) => Some(m),
-            _ => return Err(unsupported("__json is not an object")),
-        },
-        None => None,
-    };
+    let structured = structured_attrs(job.drv_path, drv)?;
     let mut env = BTreeMap::from([
         ("PATH".to_owned(), "/path-not-set".to_owned()),
         ("HOME".to_owned(), "/homeless-shelter".to_owned()),
@@ -196,6 +255,9 @@ fn bwrap_args(job: &BuildJob, sb: &Sandbox, store: &StoreRoot, top: &Path, fixed
     } else {
         push(&["--ro-bind", &s(&top.join("etc/hosts")), "/etc/hosts"]);
     }
+    if sb.features.contains("kvm") {
+        push(&["--dev-bind-try", "/dev/kvm", "/dev/kvm"]);
+    }
     if let Some((p, sub)) = &sb.shell {
         let real = store.real_path(p).join(sub);
         push(&["--ro-bind", &s(&real), "/bin/sh"]);
@@ -204,38 +266,24 @@ fn bwrap_args(job: &BuildJob, sb: &Sandbox, store: &StoreRoot, top: &Path, fixed
     a
 }
 
-/// Runs the builder, then checks, canonicalizes, scans and registers every
-/// output. Returns their validity records.
-pub fn build(
+/// Runs the builder in the sandbox, with its output going to `on_log` and
+/// the log file.
+fn run_builder(
     store: &StoreRoot,
     sb: &Sandbox,
     job: &BuildJob,
+    top: &Path,
+    fixed: bool,
     mut on_log: impl FnMut(&str) + Send,
-) -> Result<Vec<NarInfo>, BuildError> {
-    store.prepare()?;
-    let base = job.drv_path.base_name();
-    let top = store.var_dir().join("builds").join(&base);
-    nar::remove_tree(&top)?;
-    for d in ["build", "store", "etc"] {
-        fs::create_dir_all(top.join(d))?;
-    }
-    fs::write(top.join("etc/passwd"), PASSWD)?;
-    fs::write(top.join("etc/group"), GROUP)?;
-    fs::write(top.join("etc/hosts"), HOSTS)?;
-    for out in job.outputs.values() {
-        if !store.is_valid(out) {
-            nar::remove_tree(&store.real_path(out))?;
-        }
-    }
-    let fixed = job.drv.fixed_output()?.is_some();
-    let env = environment(job, sb, store, &top)?;
+) -> Result<(), BuildError> {
+    let env = environment(job, sb, store, top)?;
 
     let log_dir = store.var_dir().join("logs");
     fs::create_dir_all(&log_dir)?;
-    let log_path = log_dir.join(format!("{base}.log"));
+    let log_path = log_dir.join(format!("{}.log", job.drv_path.base_name()));
     let status = {
         let mut cmd = Command::new(&sb.bwrap);
-        cmd.args(bwrap_args(job, sb, store, &top, fixed));
+        cmd.args(bwrap_args(job, sb, store, top, fixed));
         for (k, v) in &env {
             cmd.arg("--setenv").arg(k).arg(v);
         }
@@ -270,6 +318,67 @@ pub fn build(
             log: log_path,
             tail,
         });
+    }
+    Ok(())
+}
+
+/// The builder that `<nix/fetchurl.nix>` uses: downloads `url` into `out`,
+/// unpacking it as a NAR if `unpack` is set. As it is only for fixed
+/// outputs, whatever it fetches is checked afterwards.
+fn fetchurl(job: &BuildJob, dir: &Path) -> Result<(), String> {
+    let attr = |k: &str| job.drv.env.get(k).map(String::as_str);
+    if job.drv.fixed_output().map_err(|e| e.to_string())?.is_none() {
+        return Err("only for fixed-output derivations".into());
+    }
+    let url = attr("url").ok_or("no url")?;
+    let body = Client::default().get(url).map_err(|e| e.to_string())?;
+    let mut body = body.ok_or_else(|| format!("{url}: not found"))?;
+    let out = dir.join(job.outputs["out"].base_name());
+    if attr("unpack") == Some("1") {
+        let compression = if url.ends_with(".xz") { "xz" } else { "none" };
+        let mut nar = rhizo_cache::decompress(compression, body).map_err(|e| e.to_string())?;
+        nar::restore(&mut nar, &out).map_err(|e| format!("{url}: {e}"))?;
+    } else {
+        let mut file = File::create(&out).map_err(|e| e.to_string())?;
+        io::copy(&mut body, &mut file).map_err(|e| format!("{url}: {e}"))?;
+    }
+    if attr("executable") == Some("1") {
+        fs::set_permissions(&out, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Runs the builder, then checks, canonicalizes, scans and registers every
+/// output. Returns their validity records.
+pub fn build(
+    store: &StoreRoot,
+    sb: &Sandbox,
+    job: &BuildJob,
+    on_log: impl FnMut(&str) + Send,
+) -> Result<Vec<NarInfo>, BuildError> {
+    store.prepare()?;
+    let base = job.drv_path.base_name();
+    let top = store.var_dir().join("builds").join(&base);
+    nar::remove_tree(&top)?;
+    for d in ["build", "store", "etc"] {
+        fs::create_dir_all(top.join(d))?;
+    }
+    fs::write(top.join("etc/passwd"), PASSWD)?;
+    fs::write(top.join("etc/group"), GROUP)?;
+    fs::write(top.join("etc/hosts"), HOSTS)?;
+    for out in job.outputs.values() {
+        if !store.is_valid(out) {
+            nar::remove_tree(&store.real_path(out))?;
+        }
+    }
+    let fixed = job.drv.fixed_output()?.is_some();
+    if job.drv.builder == "builtin:fetchurl" {
+        fetchurl(job, &top.join("store")).map_err(|e| BuildError::Output {
+            drv: job.drv_path.to_string(),
+            reason: format!("builtin:fetchurl: {e}"),
+        })?;
+    } else {
+        run_builder(store, sb, job, &top, fixed, on_log)?;
     }
 
     // Move outputs into the store root while they are still writable (moving

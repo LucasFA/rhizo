@@ -5,6 +5,7 @@
 //! nixpkgs' `hello` and compares it with cache.nixos.org.
 
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,7 +29,7 @@ fn sandbox() -> Option<Sandbox> {
         eprintln!("skipping: nix not found");
         return None;
     }
-    match host::sandbox_shell().and_then(Sandbox::detect) {
+    match host::settings().and_then(Sandbox::detect) {
         Ok(s) => Some(s),
         Err(e) => {
             eprintln!("skipping: {e}");
@@ -269,6 +270,91 @@ fn fixed_output_hash_is_checked() {
     let e = realise(&store, &sb, &empty_cache(), &drv).unwrap_err();
     assert_eq!(e.code(), "build.output", "{e}");
     assert!(e.to_string().contains("hash mismatch"), "{e}");
+}
+
+/// Serves the files of `dir` over HTTP until the tests end, and returns the
+/// URL. Fixed-output builders share the host's network in both sandboxes.
+fn serve(dir: PathBuf) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            let request = lines.next().unwrap_or_default();
+            lines.take_while(|l| !l.is_empty()).for_each(drop);
+            let name = request.split(' ').nth(1).unwrap_or("/").trim_start_matches('/').to_owned();
+            let (status, body) =
+                fs::read(dir.join(name)).map_or(("404 Not Found", Vec::new()), |b| ("200 OK", b));
+            let head =
+                format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
+        }
+    });
+    url
+}
+
+#[test]
+fn builtin_fetchurl_matches_nix() {
+    let Some(sb) = sandbox() else { return };
+    let t = TempDir::new("fetchurl");
+    let file = t.0.join("script");
+    fs::write(&file, "#!/bin/sh\n").unwrap();
+    let nar = t.0.join("script.nar.xz");
+    let pack = format!("nix-store --dump {} | xz > {}", file.display(), nar.display());
+    run(&["sh", "-c", &pack]);
+    let flat = hash::hex(&hash::sha256(b"#!/bin/sh\n"));
+    let recursive = hash::hex(&nar::hash_path(&file).unwrap().0);
+    fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let executable = hash::hex(&nar::hash_path(&file).unwrap().0);
+    let server = serve(t.0.clone());
+    for (name, file, mode, hash, extra) in [
+        ("plain", "script", "flat", flat, ""),
+        ("executable", "script", "recursive", executable, "executable = true;"),
+        ("unpack", "script.nar.xz", "recursive", recursive, "unpack = true;"),
+    ] {
+        let expr = format!(
+            r#"derivation {{
+              name = "rhizo-test-fetchurl-{name}"; system = "builtin"; builder = "builtin:fetchurl";
+              url = "{server}/{file}"; {extra}
+              outputHashMode = "{mode}"; outputHashAlgo = "sha256"; outputHash = "{hash}";
+            }}"#
+        );
+        assert_same_as_nix(&t.0, &sb, &instantiate(&t.0, name, &expr));
+    }
+}
+
+#[test]
+fn impossible_builds_are_refused_when_planning() {
+    let Some(mut sb) = sandbox() else { return };
+    let t = TempDir::new("refuse");
+    let store = StoreRoot::new(t.0.join("root"));
+    let expr = |name: &str, extra: &str| {
+        format!(
+            r#"derivation ({{
+              name = "rhizo-test-{name}"; system = builtins.currentSystem; builder = "/bin/sh";
+              args = [ "-c" "echo > $out" ];
+            }} // {{ {extra} }})"#
+        )
+    };
+    for (name, extra, why) in [
+        ("other-system", r#"system = "riscv128-plan9";"#, "riscv128-plan9"),
+        ("feature", r#"requiredSystemFeatures = [ "big-parallel" "warp" ];"#, "features warp,"),
+        ("attrs", r#"__structuredAttrs = true; requiredSystemFeatures = [ "warp" ];"#, "features warp,"),
+        ("uids", r#"requiredSystemFeatures = [ "uid-range" ];"#, "features uid-range,"),
+        ("builtin", r#"builder = "builtin:nonesuch";"#, "nonesuch"),
+    ] {
+        let drv = instantiate(&t.0, name, &expr(name, extra));
+        let cache = empty_cache();
+        let mut planner = Planner::new(&cache, &[], &store, &sb);
+        let e = planner.add_target(&Target { drv_path: drv, outputs: Default::default() }).unwrap_err();
+        assert_eq!(e.code(), "build.unsupported", "{name}: {e}");
+        assert!(e.to_string().contains(why), "{name}: {e}");
+    }
+    // A feature the host has is no obstacle.
+    sb.features.insert("warp".into());
+    let drv = instantiate(&t.0, "ok", &expr("ok", r#"requiredSystemFeatures = [ "warp" ];"#));
+    realise(&store, &sb, &empty_cache(), &drv).unwrap();
 }
 
 #[test]

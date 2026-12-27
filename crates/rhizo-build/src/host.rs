@@ -126,21 +126,40 @@ pub fn eval(expr: &str) -> Result<Eval, BuildError> {
     json::parse(&text).map(Eval::Value).map_err(|e| BuildError::Host(format!("nix eval: {e}")))
 }
 
-/// The file the host's Nix sandbox puts at `/bin/sh`, from its
-/// `sandbox-paths` setting, as a store path and the path within it.
-pub fn sandbox_shell() -> Result<Option<(StorePath, String)>, BuildError> {
-    let setting = run("nix", &["config", "show", "sandbox-paths"])?;
-    for entry in setting.split_whitespace() {
-        if let Some(src) = entry.strip_prefix("/bin/sh=") {
-            let rest = src
-                .strip_prefix("/nix/store/")
-                .ok_or_else(|| BuildError::Host(format!("sandbox shell {src} is not in the store")))?;
-            let (base, sub) = rest.split_once('/').unwrap_or((rest, ""));
-            let p = StorePath::from_base_name(base).map_err(|e| BuildError::Host(e.to_string()))?;
-            return Ok(Some((p, sub.to_owned())));
-        }
-    }
-    Ok(None)
+/// What the host's Nix is configured to build, and how.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    /// The file its sandbox puts at `/bin/sh` (from `sandbox-paths`), as a
+    /// store path and the path within it.
+    pub shell: Option<(StorePath, String)>,
+    /// The systems it can build for: its own and `extra-platforms`.
+    pub systems: BTreeSet<String>,
+    /// What a derivation may ask for in `requiredSystemFeatures`.
+    pub features: BTreeSet<String>,
+}
+
+pub fn settings() -> Result<Settings, BuildError> {
+    let config = json::parse(&run("nix", &["config", "show", "--json"])?)
+        .map_err(|e| BuildError::Host(format!("nix config show: {e}")))?;
+    let value = |k: &str| {
+        let v = config.get(k).and_then(|s| s.get("value"));
+        v.ok_or_else(|| BuildError::Host(format!("nix config show: no {k}")))
+    };
+    let strings = |v: &Json| -> BTreeSet<String> {
+        v.as_array().into_iter().flatten().filter_map(Json::as_str).map(str::to_owned).collect()
+    };
+    let mut systems = strings(value("extra-platforms")?);
+    systems.extend(value("system")?.as_str().map(str::to_owned));
+    let shell = value("sandbox-paths")?.get("/bin/sh").and_then(|s| s.get("source")?.as_str());
+    let shell = shell.map(|src| {
+        let rest = src
+            .strip_prefix("/nix/store/")
+            .ok_or_else(|| BuildError::Host(format!("sandbox shell {src} is not in the store")))?;
+        let (base, sub) = rest.split_once('/').unwrap_or((rest, ""));
+        let p = StorePath::from_base_name(base).map_err(|e| BuildError::Host(e.to_string()))?;
+        Ok::<_, BuildError>((p, sub.to_owned()))
+    });
+    Ok(Settings { shell: shell.transpose()?, systems, features: strings(value("system-features")?) })
 }
 
 /// What the host store records about `path`. URL and compression are left

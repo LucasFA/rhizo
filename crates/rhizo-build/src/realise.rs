@@ -189,6 +189,7 @@ impl<'a> Planner<'a> {
         }
 
         // Build it. Nix builds every output of a derivation at once.
+        self.sandbox.check(drv_path, &drv)?;
         let mut needs = BTreeSet::new();
         for (input, input_outs) in &drv.input_drvs {
             let input = StorePath::parse(input).map_err(DrvError::from)?;
