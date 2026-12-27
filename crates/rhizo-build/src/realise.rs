@@ -64,7 +64,13 @@ impl Plan {
     }
 }
 
-type Loader = fn(&str) -> Result<Derivation, DrvError>;
+type Loader<'a> = Box<dyn FnMut(&str) -> Result<Derivation, DrvError> + 'a>;
+
+/// Reads a derivation from `store`, or else from the host store.
+pub(crate) fn load_drv(store: &StoreRoot, path: &str) -> Result<Derivation, DrvError> {
+    let p = StorePath::parse(path)?;
+    if store.is_valid(&p) { read_drv(&store.real_path(&p).to_string_lossy()) } else { read_drv(path) }
+}
 
 pub struct Planner<'a> {
     cache: &'a BinaryCache,
@@ -73,7 +79,7 @@ pub struct Planner<'a> {
     sandbox: &'a Sandbox,
     /// Derivations to build even if their outputs could be substituted.
     rebuild: BTreeSet<StorePath>,
-    hasher: DrvHasher<Loader>,
+    hasher: DrvHasher<Loader<'a>>,
     /// Paths that are valid, or will be once the steps so far have run.
     planned: HashSet<StorePath>,
     scheduled_builds: HashSet<StorePath>,
@@ -93,7 +99,7 @@ impl<'a> Planner<'a> {
             store,
             sandbox,
             rebuild: BTreeSet::new(),
-            hasher: DrvHasher::new(read_drv as Loader),
+            hasher: DrvHasher::new(Box::new(|p: &str| load_drv(store, p))),
             planned: HashSet::new(),
             scheduled_builds: HashSet::new(),
             plan: Plan::default(),
@@ -160,7 +166,7 @@ impl<'a> Planner<'a> {
         drv_path: &StorePath,
         wanted: &BTreeSet<String>,
     ) -> Result<BTreeMap<String, StorePath>, BuildError> {
-        let drv = read_drv(&drv_path.to_string())?;
+        let drv = load_drv(self.store, &drv_path.to_string())?;
         let name = drv_path.drv_name().expect("a .drv path");
         let all = self.hasher.output_paths(&drv, name)?;
         if let Some(bad) = wanted.iter().find(|o| !all.contains_key(*o)) {

@@ -9,9 +9,11 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use rhizo_core::derivation::DrvHasher;
 use rhizo_core::drv_graph::DrvGraph;
+use rhizo_core::json::{self, Json};
 use rhizo_core::store::{Checker, read_drv};
-use rhizo_core::{hash, nar, nixbase32, store_path};
+use rhizo_core::{drv_json, hash, nar, nixbase32, store_path};
 
 fn nix(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new(args[0]).args(&args[1..]).output().ok()?;
@@ -161,10 +163,14 @@ fn handwritten_derivations_match() {
 
 #[test]
 fn nixpkgs_hello_closure_matches() {
-    if !have_nix() || std::env::var("RHIZO_PARITY_NIXPKGS").as_deref() == Ok("0") {
+    if !have_nix() {
         return;
     }
+    if std::env::var("RHIZO_PARITY_NIXPKGS").as_deref() == Ok("0") {
+        return eprintln!("skipping: RHIZO_PARITY_NIXPKGS=0");
+    }
     let drv = nix_str(&["nix", "eval", "--raw", "nixpkgs#hello.drvPath"]).unwrap();
+    assert!(json_roundtrip(&drv) > 100);
     let results = Checker::default().check_closure(&drv);
     assert!(results.len() > 100, "suspiciously small closure: {}", results.len());
     let bad: Vec<_> = results.iter().filter(|(_, r)| !r.as_ref().is_ok_and(|c| c.ok())).collect();
@@ -405,5 +411,111 @@ fn rebuilds_match_what_nix_changes() {
         let actual: BTreeSet<String> =
             after.into_iter().filter(|(n, outs)| outputs_before[n] != *outs).map(|(n, _)| n).collect();
         assert_eq!(predicted, actual, "changing {changed}");
+    }
+}
+
+/// Removes the output paths of a derivation in JSON.
+fn blank_outputs(drv: &mut Json) {
+    let Json::Object(m) = drv else { panic!("not an object") };
+    let Some(Json::Object(outputs)) = m.get_mut("outputs") else { panic!("no outputs") };
+    let names: Vec<String> = outputs.keys().cloned().collect();
+    for o in outputs.values_mut() {
+        let Json::Object(o) = o else { panic!("not an object") };
+        o.remove("path");
+    }
+    let Some(Json::Object(env)) = m.get_mut("env") else { panic!("no env") };
+    for name in names {
+        env.insert(name, Json::String(String::new()));
+    }
+}
+
+/// Every derivation in the closure of `drv`, shown by Nix as JSON without
+/// its output paths, must become the same file again.
+fn json_roundtrip(drv: &str) -> usize {
+    let shown = nix_str(&["nix", "derivation", "show", "--recursive", drv]).unwrap();
+    let shown = json::parse(&shown).unwrap();
+    let mut hasher = DrvHasher::new(read_drv);
+    let all = shown.get("derivations").and_then(Json::as_object).unwrap();
+    for (base, v) in all {
+        let mut v = v.clone();
+        blank_outputs(&mut v);
+        let (name, mut drv) = drv_json::parse(&v).unwrap_or_else(|e| panic!("{base}: {e}"));
+        let path = drv_json::complete(&name, &mut drv, &mut hasher).unwrap_or_else(|e| panic!("{base}: {e}"));
+        assert_eq!(path.base_name(), *base);
+        assert_eq!(drv.to_aterm().into_bytes(), fs::read(path.to_string()).unwrap(), "{base}");
+    }
+    all.len()
+}
+
+#[test]
+fn derivations_from_json_match_nix() {
+    if !have_nix() {
+        return;
+    }
+    let expr = r#"let d = a: derivation ({ system = "x"; builder = "/b"; } // a); in d {
+      name = "json-top"; __structuredAttrs = true; outputs = [ "out" "dev" ];
+      list = [ 1 (-7) 2.5 0.1 1.0 true null "\n\t\"\\é" { a.b = [ ]; } ];
+      nar = d { name = "nar"; outputHash = "sha256-9v7b6pvlx1WyNgmmyRbquy/NZUev21epOQBK3x6jFUM="; outputHashMode = "recursive"; };
+      flat = d { name = "flat"; outputHash = builtins.hashString "sha1" "x"; outputHashAlgo = "sha1"; };
+      md5 = d { name = "md5"; outputHash = builtins.hashString "md5" "x"; outputHashAlgo = "md5"; };
+      sha512 = d { name = "sha512"; outputHash = builtins.hashString "sha512" "x"; outputHashAlgo = "sha512"; };
+      plain = d { name = "plain"; outputs = [ "lib" "out" ]; args = [ "a\nb" ]; text = builtins.toFile "text" "hi"; };
+    }"#;
+    let drv = nix_str(&["nix-instantiate", "-E", expr]).unwrap();
+    assert_eq!(json_roundtrip(&drv), 6);
+}
+
+#[test]
+fn json_that_nix_refuses_is_refused() {
+    if !have_nix() {
+        return;
+    }
+    let good = r#"{"name":"rhizo-json","version":4,"system":"x","builder":"/b","args":[],"env":{"out":""},
+        "outputs":{"out":{}},"inputs":{"drvs":{},"srcs":[]}}"#;
+    let add = |text: &str| {
+        let v = json::parse(text).unwrap();
+        let (name, mut drv) = drv_json::parse(&v).ok()?;
+        Some(drv_json::complete(&name, &mut drv, &mut DrvHasher::new(read_drv)).ok()?.to_string())
+    };
+    let nix_add = |text: &str| {
+        let t = TempDir::new("drv-json");
+        let file = t.0.join("drv.json");
+        fs::write(&file, text).unwrap();
+        let out = Command::new("nix")
+            .args(["derivation", "add", "--dry-run"])
+            .stdin(fs::File::open(&file).unwrap())
+            .output()
+            .unwrap();
+        out.status.success().then(|| String::from_utf8(out.stdout).unwrap().trim().to_owned())
+    };
+    assert!(add(good).is_some());
+    assert_eq!(add(good), nix_add(good));
+    let fixed = good.replace(
+        r#""out":{}"#,
+        r#""out":{"method":"nar","hash":"sha256-9v7b6pvlx1WyNgmmyRbquy/NZUev21epOQBK3x6jFUM="}"#,
+    );
+    // A fixed output's variable can be missing.
+    for text in [fixed.clone(), fixed.replace(r#""env":{"out":""}"#, r#""env":{}"#)] {
+        assert!(add(&text).is_some());
+        assert_eq!(add(&text), nix_add(&text));
+    }
+    for (from, to) in [
+        (r#""env":{"out":""}"#, r#""env":{}"#),
+        (r#""out":{}"#, r#""out":{"path":"00000000000000000000000000000000-rhizo-json"}"#),
+        (r#""env":{"out":""}"#, r#""env":{"out":"/wrong"}"#),
+        (r#""version":4"#, r#""version":3"#),
+        ("rhizo-json", "bad name"),
+        (r#""args":[]"#, r#""args":[1]"#),
+        (r#""srcs":[]"#, r#""srcs":["/etc/passwd"]"#),
+        (r#""builder":"/b","#, ""),
+    ] {
+        let bad = good.replace(from, to);
+        assert_ne!(bad, good);
+        assert_eq!(nix_add(&bad), None, "Nix takes {bad}");
+        assert_eq!(add(&bad), None, "{bad}");
+    }
+    // Stricter than Nix: a misspelt key, and a number Nix would rewrite.
+    for extra in [r#""structuredAtrs":{},"#, r#""structuredAttrs":{"x":1.50},"#] {
+        assert_eq!(add(&good.replacen('{', &format!("{{{extra}"), 1)), None);
     }
 }

@@ -88,12 +88,12 @@ implementation.
 - **G9. Minimal core.** A line-count and dependency budget for the core,
   reviewed at every milestone. The target is a core that one person can read
   in a weekend.
-  - Current count: about 3,250 lines in `rhizo-core` (including its unit
+  - Current count: about 3,500 lines in `rhizo-core` (including its unit
     tests) with one dependency (`sha2`). `rhizo-cache` has about 500 lines
     and four direct dependencies (`ureq`/`rustls` with `ring`,
     `ed25519-dalek`, `ruzstd`, `lzma-rs`), all pure Rust except `ring`. Its
     network and crypto dependencies are kept out of the core on purpose.
-    `rhizo-build` has about 2,400 lines, no new crates, and one runtime
+    `rhizo-build` has about 2,650 lines, no new crates, and one runtime
     tool (bubblewrap).
 
 ## 4. Non-goals (for now)
@@ -268,6 +268,11 @@ Open:
     - `rhizo drv check --closure` passes on 100% of the closures of `hello`
       (621 derivations), `python3`, `git`, `ripgrep`, `ghc`, `firefox` (3,474)
       and `texliveMedium` (5,171).
+    - `rhizo drv add` writes derivations from JSON, in the format of `nix
+      derivation show`, to a store root, computing the output paths. This is
+      how a frontend other than Nix's evaluator (M3) can write derivations;
+      `rhizo build` builds them. All derivations behind `hello` come out byte
+      for byte the same after a round trip through Nix's JSON.
     - The NAR hash of a 219 MB nixpkgs source tree matches Nix's database.
     - NAR unpacking into canonical store form (read-only, mtime 1). It rejects
       `..` and `/` in names, unsorted or duplicate entries, nonzero padding,
@@ -291,7 +296,6 @@ Open:
         freshly generated keys, and check that tampered NARs and untrusted
         signers are rejected.
   - Open:
-    - Writing `.drv` files to the store.
     - A store root at `/nix/store` itself, which needs our own daemon (M7).
       Until then, a store root is a chroot-style directory.
 - **M2. Consume nixpkgs and flakes by delegation.** `rhizo build nixpkgs#hello

@@ -51,6 +51,10 @@ commands:
                                       check that rhizo computes the same .drv and
                                       output paths as Nix recorded; with --closure,
                                       also every derivation the given ones depend on
+  drv add --store-root=DIR [--dry-run] [--json] <file.json|->...
+                                      write derivations to DIR, given as the JSON of
+                                      `nix derivation show`; empty output paths are
+                                      filled in. `rhizo build` can build them
   substitute --store-root=DIR [--dry-run] [--json] [--cache=URL] [--trusted-key=NAME:KEY]... <path>...
                                       download <path>s and their closures from a binary
                                       cache (default https://cache.nixos.org) into
@@ -222,6 +226,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
                 }
             }
             Ok(ExitCode::SUCCESS)
+        }
+        ["drv", "add", rest @ ..] => {
+            build::drv_add(&Opts::parse(rest, &["--json", "--dry-run", "--store-root="])?)
         }
         ["drv", "check", rest @ ..] => {
             let o = Opts::parse(rest, &["--json", "--closure"])?;

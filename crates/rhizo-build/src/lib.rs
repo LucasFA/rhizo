@@ -4,6 +4,7 @@
 //! Evaluation is still delegated to the host's Nix ([`host`]); everything
 //! after the `.drv` files exist is rhizo's own.
 
+pub mod add;
 pub mod attrs_sh;
 mod export_graph;
 pub mod host;

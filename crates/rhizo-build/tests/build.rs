@@ -16,7 +16,7 @@ use rhizo_build::sandbox::Sandbox;
 use rhizo_cache::keys::{self, PublicKey};
 use rhizo_cache::{BinaryCache, CACHE_NIXOS_ORG};
 use rhizo_core::store_root::StoreRoot;
-use rhizo_core::{StorePath, hash, nar};
+use rhizo_core::{StorePath, hash, json, nar};
 
 fn run(args: &[&str]) -> String {
     let out = Command::new(args[0]).args(&args[1..]).output().expect("spawn");
@@ -355,6 +355,69 @@ fn impossible_builds_are_refused_when_planning() {
     sb.features.insert("warp".into());
     let drv = instantiate(&t.0, "ok", &expr("ok", r#"requiredSystemFeatures = [ "warp" ];"#));
     realise(&store, &sb, &empty_cache(), &drv).unwrap();
+}
+
+#[test]
+fn adds_and_builds_a_derivation_nix_never_saw() {
+    let Some(sb) = sandbox() else { return };
+    let t = TempDir::new("add");
+    let store = StoreRoot::new(t.0.join("root"));
+    let base = |p: &str| p.trim_start_matches("/nix/store/").to_owned();
+    // It uses a source and a derivation from the host store, which has a
+    // source of its own.
+    let expr = r#"derivation { name = "rhizo-test-add-dep"; system = builtins.currentSystem; builder = "/bin/sh";
+      args = [ "-c" "read x < ${builtins.toFile "inner" "hi\n"}; echo $x > $out" ]; }"#;
+    let dep = instantiate(&t.0, "dep", expr).to_string();
+    let dep_out = run(&["nix-store", "-q", "--outputs", &dep]);
+    let src_file = t.0.join("outer");
+    fs::write(&src_file, "there\n").unwrap();
+    let src = run(&["nix-store", "--add", src_file.to_str().unwrap()]);
+    let system = run(&["nix", "config", "show", "system"]);
+    let text = |name: &str, dep: &str, dep_out: &str| {
+        format!(
+            r#"{{"name":"{name}","version":4,"system":"{system}","builder":"/bin/sh",
+              "args":["-c","read a < {dep_out}; read b < {src}; echo $a $b > $out"],
+              "env":{{"out":""}},"outputs":{{"out":{{}}}},
+              "inputs":{{"drvs":{{"{}":{{"outputs":["out"],"dynamicOutputs":{{}}}}}},"srcs":["{}"]}}}}"#,
+            base(dep),
+            base(&src)
+        )
+    };
+    let add =
+        |text: &str, dry_run| rhizo_build::add::add(&store, &json::parse(text).unwrap(), dry_run).unwrap();
+
+    // A name that no earlier run has used.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let first = text(&format!("rhizo-test-add-{now}"), &dep, &dep_out);
+    let dry = add(&first, true);
+    assert!(!store.root().exists(), "a dry run writes nothing");
+    let ours = add(&first, false);
+    assert_eq!(ours.drv_path, dry.drv_path);
+    assert!(!Path::new(&ours.drv_path.to_string()).exists(), "the host store has it already");
+    assert_eq!(add(&first, false).drv_path, ours.drv_path, "adding it again changes nothing");
+
+    // One that depends on the first, which is only in our store.
+    let second = text("rhizo-test-add-2", &ours.drv_path.to_string(), &ours.outputs["out"]);
+    let second = add(&second, false);
+    realise(&store, &sb, &empty_cache(), &second.drv_path).unwrap();
+    let out = StorePath::parse(&second.outputs["out"]).unwrap();
+    assert_eq!(fs::read_to_string(store.real_path(&out)).unwrap(), "hi there there\n");
+
+    // Nix, given the first, writes and records the same file, and builds the
+    // same output.
+    let file = t.0.join("first.json");
+    fs::write(&file, &first).unwrap();
+    let theirs = run(&["sh", "-c", &format!("nix derivation add < {}", file.display())]);
+    assert_eq!(theirs, ours.drv_path.to_string());
+    let info = store.info(&ours.drv_path).unwrap();
+    let their_info = host::path_info(&ours.drv_path).unwrap();
+    assert_eq!(
+        (info.nar_hash, info.nar_size, info.references, info.ca),
+        (their_info.nar_hash, their_info.nar_size, their_info.references, their_info.ca)
+    );
+    let real = store.real_path(&ours.drv_path);
+    assert_eq!(nar::hash_path(&real).unwrap().0, info.nar_hash);
+    assert_same_as_nix(&t.0, &sb, &ours.drv_path);
 }
 
 #[test]

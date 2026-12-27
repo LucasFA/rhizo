@@ -8,6 +8,7 @@
 pub mod base64;
 pub mod derivation;
 pub mod drv_graph;
+pub mod drv_json;
 pub mod flake_lock;
 pub mod graph;
 pub mod hash;

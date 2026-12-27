@@ -58,10 +58,18 @@ pub struct FixedOutput<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrvError {
-    Parse { offset: usize, expected: &'static str },
+    Parse {
+        offset: usize,
+        expected: &'static str,
+    },
     Unsupported(String),
+    /// JSON that doesn't describe a derivation.
+    Json(String),
     StorePath(StorePathError),
-    Load { path: String, reason: String },
+    Load {
+        path: String,
+        reason: String,
+    },
 }
 
 impl DrvError {
@@ -70,6 +78,7 @@ impl DrvError {
         match self {
             Self::Parse { .. } => "drv.parse",
             Self::Unsupported(_) => "drv.unsupported",
+            Self::Json(_) => "drv.json",
             Self::StorePath(_) => "drv.store-path",
             Self::Load { .. } => "drv.load",
         }
@@ -82,6 +91,7 @@ impl fmt::Display for DrvError {
             Self::Parse { offset, expected } => {
                 write!(f, "invalid derivation at byte {offset}: expected {expected}")
             }
+            Self::Json(why) => write!(f, "not a derivation: {why}"),
             Self::Unsupported(what) => write!(f, "unsupported derivation feature: {what}"),
             Self::StorePath(e) => e.fmt(f),
             Self::Load { path, reason } => write!(f, "cannot load {path}: {reason}"),

@@ -95,6 +95,15 @@ fn dump_node(path: &Path, w: &mut impl Write) -> io::Result<()> {
     write_str(w, b")")
 }
 
+/// The NAR serialization of a file that isn't executable, given its contents.
+pub fn of_file(contents: &[u8]) -> Vec<u8> {
+    let mut nar = Vec::new();
+    for s in [MAGIC.as_bytes(), b"(", b"type", b"regular", b"contents", contents, b")"] {
+        write_str(&mut nar, s).expect("writing to memory");
+    }
+    nar
+}
+
 /// The SHA-256 of `path`'s NAR serialization: Nix's "NAR hash".
 pub fn hash_path(path: &Path) -> io::Result<(Sha256Hash, u64)> {
     struct Counting(Sha256, u64);

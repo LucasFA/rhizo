@@ -166,6 +166,14 @@ const TOOLS: &[Tool] = &[
         params: &[param("paths", Args, true, "Store paths"), INTO, DRY_RUN, CACHE, KEY],
     },
     Tool {
+        name: "drv_add",
+        read_only: false,
+        help: "Write derivations to a store root, for `build` with the same store root. Each is given as \
+               a JSON file in the format of `nix derivation show` (one derivation, version 4). Leave \
+               output paths out of `outputs`, and empty in `env`, to have them computed.",
+        params: &[param("files", Args, true, "Paths of JSON files"), INTO, DRY_RUN],
+    },
+    Tool {
         name: "drv_check",
         read_only: true,
         help: "Check that rhizo computes the same paths for .drv files as Nix did.",

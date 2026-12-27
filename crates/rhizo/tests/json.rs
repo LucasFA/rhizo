@@ -220,6 +220,16 @@ fn every_kind_of_line_matches_the_schema() {
     let path = found[0].get("outputs").and_then(|o| o.get("out")?.as_str()).unwrap();
     c.check("lookup", &[&flake, "refused", "aborts", "nosuch", path], 1);
 
+    // The same derivation again, without its output path.
+    let shown = json::parse(&run(&["nix", "derivation", "show", &drv])).unwrap();
+    let app_drv = shown.get("derivations").unwrap().as_object().unwrap().values().next().unwrap().dump();
+    let blank = app_drv.replace(path.trim_start_matches("/nix/store/"), "").replace("/nix/store/\"", "\"");
+    let file = c.write("app.json", &blank.replace(r#"{"path":""}"#, "{}"));
+    let added = c.check("drv add", &[&format!("--store-root={}", c.dir.join("add").display()), &file], 0);
+    assert_eq!(added[0].get("drv").and_then(Json::as_str), Some(&*drv));
+    let bad = c.write("bad.json", "{}");
+    assert_eq!(code(&c.check("drv add", &[&root, &bad], 1)), "drv.json");
+
     // A signed cache with one path, for `substitute`, and for `build` to
     // substitute from.
     let key = c.write("key", &run(&["nix", "key", "generate-secret", "--key-name", "rhizo-json-1"]));

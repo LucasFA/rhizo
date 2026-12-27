@@ -2,6 +2,7 @@
 
 use std::process::ExitCode;
 
+use rhizo_build::add;
 use rhizo_build::realise::{self, Event, Plan, Planner};
 use rhizo_build::sandbox::Sandbox;
 use rhizo_build::{BuildError, host};
@@ -154,4 +155,40 @@ fn print_event(ev: &Event, json: bool) {
         Event::Log { line, .. } => eprintln!("  | {line}"),
         Event::Fetching { .. } | Event::Importing { .. } | Event::Valid { .. } => {}
     }
+}
+
+pub fn drv_add(o: &Opts) -> Result<ExitCode, String> {
+    let json = o.has("--json");
+    let root = o.value("--store-root").ok_or("drv add: --store-root=DIR is required")?;
+    if o.args.is_empty() {
+        return Err(format!("drv add: expected a JSON file, or - for standard input\n\n{USAGE}"));
+    }
+    let store = StoreRoot::new(root);
+    for file in &o.args {
+        let text = match *file {
+            "-" => std::io::read_to_string(std::io::stdin()),
+            f => std::fs::read_to_string(f),
+        };
+        let text = text.map_err(|e| format!("cannot read {file}: {e}"))?;
+        let v = rhizo_core::json::parse(&text).map_err(|e| format!("{file}: {e}"))?;
+        match add::add(&store, &v, o.has("--dry-run")) {
+            Ok(added) if json => {
+                let outs: Vec<String> =
+                    added.outputs.iter().map(|(n, p)| format!("{}:{}", json_str(n), json_str(p))).collect();
+                let drv = json_str(&added.drv_path.to_string());
+                outln!(r#"{{"drv":{drv},"outputs":{{{}}}}}"#, outs.join(","));
+            }
+            Ok(added) => outln!("{}", added.drv_path),
+            Err(e) => {
+                if json {
+                    let message = json_str(&format!("{file}: {e}"));
+                    outln!(r#"{{"error":{{"code":"{}","message":{message}}}}}"#, e.code());
+                } else {
+                    eprintln!("rhizo: {file}: {e}");
+                }
+                return Ok(ExitCode::from(1));
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }

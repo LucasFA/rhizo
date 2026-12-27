@@ -11,6 +11,7 @@
         {"$ref": "#/$defs/error"}
       ]
     },
+    "drv add": {"oneOf": [{"$ref": "#/$defs/drvAdded"}, {"$ref": "#/$defs/error"}]},
     "substitute": {
       "oneOf": [
         {"$ref": "#/$defs/substitutePlan"}, {"$ref": "#/$defs/fetching"}, {"$ref": "#/$defs/valid"},
@@ -106,6 +107,15 @@
         }
       },
       "required": ["summary"], "additionalProperties": false
+    },
+    "drvAdded": {
+      "description": "A derivation that is in the store root now (or would be, with --dry-run).",
+      "type": "object",
+      "properties": {
+        "drv": {"type": "string"},
+        "outputs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/storePath"}}
+      },
+      "required": ["drv", "outputs"], "additionalProperties": false
     },
     "substitutePlan": {
       "description": "What will be done; the only line with --dry-run.",
