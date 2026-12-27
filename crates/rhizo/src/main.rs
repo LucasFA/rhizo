@@ -4,7 +4,28 @@
 //! JSON with `--json`. Exit codes: 0 success, 1 a check or operation failed,
 //! 2 usage or input error.
 
+/// `print!` and `println!` that exit quietly when stdout is closed (as in
+/// `rhizo closure … | head`) instead of panicking.
+macro_rules! out {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        if let Err(e) = write!(std::io::stdout(), $($t)*) {
+            $crate::stdout_failed(e)
+        }
+    }};
+}
+
+macro_rules! outln {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        if let Err(e) = writeln!(std::io::stdout(), $($t)*) {
+            $crate::stdout_failed(e)
+        }
+    }};
+}
+
 mod build;
+mod query;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -39,6 +60,21 @@ commands:
                                       a sandbox. --rebuild builds the targets themselves
                                       and compares their NAR hashes with the cache's.
                                       Evaluation is delegated to the host's nix.
+  closure [--json] [--sort=added|size|name] [query options] <installable>...
+                                      list the runtime closure with each path's size
+                                      and the size it adds (what would leave the
+                                      closure without it)
+  why [--json] [query options] <installable> <path-or-name>
+                                      show a shortest reference chain from the
+                                      installable to the path (or package name) and
+                                      what refers to it directly; exit 1 if absent
+  diff [--json] [query options] <before> <after>
+                                      compare two closures by package name: added,
+                                      removed, changed versions, and size changes
+                                      query options: --store-root=DIR, --offline (no
+                                      cache), --cache=URL, --trusted-key=NAME:KEY;
+                                      metadata comes from DIR, the host store, then
+                                      the cache; nothing but narinfos is downloaded
   help                                show this message
 
 exit codes: 0 success, 1 a check or operation failed, 2 usage or input error
@@ -101,7 +137,7 @@ impl<'a> Opts<'a> {
 fn run(args: &[&str]) -> Result<ExitCode, String> {
     match args {
         [] | ["help" | "--help" | "-h", ..] => {
-            print!("{USAGE}");
+            out!("{USAGE}");
             Ok(ExitCode::SUCCESS)
         }
         ["nar", "dump", path] => {
@@ -120,9 +156,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
                 let (h, size) = nar::hash_path(Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
                 let h = format!("sha256:{}", nixbase32::encode(&h));
                 if json {
-                    println!(r#"{{"path":{},"narHash":"{h}","narSize":{size}}}"#, json_str(p));
+                    outln!(r#"{{"path":{},"narHash":"{h}","narSize":{size}}}"#, json_str(p));
                 } else {
-                    println!("{h}  {size}  {p}");
+                    outln!("{h}  {size}  {p}");
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -141,6 +177,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             )?;
             build::run(&o)
         }
+        ["closure", rest @ ..] => query::closure(&Opts::parse(rest, query::OPTIONS)?),
+        ["why", rest @ ..] => query::why(&Opts::parse(rest, query::OPTIONS)?),
+        ["diff", rest @ ..] => query::diff(&Opts::parse(rest, query::OPTIONS)?),
         ["substitute", rest @ ..] => {
             let o =
                 Opts::parse(rest, &["--json", "--dry-run", "--store-root=", "--cache=", "--trusted-key="])?;
@@ -166,19 +205,19 @@ fn drv_check(drvs: &[&str], json: bool, closure: bool) -> Result<ExitCode, Strin
             Err(_) => errors += 1,
         }
         if json {
-            println!("{}", check_json(path, r));
+            outln!("{}", check_json(path, r));
         } else {
             match r {
                 Ok(c) if c.ok() => {}
-                Ok(c) => println!("MISMATCH {path}\n{}", mismatch_details(c)),
-                Err(e) => println!("ERROR    {path}: {e}"),
+                Ok(c) => outln!("MISMATCH {path}\n{}", mismatch_details(c)),
+                Err(e) => outln!("ERROR    {path}: {e}"),
             }
         }
     }
     if json {
-        println!(r#"{{"summary":{{"ok":{ok},"mismatch":{failed},"error":{errors}}}}}"#);
+        outln!(r#"{{"summary":{{"ok":{ok},"mismatch":{failed},"error":{errors}}}}}"#);
     } else {
-        println!("{ok} ok, {failed} mismatched, {errors} errors ({} derivations)", results.len());
+        outln!("{ok} ok, {failed} mismatched, {errors} errors ({} derivations)", results.len());
     }
     Ok(if failed + errors == 0 { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
@@ -213,7 +252,7 @@ fn substitute(o: &Opts) -> Result<ExitCode, String> {
 
     let fail = |e: CacheError| {
         if json {
-            println!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
+            outln!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
         } else {
             eprintln!("rhizo: {e}");
         }
@@ -241,7 +280,7 @@ fn substitute(o: &Opts) -> Result<ExitCode, String> {
             })
             .collect();
         let present: Vec<String> = plan.present.iter().map(|p| json_str(&p.to_string())).collect();
-        println!(
+        outln!(
             r#"{{"plan":{{"fetch":[{}],"present":[{}],"downloadSize":{},"narSize":{}}}}}"#,
             fetch.join(","),
             present.join(","),
@@ -250,14 +289,14 @@ fn substitute(o: &Opts) -> Result<ExitCode, String> {
         );
     } else {
         let dl = plan.download_size().map_or("unknown size".into(), |n| format!("{:.1} MiB", mib(n)));
-        println!(
+        outln!(
             "will fetch {} paths ({dl} to download, {:.1} MiB unpacked); {} already present",
             plan.fetch.len(),
             mib(plan.nar_size()),
             plan.present.len()
         );
         for p in &plan.fetch {
-            println!("  {}", p.info.store_path);
+            outln!("  {}", p.info.store_path);
         }
     }
     if o.has("--dry-run") {
@@ -265,21 +304,21 @@ fn substitute(o: &Opts) -> Result<ExitCode, String> {
     }
 
     let result = substitute::apply(&cache, &store, &plan, |ev| match ev {
-        Event::Fetching { path, file_size } if json => println!(
+        Event::Fetching { path, file_size } if json => outln!(
             r#"{{"event":"fetching","path":{},"fileSize":{}}}"#,
             json_str(&path.to_string()),
             file_size.map_or("null".into(), |n| n.to_string())
         ),
         Event::Fetching { .. } => {}
         Event::Valid { path, nar_size } if json => {
-            println!(r#"{{"event":"valid","path":{},"narSize":{nar_size}}}"#, json_str(&path.to_string()))
+            outln!(r#"{{"event":"valid","path":{},"narSize":{nar_size}}}"#, json_str(&path.to_string()))
         }
-        Event::Valid { path, .. } => println!("fetched {path}"),
+        Event::Valid { path, .. } => outln!("fetched {path}"),
     });
     match result {
         Ok(()) => {
             if json {
-                println!(r#"{{"done":{{"fetched":{}}}}}"#, plan.fetch.len());
+                outln!(r#"{{"done":{{"fetched":{}}}}}"#, plan.fetch.len());
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -352,4 +391,14 @@ pub(crate) fn json_str(s: &str) -> String {
     }
     o.push('"');
     o
+}
+
+/// Called when writing to stdout fails. A closed pipe means the reader has
+/// all it wants, so that is a success; anything else is reported.
+pub(crate) fn stdout_failed(e: io::Error) -> ! {
+    if e.kind() == io::ErrorKind::BrokenPipe {
+        std::process::exit(0);
+    }
+    eprintln!("rhizo: cannot write to stdout: {e}");
+    std::process::exit(1);
 }

@@ -10,8 +10,9 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::process::Command;
 
+use rhizo_core::json::{self, Json};
 use rhizo_core::narinfo::{NarInfo, parse_sha256};
-use rhizo_core::{StorePath, nar};
+use rhizo_core::{StorePath, base64, nar};
 
 use crate::BuildError;
 
@@ -106,6 +107,70 @@ pub fn path_info(path: &StorePath) -> Result<NarInfo, BuildError> {
         sigs: Vec::new(),
         ca: None,
     })
+}
+
+/// [`path_info`] for many paths in one `nix path-info` call: `None` for a
+/// path the host store doesn't have.
+pub fn path_infos(paths: &[StorePath]) -> Result<Vec<Option<NarInfo>>, BuildError> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args: Vec<String> = ["path-info", "--json", "--json-format", "1"].map(str::to_owned).to_vec();
+    args.extend(paths.iter().map(|p| p.to_string()));
+    let out = Command::new("nix")
+        .args(&args)
+        .output()
+        .map_err(|e| BuildError::Host(format!("cannot run nix: {e}")))?;
+    // It exits nonzero when some path is invalid, but still answers for all
+    // of them (with null for the invalid ones).
+    let text = String::from_utf8_lossy(&out.stdout);
+    let bad = |why: String| BuildError::Host(format!("nix path-info: {why}"));
+    let json = json::parse(&text).map_err(|e| {
+        bad(if text.trim().is_empty() { String::from_utf8_lossy(&out.stderr).trim().to_owned() } else { e })
+    })?;
+    let answers = json.as_object().ok_or_else(|| bad("expected an object".into()))?;
+    paths
+        .iter()
+        .map(|p| {
+            let entry = match answers.get(&p.to_string()) {
+                None | Some(Json::Null) => return Ok(None),
+                Some(e) => e,
+            };
+            let field = |k: &str| entry.get(k).ok_or_else(|| bad(format!("{p}: no {k}")));
+            let nar_hash = field("narHash")?
+                .as_str()
+                .and_then(parse_sri_sha256)
+                .ok_or_else(|| bad(format!("{p}: unexpected narHash")))?;
+            let nar_size =
+                field("narSize")?.as_u64().ok_or_else(|| bad(format!("{p}: unexpected narSize")))?;
+            let mut references = Vec::new();
+            for r in
+                field("references")?.as_array().ok_or_else(|| bad(format!("{p}: unexpected references")))?
+            {
+                let r = r.as_str().and_then(|r| StorePath::parse(r).ok());
+                references.push(r.ok_or_else(|| bad(format!("{p}: unexpected reference")))?);
+            }
+            references.sort();
+            Ok(Some(NarInfo {
+                store_path: p.clone(),
+                url: String::new(),
+                compression: "none".into(),
+                file_hash: None,
+                file_size: None,
+                nar_hash,
+                nar_size,
+                references,
+                deriver: None,
+                sigs: Vec::new(),
+                ca: None,
+            }))
+        })
+        .collect()
+}
+
+/// `sha256-<base64>`, as Nix prints hashes in JSON.
+fn parse_sri_sha256(s: &str) -> Option<[u8; 32]> {
+    base64::decode(s.strip_prefix("sha256-")?)?.try_into().ok()
 }
 
 /// Copies `info.store_path` from the host store to `dest` (which must not

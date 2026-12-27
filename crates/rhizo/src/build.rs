@@ -22,7 +22,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     let store = StoreRoot::new(root);
     let fail = |e: BuildError| {
         if json {
-            println!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
+            outln!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
         } else {
             eprintln!("rhizo: {e}");
         }
@@ -76,7 +76,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
             let hash = ours.map(|h| format!("sha256:{}", nixbase32::encode(&h))).unwrap_or_default();
             if json {
                 let matches = compare.map_or("null".into(), |m| m.to_string());
-                println!(
+                outln!(
                     r#"{{"result":{{"drv":{},"output":{},"path":{},"narHash":"{hash}","matchesCache":{matches}}}}}"#,
                     json_str(&drv.to_string()),
                     json_str(name),
@@ -88,7 +88,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
                     Some(false) => "  (DIFFERS from the cache's build)",
                     None => "",
                 };
-                println!("{path}{note}");
+                outln!("{path}{note}");
             }
         }
     }
@@ -103,7 +103,7 @@ fn print_plan(plan: &Plan, sandbox: &Sandbox, json: bool) {
     if json {
         let list = |v: Vec<String>| v.join(",");
         let shell = sandbox.shell.as_ref().map_or("null".into(), |(p, sub)| json_str(&format!("{p}/{sub}")));
-        println!(
+        outln!(
             r#"{{"plan":{{"substitute":[{}],"import":[{}],"build":[{}],"downloadSize":{},"sandbox":{{"tool":{},"binSh":{shell}}}}}}}"#,
             list(subs.iter().map(|p| json_str(&p.info.store_path.to_string())).collect()),
             list(imports.iter().map(|i| json_str(&i.store_path.to_string())).collect()),
@@ -115,18 +115,18 @@ fn print_plan(plan: &Plan, sandbox: &Sandbox, json: bool) {
     }
     let mib = |n: u64| n as f64 / (1024.0 * 1024.0);
     let dl = download.map_or("unknown size".into(), |n| format!("{:.1} MiB", mib(n)));
-    println!(
+    outln!(
         "plan: substitute {} paths ({dl}), import {} from the host store, build {} derivations",
         subs.len(),
         imports.len(),
         builds.len()
     );
     for b in &builds {
-        println!("  build {}", b.drv_path);
+        outln!("  build {}", b.drv_path);
     }
     if !builds.is_empty() {
         if let Some((p, sub)) = &sandbox.shell {
-            println!("  sandbox: {}, /bin/sh = {p}/{sub}", sandbox.bwrap_version);
+            outln!("  sandbox: {}, /bin/sh = {p}/{sub}", sandbox.bwrap_version);
         }
     }
 }
@@ -134,14 +134,14 @@ fn print_plan(plan: &Plan, sandbox: &Sandbox, json: bool) {
 fn print_event(ev: &Event, json: bool) {
     let p = |s: &dyn std::fmt::Display| json_str(&s.to_string());
     match ev {
-        Event::Fetching { path, .. } if json => println!(r#"{{"event":"fetching","path":{}}}"#, p(path)),
-        Event::Importing { path } if json => println!(r#"{{"event":"importing","path":{}}}"#, p(path)),
-        Event::Building { drv } if json => println!(r#"{{"event":"building","drv":{}}}"#, p(drv)),
+        Event::Fetching { path, .. } if json => outln!(r#"{{"event":"fetching","path":{}}}"#, p(path)),
+        Event::Importing { path } if json => outln!(r#"{{"event":"importing","path":{}}}"#, p(path)),
+        Event::Building { drv } if json => outln!(r#"{{"event":"building","drv":{}}}"#, p(drv)),
         Event::Log { drv, line } if json => {
-            println!(r#"{{"event":"log","drv":{},"line":{}}}"#, p(drv), json_str(line))
+            outln!(r#"{{"event":"log","drv":{},"line":{}}}"#, p(drv), json_str(line))
         }
         Event::Valid { path, nar_size } if json => {
-            println!(r#"{{"event":"valid","path":{},"narSize":{nar_size}}}"#, p(path))
+            outln!(r#"{{"event":"valid","path":{},"narSize":{nar_size}}}"#, p(path))
         }
         Event::Building { drv } => eprintln!("building {drv}"),
         Event::Log { line, .. } => eprintln!("  | {line}"),

@@ -6,6 +6,7 @@
 
 pub mod attrs_sh;
 pub mod host;
+pub mod query;
 pub mod realise;
 pub mod sandbox;
 pub mod scan;

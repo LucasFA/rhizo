@@ -37,6 +37,30 @@ Hello, world!
 `rhizo substitute` downloads store paths without building, and `--dry-run`
 (on `build` and `substitute`) prints the plan without doing anything.
 
+Closure queries need nothing installed; they read narinfos from the host
+store or the cache:
+
+```console
+$ rhizo closure nixpkgs#git | head -4
+87 paths, 386.1 MiB
+     added        size  path
+ 386.1 MiB    59.8 MiB  b532kbnryf5cnyzrvbwvrzw0qp14vq5y-git-2.56.1
+ 153.5 MiB   137.5 MiB  phzh0ymkfypfmmcgcdmj6rhd73iypiax-python3-3.14.10
+
+$ rhizo why nixpkgs#hello libunistring
+f2i0dpmh1pbk1mbjn4kbp1ddixm946ma-libunistring-1.4.2
+  chain: hello-2.12.3 → glibc-2.44-79 → libidn2-2.3.8 → libunistring-1.4.2
+  referred to directly by 1: libidn2-2.3.8
+
+$ rhizo diff nixpkgs#gitMinimal nixpkgs#git | head -3
+31 paths, 153.7 MiB → 87 paths, 386.1 MiB (+232.5 MiB)
+added    bzip2                             1.0.8                 +86.9 KiB
+added    gdbm                              1.26-lib             +452.6 KiB
+```
+
+"Added" is what would leave the closure without that path: python3 is 153.5
+MiB of git's closure.
+
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
 therefore hashes, are unchanged.

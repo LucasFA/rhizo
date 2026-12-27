@@ -88,7 +88,7 @@ implementation.
 - **G9. Minimal core.** A line-count and dependency budget for the core,
   reviewed at every milestone. The target is a core that one person can read
   in a weekend.
-  - Current count: about 1,700 lines in `rhizo-core` (including its unit
+  - Current count: about 2,500 lines in `rhizo-core` (including its unit
     tests) with one dependency (`sha2`). `rhizo-cache` has about 500 lines
     and four direct dependencies (`ureq`/`rustls` with `ring`,
     `ed25519-dalek`, `ruzstd`, `lzma-rs`), all pure Rust except `ring`. Its
@@ -323,8 +323,31 @@ Open:
         references.
       - Wrong fixed-output hashes and failing builders are reported with
         stable codes and a log tail.
+  - Done: closure queries (G7), `rhizo closure`, `rhizo why` and
+    `rhizo diff`, over the reference graph in `rhizo-core::graph`.
+    - **Sources:** metadata comes from a store root, the host store (one
+      batched `nix path-info` per layer) or the binary cache, asked in that
+      order. Only narinfos are downloaded, so an uninstalled package's
+      closure can be explored.
+    - **Queries:**
+      - closure and closure size;
+      - a shortest reference chain to a path or package name, plus its
+        direct referrers;
+      - the size each path *adds*: what leaves the closure without it, from
+        the dominator tree;
+      - a closure diff by package name: added, removed, changed versions,
+        and rebuilt with the same version.
+    - **Checked against Nix:** the closure, its size and the referrers match
+      `nix-store -qR`, `nix path-info -S` and `nix-store -q --referrers`.
+      Added sizes are checked against a brute-force run of their
+      definition. Package and version split like `builtins.parseDrvName` on
+      20,000 store names.
+    - **Batched narinfo fetching** (G6): 16 requests in flight per
+      breadth-first layer. This also speeds up `substitute` and `build`
+      plans: planning firefox (311 paths) went from 30 s to 6 s.
   - Open:
-    - The closure query API.
+    - "What rebuilds if Y changes" (needs the derivation graph, not the
+      reference graph).
     - `flake.lock` reading.
     - The output-path index.
     - `exportReferencesGraph`.
