@@ -6,6 +6,7 @@
 
 pub mod attrs_sh;
 pub mod host;
+pub mod index;
 pub mod query;
 pub mod realise;
 pub mod sandbox;
@@ -23,6 +24,8 @@ pub enum BuildError {
     Usage(String),
     /// The host's Nix failed or answered unexpectedly.
     Host(String),
+    /// The output-path index was asked, but has not been built.
+    NoIndex(String),
     Cache(CacheError),
     Drv(DrvError),
     Io(io::Error),
@@ -45,6 +48,7 @@ impl BuildError {
         match self {
             Self::Usage(_) => "build.usage",
             Self::Host(_) => "build.host",
+            Self::NoIndex(_) => "index.missing",
             Self::Cache(e) => e.code(),
             Self::Drv(e) => e.code(),
             Self::Io(_) => "build.io",
@@ -59,6 +63,7 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(m) | Self::Host(m) => f.write_str(m),
+            Self::NoIndex(what) => write!(f, "there is no index of {what} yet; build it with `rhizo index`"),
             Self::Cache(e) => e.fmt(f),
             Self::Drv(e) => e.fmt(f),
             Self::Io(e) => e.fmt(f),

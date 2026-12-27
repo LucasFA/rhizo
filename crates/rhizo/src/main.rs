@@ -26,6 +26,7 @@ macro_rules! outln {
 
 mod build;
 mod flake;
+mod index;
 mod query;
 
 use std::io::{self, Write};
@@ -76,6 +77,13 @@ commands:
                                       cache), --cache=URL, --trusted-key=NAME:KEY;
                                       metadata comes from DIR, the host store, then
                                       the cache; nothing but narinfos is downloaded
+  index [--json] [--refresh] [--system=SYSTEM] [--jobs=N] [<flake>]
+                                      evaluate every package of a flake (default
+                                      nixpkgs) once and keep its output paths for lookup
+  lookup [--json] [--system=SYSTEM] <flake> <attr-or-store-path>...
+                                      print the output paths of attributes, or the
+                                      attributes a store path comes from, using only
+                                      the index; exit 1 if any has no answer
   flake inputs [--json] [<dir>|<flake.lock>]
                                       list a flake's locked inputs from its flake.lock
                                       (default ./flake.lock): what each resolves to,
@@ -184,6 +192,10 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             build::run(&o)
         }
         ["flake", "inputs", rest @ ..] => flake::inputs(&Opts::parse(rest, &["--json"])?),
+        ["index", rest @ ..] => {
+            index::build(&Opts::parse(rest, &["--json", "--refresh", "--system=", "--jobs="])?)
+        }
+        ["lookup", rest @ ..] => index::lookup(&Opts::parse(rest, &["--json", "--system="])?),
         ["closure", rest @ ..] => query::closure(&Opts::parse(rest, query::OPTIONS)?),
         ["why", rest @ ..] => query::why(&Opts::parse(rest, query::OPTIONS)?),
         ["diff", rest @ ..] => query::diff(&Opts::parse(rest, query::OPTIONS)?),

@@ -88,12 +88,12 @@ implementation.
 - **G9. Minimal core.** A line-count and dependency budget for the core,
   reviewed at every milestone. The target is a core that one person can read
   in a weekend.
-  - Current count: about 2,500 lines in `rhizo-core` (including its unit
+  - Current count: about 2,900 lines in `rhizo-core` (including its unit
     tests) with one dependency (`sha2`). `rhizo-cache` has about 500 lines
     and four direct dependencies (`ureq`/`rustls` with `ring`,
     `ed25519-dalek`, `ruzstd`, `lzma-rs`), all pure Rust except `ring`. Its
     network and crypto dependencies are kept out of the core on purpose.
-    `rhizo-build` has about 1,350 lines, no new crates, and one runtime
+    `rhizo-build` has about 1,950 lines, no new crates, and one runtime
     tool (bubblewrap).
 
 ## 4. Non-goals (for now)
@@ -362,28 +362,37 @@ Open:
     - **Batched narinfo fetching** (G6): 16 requests in flight per
       breadth-first layer. This also speeds up `substitute` and `build`
       plans: planning firefox (311 paths) went from 30 s to 6 s.
+  - Done: the output-path index (D3), `rhizo index` and `rhizo lookup`
+    (`rhizo-build::index`).
+    - **One evaluation per locked flake,** delegated to `nix eval` and cached
+      under Nix's flake fingerprint in `~/.cache/rhizo/index`. It uses the
+      flake's own `packages` and `legacyPackages`, so an entry is what
+      `nixpkgs#attr` means.
+    - **In chunks:** a single `nix-env -qaP --out-path` over nixpkgs was
+      killed for lack of memory on a 16 GB machine. Listing the attributes
+      first (4.5 GiB) and evaluating 2,000 at a time (up to 1.5 GiB each)
+      takes 2 min 44 s with 4 processes, and the file is 13 MB.
+    - **Entries** are a package's outputs, or "refused" (unfree, broken,
+      insecure: whatever makes `drvPath` throw), or "failed" with the error,
+      for what Nix code cannot catch. Failures are isolated by halving the
+      chunk.
+    - **Lookups** go from attribute to store paths and back in about 0.1 s.
+    - **Result** (nixpkgs-unstable dc6ea02, x86_64-linux): 114,824
+      attributes, of which 92,036 have paths, 22,788 are refused and none
+      failed. Of the 129,683 distinct outputs, 102,887 are in the channel's
+      `store-paths.xz` for the same revision.
+    - **Checked against Nix:** a random sample of 50 attributes (10 of them
+      refused) equals `nix eval`. The tests compare every entry of a small
+      flake, and a sample of nixpkgs.
+    - **Not needed after all:** `packages.json.br` and `store-paths.xz` don't
+      map attributes to paths.
   - Open:
     - "What rebuilds if Y changes" (needs the derivation graph, not the
       reference graph).
-    - **The output-path index (next up).** What channels.nixos.org has, as
-      of 2026-12-27 (`nixos-unstable` at 08188e7):
-      - `store-paths.xz`: 5.5 MB, 210,094 output paths of the channel's
-        jobs, for every system. No attribute names or systems: `hello-2.12.3`
-        appears twice, once per Linux system.
-      - `packages.json.br`: 10.7 MB of brotli (427 MB of JSON, format
-        version 2), 153,907 attributes with `pname`, `version`, `system` and
-        output names. Output paths are `null`, and reading it at all needs a
-        brotli decoder, which is a new dependency (ask first, G9).
-      - So neither file maps an attribute to a store path. Options:
-        1. One delegated evaluation per nixpkgs revision (`nix-env -qaP
-           --out-path --json`, or jinx's `outpaths.nix`), cached by
-           revision. This is the simplest and exact.
-        2. Join `packages.json` (attribute, name, system) with
-           `store-paths.xz` (name to path). This needs no evaluation, but
-           names repeat across systems and versions, so it is ambiguous.
-      - **Decided (2026-12-27): option 1.** One delegated evaluation per
-        nixpkgs revision, cached by revision; `store-paths.xz` can serve as
-        a cheap "is it built by Hydra" check.
+    - Index: sets that nixpkgs doesn't recurse into, notably
+      `python3Packages` (`python314Packages` is there), are not in the index
+      and still need evaluation. Showing whether Hydra built a path, from
+      `store-paths.xz`, is not done.
     - `exportReferencesGraph`.
     - sha1 and md5 fixed outputs.
     - Builds of derivations that need system features (`kvm`, …).

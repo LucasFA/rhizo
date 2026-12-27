@@ -17,7 +17,7 @@ use crate::{Opts, USAGE, cache_and_keys, json_str};
 pub const OPTIONS: &[&str] =
     &["--json", "--offline", "--store-root=", "--cache=", "--trusted-key=", "--sort="];
 
-fn fail(e: BuildError, json: bool) -> Result<ExitCode, String> {
+pub fn fail(e: BuildError, json: bool) -> Result<ExitCode, String> {
     if json {
         outln!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
     } else {
