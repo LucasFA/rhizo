@@ -207,3 +207,149 @@ fn names_split_like_parse_drv_name() {
     }
     eprintln!("{} names split as Nix splits them", names.len());
 }
+
+/// Flake reference URLs for locked inputs, compared with
+/// `builtins.flakeRefToString`.
+#[test]
+fn flake_ref_urls_match_nix() {
+    use rhizo_core::flake_lock::to_url;
+    use rhizo_core::json::{self, Json};
+    if !have_nix() {
+        return;
+    }
+    let h = "sha256-9v7b6pvlx1WyNgmmyRbquy/NZUev21epOQBK3x6jFUM=";
+    let rev = "0e38b80e89954d74990f056730ca713b6d95cdd6";
+    let cases = format!(
+        r#"[
+        {{"type":"github","owner":"NixOS","repo":"nixpkgs","rev":"{rev}","narHash":"{h}","lastModified":1797333387}},
+        {{"type":"github","owner":"o","repo":"r","ref":"release-1.0","host":"gh.example","dir":"sub dir","narHash":"{h}"}},
+        {{"type":"github","owner":"o.x","repo":"r_y","dir":"a:b@c?d#e+f!g$h&i(j)k*l,m;n=o~p%q/é"}},
+        {{"type":"gitlab","owner":"o","repo":"r","rev":"{rev}","host":"gl.example","lastModified":2}},
+        {{"type":"sourcehut","owner":"~o","repo":"r"}},
+        {{"type":"git","url":"https://example.org/x.git","ref":"main","rev":"{rev}","revCount":3,"lastModified":7,"narHash":"{h}","submodules":true,"shallow":true}},
+        {{"type":"git","url":"https://x/y?a=b%20c&z=1","ref":"main","dir":"sub"}},
+        {{"type":"git","url":"file:///home/x/repo","dirtyRev":"abc-dirty","lastModified":1}},
+        {{"type":"git","url":"git://x/y","lfs":true,"exportIgnore":true,"allRefs":true,"shallow":false}},
+        {{"type":"path","path":"/a b/c+d?e#f~g!:@","lastModified":1,"narHash":"{h}","rev":"{rev}","revCount":4}},
+        {{"type":"tarball","url":"https://example.org/x.tar.gz?a=b","narHash":"{h}","lastModified":3,"rev":"{rev}"}},
+        {{"type":"tarball","url":"https://x/y.zip","dir":"d","unpack":false}},
+        {{"type":"file","url":"https://example.org/x","narHash":"{h}","lastModified":3}},
+        {{"type":"indirect","id":"nixpkgs","ref":"nixos-unstable","rev":"{rev}","narHash":"{h}"}},
+        {{"type":"indirect","id":"nixpkgs","dir":"x"}}
+    ]"#
+    );
+    let t = TempDir::new("flakerefs");
+    let file = t.0.join("refs.json");
+    fs::write(&file, &cases).unwrap();
+    let expr =
+        format!("map builtins.flakeRefToString (builtins.fromJSON (builtins.readFile {}))", file.display());
+    let out = nix_str(&["nix", "eval", "--impure", "--json", "--expr", &expr]).unwrap();
+    let theirs = json::parse(&out).unwrap();
+    let ours = json::parse(&cases).unwrap();
+    for (case, want) in ours.as_array().unwrap().iter().zip(theirs.as_array().unwrap()) {
+        let Json::Object(attrs) = case else { panic!() };
+        assert_eq!(to_url(attrs).as_deref(), want.as_str(), "{}", case.dump());
+    }
+}
+
+/// A flake with `follows` (direct, nested, and through another input) and a
+/// non-flake input, locked by Nix: every input path must resolve to the
+/// store path that `builtins.getFlake` gives it, and the tree of direct
+/// inputs must be the one `nix flake archive` reports.
+#[test]
+fn flake_lock_inputs_match_nix() {
+    use rhizo_core::flake_lock::{self, LockFile};
+    use rhizo_core::json::{self, Json};
+    if !have_nix() {
+        return;
+    }
+    let t = TempDir::new("flakelock");
+    let d = |n: &str| t.0.join(n);
+    for n in ["b", "c", "top"] {
+        fs::create_dir_all(d(n)).unwrap();
+    }
+    let path = |n: &str| format!("path:{}", d(n).display());
+    fs::write(d("b/flake.nix"), "{ outputs = _: { }; }").unwrap();
+    fs::write(
+        d("c/flake.nix"),
+        format!(
+            r#"{{ inputs.b.url = "{}"; inputs.b2.url = "{}"; outputs = _: {{ }}; }}"#,
+            path("b"),
+            path("b")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        d("top/flake.nix"),
+        format!(
+            r#"{{
+              inputs.b.url = "{b}";
+              inputs.c.url = "{c}";
+              inputs.c.inputs.b.follows = "b";
+              inputs.d.url = "{c}";
+              inputs.e.url = "{c}";
+              inputs.e.inputs.b.follows = "d/b";
+              inputs.e.inputs.b2.follows = "";
+              inputs.f.url = "{b}";
+              inputs.f.flake = false;
+              outputs = _: {{ }};
+            }}"#,
+            b = path("b"),
+            c = path("c")
+        ),
+    )
+    .unwrap();
+    let top = d("top");
+    let top_s = top.to_str().unwrap();
+    nix(&["nix", "flake", "lock", top_s]).unwrap();
+    let lock = LockFile::parse(&fs::read_to_string(top.join("flake.lock")).unwrap()).unwrap();
+    let inputs = lock.inputs().unwrap();
+    assert!(inputs.iter().any(|i| i.follows.is_some()), "the test flake should use follows");
+
+    // Each input's store path, by evaluation.
+    let attr = |p: &[String]| p.iter().map(|e| format!("inputs.\"{e}\"")).collect::<Vec<_>>().join(".");
+    let fields: Vec<String> = inputs
+        .iter()
+        .filter(|i| !i.path.last().unwrap().is_empty())
+        .map(|i| format!("\"{}\" = f.{}.outPath;", i.path.join("/"), attr(&i.path)))
+        .collect();
+    let expr = format!("let f = builtins.getFlake \"path:{top_s}\"; in {{ {} }}", fields.join(" "));
+    let theirs =
+        json::parse(&nix_str(&["nix", "eval", "--impure", "--json", "--expr", &expr]).unwrap()).unwrap();
+    let mut checked = 0;
+    for i in &inputs {
+        let Some(want) = theirs.get(&i.path.join("/")) else { continue };
+        let node = i.node.as_ref().unwrap_or_else(|| panic!("{:?} unresolved", i.path));
+        // `follows = ""` means the root flake itself, which has no lock entry.
+        let ours = match lock.nodes[node].locked.as_ref() {
+            Some(l) => flake_lock::store_path(l).unwrap().to_string(),
+            None => continue,
+        };
+        assert_eq!(Some(ours.as_str()), want.as_str(), "{}", i.path.join("/"));
+        checked += 1;
+    }
+    assert!(checked >= 8, "only {checked} inputs checked");
+
+    // The tree of direct inputs, as `nix flake archive` reports it.
+    fn tree(lock: &LockFile, node: &str) -> Json {
+        let mut inputs = std::collections::BTreeMap::new();
+        for (name, r) in &lock.nodes[node].inputs {
+            if let rhizo_core::flake_lock::InputRef::Node(n) = r {
+                let mut sub = match tree(lock, n) {
+                    Json::Object(m) => m,
+                    _ => unreachable!(),
+                };
+                let p = rhizo_core::flake_lock::store_path(lock.nodes[n].locked.as_ref().unwrap()).unwrap();
+                sub.insert("path".into(), Json::String(p.to_string()));
+                inputs.insert(name.clone(), Json::Object(sub));
+            }
+        }
+        Json::Object([("inputs".to_owned(), Json::Object(inputs))].into())
+    }
+    let archive = nix_str(&["nix", "flake", "archive", "--json", "--dry-run", top_s]).unwrap();
+    let archive = json::parse(&archive).unwrap();
+    assert_eq!(
+        tree(&lock, &lock.root).dump(),
+        Json::Object([("inputs".to_owned(), archive.get("inputs").unwrap().clone())].into()).dump()
+    );
+}

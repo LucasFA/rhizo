@@ -7,6 +7,7 @@
 
 pub mod base64;
 pub mod derivation;
+pub mod flake_lock;
 pub mod graph;
 pub mod hash;
 pub mod json;
