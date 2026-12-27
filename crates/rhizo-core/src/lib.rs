@@ -8,6 +8,7 @@
 pub mod base64;
 pub mod derivation;
 pub mod hash;
+pub mod json;
 pub mod nar;
 pub mod narinfo;
 pub mod nixbase32;

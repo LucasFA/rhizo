@@ -1,12 +1,12 @@
-//! Just enough JSON for structured attributes: parse a derivation's
-//! `__json`, and write it back the way Nix (nlohmann::json's `dump()`) does:
-//! compact, object keys sorted, non-ASCII left as UTF-8.
+//! Just enough JSON for what Nix writes as JSON: structured attributes
+//! (`__json`), `flake.lock`, and `nix path-info --json`. Values are written
+//! back the way Nix (nlohmann::json's `dump()`) writes them: compact, with
+//! object keys sorted and non-ASCII left as UTF-8.
 //!
-//! Numbers keep their source text. Nix re-prints them, which matters only
-//! for non-integers, and those are skipped when writing `.attrs.sh` anyway.
+//! Numbers keep their source text, so integers round-trip exactly.
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
+use std::fmt::Write as _;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
@@ -234,56 +234,41 @@ impl Json {
     }
 }
 
-fn shell_escape(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-/// A value Nix's `.attrs.sh` writer can express as a single shell word.
-fn simple(v: &Json) -> Option<String> {
-    match v {
-        Json::String(s) => Some(shell_escape(s)),
-        Json::Number(n) => {
-            let f: f64 = n.parse().ok()?;
-            (f.fract() == 0.0).then(|| format!("{}", f as i64))
-        }
-        Json::Null => Some("''".into()),
-        Json::Bool(b) => Some(if *b { "1".into() } else { String::new() }),
-        _ => None,
-    }
-}
-
-fn is_shell_name(k: &str) -> bool {
-    let mut cs = k.chars();
-    cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-/// The `.attrs.sh` file Nix writes for structured attributes: one `declare`
-/// per top-level attribute that is simple, a list of simple values, or an
-/// object of simple values. Anything else is left to `.attrs.json`.
-pub fn attrs_sh(attrs: &BTreeMap<String, Json>) -> String {
-    let mut sh = String::new();
-    for (k, v) in attrs {
-        if !is_shell_name(k) {
-            continue;
-        }
-        if let Some(s) = simple(v) {
-            let _ = writeln!(sh, "declare {k}={s}");
-        } else if let Json::Array(xs) = v {
-            if let Some(words) = xs.iter().map(simple).collect::<Option<Vec<_>>>() {
-                let body: String = words.iter().map(|w| format!("{w} ")).collect();
-                let _ = writeln!(sh, "declare -a {k}=({body})");
-            }
-        } else if let Json::Object(m) = v {
-            if let Some(pairs) = m.iter().map(|(k2, v2)| Some((k2, simple(v2)?))).collect::<Option<Vec<_>>>()
-            {
-                let body: String =
-                    pairs.iter().map(|(k2, w)| format!("[{}]={w} ", shell_escape(k2))).collect();
-                let _ = writeln!(sh, "declare -A {k}=({body})");
-            }
+impl Json {
+    pub fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Object(m) => m.get(key),
+            _ => None,
         }
     }
-    sh
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Json::Number(n) => n.parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&[Json]> {
+        match self {
+            Json::Array(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub fn as_object(&self) -> Option<&BTreeMap<String, Json>> {
+        match self {
+            Json::Object(m) => Some(m),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -292,34 +277,12 @@ mod tests {
 
     #[test]
     fn roundtrips_compactly_with_sorted_keys() {
-        let v = parse(r#" { "b": [1, -2.5e3, true, null], "a": "x\"\\\né😀/" } "#).unwrap();
-        assert_eq!(v.dump(), "{\"a\":\"x\\\"\\\\\\né😀/\",\"b\":[1,-2.5e3,true,null]}");
-        assert!(parse("{\"a\":1,}").is_err());
-        assert!(parse("[1] x").is_err());
-    }
-
-    #[test]
-    fn attrs_sh_matches_nix_rules() {
-        let Json::Object(m) = parse(
-            r#"{"name":"it's","n":3,"f":1.5,"t":true,"no":false,"z":null,
-                "list":["a",2],"nested":[["x"]],"obj":{"k":"v","k'2":7},"deep":{"x":{}},
-                "bad-name":"x","outputs":{"out":"/nix/store/x"}}"#,
-        )
-        .unwrap() else {
-            panic!()
-        };
-        // Skipped: bad-name (not a shell name), deep and nested (not
-        // simple inside), f (not an integer).
-        let want = "\
-declare -a list=('a' 2 )
-declare n=3
-declare name='it'\\''s'
-declare no=
-declare -A obj=(['k']='v' ['k'\\''2']=7 )
-declare -A outputs=(['out']='/nix/store/x' )
-declare t=1
-declare z=''
-";
-        assert_eq!(attrs_sh(&m), want);
+        let v = parse(r#" { "b": [1, -2.5e3, true, null], "a": "x\"\\\n\u00e9\ud83d\ude00\/" } "#).unwrap();
+        assert_eq!(v.get("a").and_then(Json::as_str), Some("x\"\\\n\u{e9}\u{1f600}/"));
+        assert_eq!(v.dump(), "{\"a\":\"x\\\"\\\\\\n\u{e9}\u{1f600}/\",\"b\":[1,-2.5e3,true,null]}");
+        assert_eq!(parse("\"\\u0001\"").unwrap().dump(), "\"\\u0001\"");
+        for bad in ["{\"a\":1,}", "[1] x", "\"\\ud83d\"x", "01x", "\"\\q\"", "[", "nul"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 }

@@ -26,7 +26,9 @@ use rhizo_core::{StorePath, hash, nar, nixbase32};
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::BuildError;
-use crate::json::{self, Json};
+use rhizo_core::json::{self, Json};
+
+use crate::attrs_sh::attrs_sh;
 use crate::scan::RefScanner;
 
 /// The sandbox's fixed facts, which go into provenance.
@@ -147,7 +149,7 @@ fn environment(job: &BuildJob, sb: &Sandbox, top: &Path) -> Result<BTreeMap<Stri
         let outputs = job.outputs.iter().map(|(o, p)| (o.clone(), Json::String(p.to_string()))).collect();
         attrs.insert("outputs".into(), Json::Object(outputs));
         fs::write(top.join("build/.attrs.json"), Json::Object(attrs.clone()).dump())?;
-        fs::write(top.join("build/.attrs.sh"), json::attrs_sh(&attrs))?;
+        fs::write(top.join("build/.attrs.sh"), attrs_sh(&attrs))?;
         env.insert("NIX_ATTRS_JSON_FILE".into(), "/build/.attrs.json".into());
         env.insert("NIX_ATTRS_SH_FILE".into(), "/build/.attrs.sh".into());
     }
