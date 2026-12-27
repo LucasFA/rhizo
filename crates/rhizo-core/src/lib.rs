@@ -1,0 +1,16 @@
+//! The data model rhizo shares with Nix: store paths, derivations and NARs.
+//!
+//! Everything here is pure computation over bytes, except [`nar`] (which
+//! reads the file system) and [`store`] (which reads `.drv` files from the
+//! store). These definitions must match Nix bit for bit; the tests in
+//! `tests/parity.rs` check them against a real `nix` when one is installed.
+
+pub mod derivation;
+pub mod hash;
+pub mod nar;
+pub mod nixbase32;
+pub mod store;
+pub mod store_path;
+
+pub use derivation::{Derivation, DrvError, DrvHasher};
+pub use store_path::StorePath;

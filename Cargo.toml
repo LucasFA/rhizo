@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/rhizo-core", "crates/rhizo"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.dependencies]
+rhizo-core = { path = "crates/rhizo-core" }
+sha2 = "0.10"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

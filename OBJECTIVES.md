@@ -1,0 +1,305 @@
+# rhizo: objectives (draft v2)
+
+> **[DECIDED]** items are settled. **[DECIDE]** items are still open.
+> §8 tracks progress, and §10 lists prior art.
+
+## 0. Decisions so far
+
+| # | Decision | Status |
+|---|----------|--------|
+| S1 | **What it is:** a tool that eventually *replaces* Nix (evaluator, store, builder, CLI), not a layer on top of it | DECIDED |
+| S2 | **Horizon:** a research prototype now, built so that it can become a daily driver | DECIDED |
+| S3 | **Guiding principle:** minimalism. A small core, a small surface language, few dependencies. Packages and dev environments come first; NixOS system configuration comes later | DECIDED |
+| S4 | **VCS:** Git, with change-based discipline (see §6) | DECIDED |
+| S5 | **Implementation language:** Rust (see D1) | DECIDED |
+| S6 | **Surface language:** Nickel (adopt or fork) or a new minimal language (see D2) | OPEN |
+| S7 | **Deterministic execution:** integrate Rewind VM (see D6) | LEANING YES |
+| S8 | **Flakes are first-class:** rhizo reads, locks and evaluates flakes, and a project's entry point is a flake (see D7) | DECIDED |
+
+## 1. Vision
+
+A minimal, typed, Nix-style package manager, built for AI agents first:
+
+1. **For agents first.** Every operation can be queried, planned, explained and
+   undone through stable, machine-readable interfaces. Humans use the same
+   interfaces through a thin CLI.
+2. **Typed.** Errors show up as type errors before evaluation or building.
+3. **Able to use nixpkgs and flakes.** It consumes nixpkgs and the flake
+   ecosystem unmodified, with the same store paths and the same binary cache
+   hits.
+4. **Deterministic down to the machine.** A build or test is a function of its
+   inputs, including clock, randomness and thread schedule, so any failure can
+   be replayed.
+
+## 2. Compatibility levels
+
+| Level | Meaning |
+|-------|---------|
+| C0 Store | Uses the `/nix/store` layout, the NAR format and narinfo signatures; substitutes from `cache.nixos.org` |
+| C1 Derivations | Reads and writes `.drv` files; drvPath/outPath identical to CppNix |
+| C2 Consume nixpkgs | Evaluates nixpkgs to bit-identical derivations (the Nix language and its builtins) |
+| C2f Consume flakes | Flake references (`github:`, `git+`, `path:`, `tarball`, registry), `flake.lock` with identical narHash and lock semantics, the `outputs` schema, `follows` |
+| C3 Typed nixpkgs | Typed signatures for nixpkgs packages and `lib` |
+| C4 Author | New packages and flakes in the typed language that depend on nixpkgs |
+
+The derivation (C1) is the stable interface between the two worlds. Because
+S1 says this replaces Nix, C2 must eventually be *our own* evaluator. In early
+milestones, CppNix can stand in for it and serve as the reference
+implementation.
+
+## 3. Goals (measurable)
+
+- **G1. nixpkgs parity.** The share of jobset attributes whose drvPath matches
+  CppNix, for a pinned nixpkgs revision. Targets: 100% on a smoke set, then
+  ≥ 99%.
+  - Oracles: `rhizo drv check --closure` for C1, and the `outpaths.nix`
+    harness that jinx uses for C2 (§10).
+- **G2. Agent interface.** `--json` on every command, with a versioned schema.
+  Diagnostics have stable codes, source spans and machine-applicable fixes.
+  There is an MCP server.
+- **G3. Plan before apply.** Every state change has a plan (what is fetched or
+  built, sizes, closure diff, effects needing approval), and the change is
+  applied by plan ID.
+  - A plan is a *frontier*: anything that is only known at build time (dynamic
+    derivations, import-from-derivation) is shown as an explicit "expands
+    later" node, not hidden.
+- **G4. Typing.** Static checking for authored code. Gradual typing with
+  contracts at the nixpkgs boundary.
+- **G5. Explicit effects.** Fetches, import-from-derivation and impurities are
+  declared and visible in plans.
+  - Effects at evaluation time, if allowed at all, run as deterministic runs
+    keyed by their inputs (compare `builtins.run { program; args; epoch; seed; }`
+    from Rewind).
+- **G6. Fast feedback.** Re-type-checking takes less than 200 ms, and
+  evaluation is cached by content address.
+  - Cache-existence queries are batched, never one round trip per path.
+- **G7. Explainability.** Queries answer "why is X in the closure", "what
+  rebuilds if Y changes" and "what provides `rg`".
+  - "What provides" can use Hydra's `.ls` file listings without any
+    evaluation (§10, omnibin).
+- **G8. Replayable runs.** Any build or test can be run deterministically and
+  replayed or bisected to the step where it failed (via D6).
+  - The builder environment is declared: an explicit `/bin/sh` policy and no
+    implicit host paths. The sandbox configuration, builder kind and Rewind
+    version go into provenance, though not into the drvPath, which would
+    break cache sharing.
+- **G9. Minimal core.** A line-count and dependency budget for the core,
+  reviewed at every milestone. The target is a core that one person can read
+  in a weekend.
+  - Current count: about 1,100 lines in `rhizo-core`, with one dependency
+    (`sha2`).
+
+## 4. Non-goals (for now)
+
+- NixOS system configuration and the module system (S3).
+- Non-Linux hosts.
+- A fork of nixpkgs.
+- Relocatable stores (a store prefix other than `/nix/store`), because C0 and
+  C1 parity require `/nix/store`. Revisit later (§10, relocatable
+  derivations).
+- Requiring content-addressed or dynamic derivations. We may support them, but
+  nothing depends on them.
+
+## 5. Agent-first requirements
+
+- Structured I/O, streamed build events, and exit codes with defined meanings.
+- A small, regular surface language, with a canonical formatter.
+- The dependency and closure graph exposed as an API.
+- Capability-scoped permissions: agents can evaluate, plan and build freely,
+  but applying or running GC needs approval.
+- One-step undo, typed search, and self-describing schemas and docs.
+
+## 6. Change-based consistency on Git (S4)
+
+What we want from Pijul is that a *change* has an identity and is consistent on
+its own, independent of where it sits in history. We approximate that in Git:
+
+- Every commit builds and passes tests on its own. CI runs
+  `git rebase --exec '<check>'` over each pull request, not only the tip.
+- Each change carries a stable `Change-Id:` trailer, added by
+  `.githooks/commit-msg` (enable it with `git config core.hooksPath .githooks`).
+  The ID survives rebases and cherry-picks. `git patch-id` serves as a
+  content-level cross-check.
+- History is linear (rebase, no merge commits) and changes are small and
+  atomic.
+- The same idea is applied *inside* the tool: lockfile updates and generations
+  are recorded as discrete, content-addressed changes that can be reverted.
+  - For mechanical edits, record the *command* as well as the diff, so the
+    change can be replayed on a new base (compare drvcs, §10).
+
+## 7. Key decisions
+
+### D1 [DECIDED] Implementation language: Rust
+
+Reasons:
+- Nickel (`nickel-lang-core`) and Rewind (`rewind-core`) are Rust and can be
+  linked as libraries.
+- The systems ecosystem (sandboxing, HTTP, async I/O) is mature.
+- Agents are fluent in Rust.
+
+We wrote our own core rather than depending on Snix's `nix-compat`. The
+crates.io release of `nix-compat` is only a `0.0.0-pre` placeholder, and the
+code we need turned out to be about 1,000 lines. Snix stays a reference.
+
+Lean 4 was considered for proofs (GC safety, closure invariants, type
+soundness). It could come back later as a *specification and model* that the
+Rust code is differential-tested against, but not as the implementation.
+Blood was set aside for now because it is pre-alpha.
+
+### D2 [DECIDE] Surface language
+
+| Option | For | Against |
+|--------|-----|---------|
+| (a) **Nickel** | Exists and is maintained (1.16, Feb 2026). Gradual types with contracts, merging (a natural fit for overrides and configuration), LSP, `nickel test`, a Rust library. Designed by Tweag partly as a Nix successor (see Organist) | Contracts are checked lazily *at evaluation*, not statically. No effect tracking. No concept of string context or derivations, so it needs custom builtins. Nix interop is experimental and limited to plain data. An external dependency outside our control |
+| (b) New minimal language | Exactly what we need: effects, store-path types, derivation primitives | Language design is the most expensive thing to get wrong |
+
+His "programming languages are for humans" and "keep it SSA" posts (§10)
+argue that agents read code best when it is single-assignment and immutable,
+and when checkers are fast and deterministic. That fits both options.
+
+### D3 Evaluating nixpkgs
+
+Delegate to CppNix first, then build our own evaluator, differential-tested
+against CppNix on the jobset (G1). Our own evaluator is required by S1.
+
+jinx shows that a from-scratch evaluator can reach exact parity: 229,063
+nixpkgs attributes, none differing. Its approach, compiling the Nix AST rather
+than interpreting it, is a template for M6.
+
+Shortcut before our own evaluator exists: an output-path index per nixpkgs
+revision, built from Hydra's `store-paths.xz`, maps (attribute, version) to a
+store path. That gives cache hits and lookups with no evaluation (compare
+nixpkgs-multiverse's fast mode).
+
+### D5 Store
+
+Share `/nix/store` (the layout and signatures needed for C0 and cache hits), but
+run our own store database and daemon eventually (S1). Early milestones can talk
+to `nix-daemon`.
+
+- **The substituter is three functions:** `nix-cache-info`, `<hash>.narinfo`,
+  and the NAR at the narinfo's URL. The signature covers only StorePath,
+  NarHash, NarSize and References, so the transport is untrusted and the NAR
+  hash is verified after decompression. Other backends (OCI, Git, a remote
+  CAS) fit behind the same three calls.
+- **Don't rely on `Deriver`:** an output can come from many `.drv` files, and
+  the one recorded may exist nowhere.
+
+### D6 Deterministic execution: Rewind VM
+
+[Rewind VM](https://rewindvm.dev/) (by fzakaria, MIT-licensed engine, Rust)
+runs a Nix build or command in a single-vCPU KVM VM with a patched guest kernel.
+Interrupts, time and randomness are controlled, so a run is a function of its
+inputs. It keeps content-addressed keyframes (BLAKE3 + zstd) every quarter
+second of guest work. You can seek to any step, fork it with a different
+schedule, and use `rewind check` to find the step that decides a flaky
+outcome. Its virtual clock skips idle time: the `atd` NixOS test takes about
+5 s instead of about 102 s under QEMU.
+
+How it fits:
+- **Builder backend.** It sits behind a pluggable `Builder` interface:
+  - `sandbox`: Linux namespaces, fast, multi-core. This is the default.
+  - `rewind`: deterministic and replayable, used for verification, flaky
+    builds and agent debugging.
+- **The run ID becomes part of provenance.** It hashes the derivation plus the
+  clock, seed and schedule.
+- **Test runner** for service or VM tests, using the virtual clock.
+- **Agent debugging.** An agent can scrub to the failing step and inspect files
+  and processes, or open a shell or gdb there, instead of rebuilding.
+- **Reproducibility reports.** `rewind blame` names the process that wrote the
+  first differing byte. Combined with comparing output hashes against the
+  cache, that answers "why isn't this build bit-reproducible" automatically.
+
+Limits: x86_64 Linux with KVM only, one vCPU (big builds are slow), no network
+apart from loopback (fine for builds; fixed-output fetches stay outside), and
+it needs a patched kernel. Results are reproducible only for the same Rewind
+version and CPU vendor. The desktop app is proprietary; the engine and CLI are
+MIT.
+
+Open questions: link `rewind-core` as a library or shell out to it? Should
+"reproducible" mean bit-identical outputs *and* an identical run ID?
+
+### D7 [DECIDE] Flakes (S8)
+
+Flakes are the entry point and the unit of distribution. What has to match
+Nix exactly:
+- Flake reference parsing and the registry.
+- `fetchTree` for each input type, giving the same narHash and `lastModified`.
+- `flake.lock` format and resolution: `follows`, overrides, and when an
+  update happens.
+- The `outputs` schema: `packages`, `devShells`, `checks`, `apps`,
+  `formatter`, and so on.
+
+Open:
+- **Can a flake's `outputs` be written in the typed surface language?** One
+  option is a `flake.nix` stub that imports a typed file, which stays
+  compatible with CppNix. Another is a native typed manifest that rhizo
+  understands, with a generated `flake.nix` for compatibility.
+- **Typed flake outputs:** use the output schema as the first typed interface,
+  since `packages.<system>.<name>` is a derivation and `devShells` the same.
+- **`follows` safety:** a `follows` can silently swap an input's dependency.
+  Surface the effect in plans, and warn when the substituted input differs
+  from the one locked upstream (§10, "How safe is follows?").
+
+## 8. Milestones
+
+- **M0. Foundations.** Repository, CI that checks every commit, a
+  differential-test harness against CppNix, and the JSON diagnostic schema.
+  - Done: repository, flake with dev shell and package, Change-Id hook, parity
+    tests.
+  - Open: CI, and the formal JSON schema.
+- **M1. Store and derivations (C0, C1).**
+  - Done:
+    - Nix base 32, store paths (text, source, output, fixed output), NAR
+      serialization and hashing.
+    - ATerm parse and print, hashing modulo fixed outputs, output paths.
+    - `rhizo drv check --closure` passes on 100% of the closures of `hello`
+      (621 derivations), `python3`, `git`, `ripgrep`, `ghc`, `firefox` (3,474)
+      and `texliveMedium` (5,171).
+    - The NAR hash of a 219 MB nixpkgs source tree matches Nix's database.
+  - Open: narinfo parsing and signature verification, an HTTP substituter for
+    `hello` from cache.nixos.org, and writing `.drv` files to the store.
+- **M2. Consume nixpkgs and flakes by delegation.** `rhizo build nixpkgs#hello
+  --json` with plan and apply, the closure query API, `flake.lock` reading,
+  and the output-path index shortcut.
+- **M3. Surface language MVP (C4).** Type checker and compile-to-derivation;
+  package a tool on top of nixpkgs' `stdenv`, exposed as a flake output.
+- **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
+  search.
+- **M5. Rewind builder.** `build --deterministic`, replay, flaky-build
+  bisection and reproducibility reports.
+- **M6. Own evaluator (C2, C2f).** Driven by the G1 metric, including
+  `fetchTree` and flake locking.
+- **M7. Own builder sandbox and store database.** The Nix daemon is no longer
+  needed (S1).
+
+## 9. Open questions
+
+- D2: Nickel (adopt or fork) vs a new minimal language.
+- D7: how a typed language and flakes meet.
+- Does "typed" need soundness guarantees? A Lean model of the type system could
+  prove it, while the implementation stays in Rust.
+
+## 10. Prior art (mostly fzakaria.com)
+
+Taken from a survey of 93 posts. All posts are on https://fzakaria.com.
+
+| Topic | Post or repository | Takeaway for rhizo |
+|-------|--------------------|--------------------|
+| Nix evaluator with exact parity | `2026/10/12/nixpkgs-for-the-frontend-impaired`, github.com/fzakaria/jinx | 229,063/231,777 attributes identical, 0 differing; 2.5–5x slower. Harness and approach for M6 |
+| Minimal substituter | `2026/09/11/a-nix-store-is-three-functions`, `2021/08/12/a-nix-binary-cache-specification`, github.com/fzakaria/nix-http-binary-cache-api-spec | D5 |
+| Minimal builder | `2026/06/21/nix-build-in-under-100-lines` | Executor specification for M7; its omissions are the real work |
+| Derivation hashing by hand | `2025/03/28/what-s-in-a-nix-store-path`, `2025/03/23/nix-derivations-by-hand`, `2025/10/29/nix-derivation-madness` | M1 test vectors |
+| Output-path index | `2026/08/14/nixpkgs-multiverse-fast-mode`, github.com/fzakaria/nixpkgs-multiverse, github.com/fzakaria/omnibin | D3 shortcut, G7 |
+| Sandbox as a hidden input | `2026/07/30/the-nix-sandbox-is-a-hidden-input` | G8 declared builder environment |
+| Dynamic derivations and plans | `2026/09/20/a-build-graph-that-rolls-dice`, `2025/03/10/an-early-look-at-nix-dynamic-derivations` | G3 frontier plans |
+| Deterministic effects at evaluation time | `2026/12/12/poor-mans-dynamic-derivations`, `2026/11/09/what-if-every-nix-build-were-bit-reproducible` | G5 |
+| Rewind internals | `2026/10/24/dafuq-is-a-deterministic-vm`, `2026/11/01/a-clock-made-of-branches`, `2026/12/17/deterministic-preemption-in-rewind`, `2026/10/23/who-wrote-this-byte` | D6 |
+| Recorded builds become build graphs | `2026/11/18/build-systems-a-la-trace`, `2026/11/20/genrules-all-the-way-down`, `2026/12/21/minifying-nix-builds-with-partial-evaluation` | Later: speed up builds by partial evaluation |
+| Store as a layout agreement; REAPI mapping | `2026/10/17/one-store-two-frontends`, `2026/11/06/the-intensional-model-in-disguise` | D5 store database design |
+| Guix derivations in Nix | `2026/06/05/the-guix-nix-abomination-leveraging-guix-derivations-in-nix`, github.com/fzakaria/guix-transfer | Derivations as the shared interface |
+| Relocatable store | `2026/06/08/relocatable-derivations`, `2026/06/21/nix-needs-relocatable-binaries` | Non-goal for now |
+| `follows` safety | `2026/08/31/how-safe-is-follows` | D7 |
+| Software built for Nix | `2026/12/04/software-purpose-built-for-nix`, `2026/12/03/stop-linking-by-symbol` | Later: precompute lookups at build time |
+| Functional VCS (drvcs) | `2026/12/14/a-purely-functional-version-control-system` | §6: record commands for replay |
+| Agents and languages | `2026/11/27/programming-languages-are-for-humans`, `2026/11/28/keep-it-ssa-stupid`, `2026/10/28/reading-the-code-is-the-hard-part` | D2 |

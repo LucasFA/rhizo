@@ -1,0 +1,16 @@
+#!/bin/sh
+# Adds a stable `Change-Id:` trailer to every commit message, if it has none.
+# The ID survives amend/rebase/cherry-pick, giving each *change* an identity
+# independent of its commit SHA. See OBJECTIVES.md §6.
+# Enable with: git config core.hooksPath .githooks
+set -eu
+msg="$1"
+
+# Leave messages that already carry a Change-Id, and fixup!/squash! commits.
+if grep -q '^Change-Id: I[0-9a-f]\{40\}$' "$msg"; then exit 0; fi
+if head -n1 "$msg" | grep -q '^\(fixup\|squash\|amend\)! '; then exit 0; fi
+# Don't add one to an empty message (git will abort the commit anyway).
+if ! grep -qv '^\s*\(#.*\)\?$' "$msg"; then exit 0; fi
+
+id=$( { date +%s%N; head -c 32 /dev/urandom; git var GIT_AUTHOR_IDENT; } | git hash-object --stdin)
+git interpret-trailers --in-place --if-exists doNothing --trailer "Change-Id: I$id" "$msg"

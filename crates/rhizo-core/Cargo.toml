@@ -1,0 +1,12 @@
+[package]
+name = "rhizo-core"
+description = "Store paths, derivations and NAR: the data model rhizo shares with Nix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

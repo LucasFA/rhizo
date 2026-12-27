@@ -1,0 +1,12 @@
+[package]
+name = "rhizo"
+description = "The rhizo command-line interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rhizo-core.workspace = true
+
+[lints]
+workspace = true
