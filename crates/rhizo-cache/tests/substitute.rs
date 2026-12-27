@@ -179,7 +179,7 @@ fn substitutes_hello_from_cache_nixos_org() {
     let roots = [StorePath::parse(&hello).unwrap()];
     let plan = match substitute::plan(&cache, &keys, &store, &roots) {
         Ok(p) => p,
-        Err(e) if e.code() == "cache.http" => {
+        Err(e) if ["cache.http", "cache.not-found"].contains(&e.code()) => {
             eprintln!("skipping: cache.nixos.org unreachable or lacks hello: {e}");
             return;
         }

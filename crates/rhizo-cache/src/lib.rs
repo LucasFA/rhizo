@@ -19,12 +19,27 @@ pub const CACHE_NIXOS_ORG: &str = "https://cache.nixos.org";
 
 #[derive(Debug)]
 pub enum CacheError {
-    Http { url: String, reason: String },
-    NarInfo { path: String, error: NarInfoError },
-    Untrusted { path: String },
+    Http {
+        url: String,
+        reason: String,
+    },
+    /// The cache doesn't have this path.
+    NotFound {
+        path: String,
+    },
+    NarInfo {
+        path: String,
+        error: NarInfoError,
+    },
+    Untrusted {
+        path: String,
+    },
     Unsupported(String),
     Io(io::Error),
-    Integrity { path: String, reason: String },
+    Integrity {
+        path: String,
+        reason: String,
+    },
 }
 
 impl CacheError {
@@ -32,6 +47,7 @@ impl CacheError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Http { .. } => "cache.http",
+            Self::NotFound { .. } => "cache.not-found",
             Self::NarInfo { .. } => "cache.narinfo",
             Self::Untrusted { .. } => "cache.untrusted",
             Self::Unsupported(_) => "cache.unsupported",
@@ -45,6 +61,7 @@ impl fmt::Display for CacheError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Http { url, reason } => write!(f, "{url}: {reason}"),
+            Self::NotFound { path } => write!(f, "{path} is not in the cache"),
             Self::NarInfo { path, error } => write!(f, "narinfo for {path}: {error}"),
             Self::Untrusted { path } => write!(f, "{path}: no signature by a trusted key"),
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
