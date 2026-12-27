@@ -11,11 +11,15 @@ pub mod substitute;
 use std::fmt;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rhizo_core::StorePath;
 use rhizo_core::narinfo::{NarInfo, NarInfoError};
 
 pub const CACHE_NIXOS_ORG: &str = "https://cache.nixos.org";
+
+/// How many narinfo requests [`BinaryCache::narinfos`] keeps in flight.
+pub const PARALLEL_REQUESTS: usize = 16;
 
 #[derive(Debug)]
 pub enum CacheError {
@@ -148,6 +152,38 @@ impl BinaryCache {
             });
         }
         Ok(Some(info))
+    }
+
+    /// [`narinfo`](Self::narinfo) for many paths at once, on up to
+    /// [`PARALLEL_REQUESTS`] connections. Results are in the order asked;
+    /// the first error wins.
+    pub fn narinfos(&self, paths: &[StorePath]) -> Result<Vec<Option<NarInfo>>, CacheError> {
+        let next = AtomicUsize::new(0);
+        let workers = paths.len().min(PARALLEL_REQUESTS);
+        let mut results: Vec<(usize, Result<Option<NarInfo>, CacheError>)> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut done = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(p) = paths.get(i) else { return done };
+                            let r = self.narinfo(p);
+                            let failed = r.is_err();
+                            done.push((i, r));
+                            if failed {
+                                // Stop handing out work; others finish theirs.
+                                next.store(paths.len(), Ordering::Relaxed);
+                                return done;
+                            }
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().expect("narinfo worker panicked")).collect()
+        });
+        results.sort_by_key(|(i, _)| *i);
+        results.into_iter().map(|(_, r)| r).collect()
     }
 
     /// A reader over the *decompressed* NAR that `info` describes.

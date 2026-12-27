@@ -168,3 +168,42 @@ fn nixpkgs_hello_closure_matches() {
     let bad: Vec<_> = results.iter().filter(|(_, r)| !r.as_ref().is_ok_and(|c| c.ok())).collect();
     assert!(bad.is_empty(), "{} of {} mismatched, first: {:#?}", bad.len(), results.len(), bad[0]);
 }
+
+/// Package names and versions, split as `builtins.parseDrvName` splits
+/// them, for every name in the host store plus some edge cases.
+#[test]
+fn names_split_like_parse_drv_name() {
+    use rhizo_core::graph::parse_name;
+    use rhizo_core::json::{self, Json};
+    if !have_nix() {
+        return;
+    }
+    let mut names: Vec<String> = ["", "-", "a-", "-1", "x--1", "x-_y", "x-Ab", "x-1-y-2", "née-1.0", "a-b-c"]
+        .map(str::to_owned)
+        .to_vec();
+    let mut from_store: Vec<String> = fs::read_dir("/nix/store")
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.get(33..).map(str::to_owned))
+        .collect();
+    from_store.sort();
+    from_store.dedup();
+    names.extend(from_store.into_iter().take(20_000));
+    let t = TempDir::new("names");
+    let file = t.0.join("names.json");
+    fs::write(&file, Json::Array(names.iter().cloned().map(Json::String).collect()).dump()).unwrap();
+    let expr = format!(
+        "map (n: let p = builtins.parseDrvName n; in [ p.name p.version ]) \
+         (builtins.fromJSON (builtins.readFile {}))",
+        file.display()
+    );
+    let out = nix_str(&["nix", "eval", "--impure", "--json", "--expr", &expr]).unwrap();
+    let theirs = json::parse(&out).unwrap();
+    let theirs = theirs.as_array().unwrap();
+    assert_eq!(theirs.len(), names.len());
+    for (name, t) in names.iter().zip(theirs) {
+        let t = t.as_array().unwrap();
+        let want = (t[0].as_str().unwrap(), t[1].as_str().unwrap());
+        assert_eq!(parse_name(name), want, "{name:?}");
+    }
+    eprintln!("{} names split as Nix splits them", names.len());
+}

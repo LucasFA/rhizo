@@ -5,9 +5,10 @@
 //! closure and checks every signature without changing anything, and
 //! [`apply`] (or [`install`], one path at a time) carries a plan out.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use rhizo_core::StorePath;
+use rhizo_core::graph::Graph;
 use rhizo_core::nar;
 use rhizo_core::narinfo::NarInfo;
 pub use rhizo_core::store_root::StoreRoot;
@@ -45,43 +46,50 @@ impl Plan {
 /// Resolves the closure of `roots` against `cache`, checking signatures,
 /// without writing anything. Fails with [`CacheError::NotFound`] if any path
 /// of the closure is missing from the cache.
+///
+/// The closure is fetched a breadth-first layer at a time, each layer in
+/// parallel (G6: no round trip per path). Paths already valid in `store`
+/// are read from it instead.
 pub fn plan(
     cache: &BinaryCache,
     keys: &[PublicKey],
     store: &StoreRoot,
     roots: &[StorePath],
 ) -> Result<Plan, CacheError> {
-    let mut plan = Plan::default();
-    let mut seen = BTreeSet::new();
-    // Iterative post-order DFS, so dependencies come before dependents.
-    enum Step {
-        Visit(StorePath),
-        Emit(Box<Planned>),
-    }
-    let mut stack: Vec<Step> = roots.iter().rev().cloned().map(Step::Visit).collect();
-    while let Some(step) = stack.pop() {
-        match step {
-            Step::Emit(p) => plan.fetch.push(*p),
-            Step::Visit(path) => {
-                if !seen.insert(path.clone()) {
-                    continue;
-                }
-                if store.is_valid(&path) {
-                    plan.present.push(path);
-                    continue;
-                }
-                let info =
-                    cache.narinfo(&path)?.ok_or_else(|| CacheError::NotFound { path: path.to_string() })?;
-                let signers: Vec<String> =
-                    trusted_signers(&info, keys).into_iter().map(str::to_owned).collect();
-                if signers.is_empty() {
-                    return Err(CacheError::Untrusted { path: path.to_string() });
-                }
-                let refs: Vec<StorePath> = info.references.iter().filter(|r| **r != path).cloned().collect();
-                stack.push(Step::Emit(Box::new(Planned { info, signers })));
-                stack.extend(refs.into_iter().rev().map(Step::Visit));
+    let mut fetched: BTreeMap<StorePath, NarInfo> = BTreeMap::new();
+    let graph = Graph::load(roots, |layer| {
+        let (valid, absent): (Vec<&StorePath>, Vec<&StorePath>) =
+            layer.iter().partition(|p| store.is_valid(p));
+        let absent: Vec<StorePath> = absent.into_iter().cloned().collect();
+        let mut from_cache = cache.narinfos(&absent)?.into_iter();
+        let mut infos = Vec::with_capacity(layer.len());
+        for p in layer {
+            if valid.contains(&p) {
+                infos.push(store.info(p));
+                continue;
             }
+            let info = from_cache.next().expect("one answer per path");
+            if let Some(i) = &info {
+                fetched.insert(p.clone(), i.clone());
+            }
+            infos.push(info);
         }
+        Ok::<_, CacheError>(infos)
+    })?;
+    if let Some(p) = graph.missing().iter().next() {
+        return Err(CacheError::NotFound { path: p.to_string() });
+    }
+    let mut plan = Plan::default();
+    for path in graph.topo_order(roots) {
+        let Some(info) = fetched.remove(&path) else {
+            plan.present.push(path);
+            continue;
+        };
+        let signers: Vec<String> = trusted_signers(&info, keys).into_iter().map(str::to_owned).collect();
+        if signers.is_empty() {
+            return Err(CacheError::Untrusted { path: path.to_string() });
+        }
+        plan.fetch.push(Planned { info, signers });
     }
     Ok(plan)
 }
