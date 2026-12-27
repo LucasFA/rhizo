@@ -61,6 +61,17 @@ added    gdbm                              1.26-lib             +452.6 KiB
 "Added" is what would leave the closure without that path: python3 is 153.5
 MiB of git's closure.
 
+`rhizo flake inputs` reads a `flake.lock` (no evaluation, no fetching),
+resolves `follows`, and flags sources locked at more than one version:
+
+```console
+$ rhizo flake inputs ~/src/nixvim
+flake-parts              github:hercules-ci/flake-parts/ea2630b7470978622c7689a1ff75d2b389175399 (2026-11-01)
+flake-parts/nixpkgs-lib  follows nixpkgs
+nixpkgs                  github:NixOS/nixpkgs/7687e73ff4391c39d61e37f5628756e47bfb0cdf (2026-11-30)
+systems                  github:nix-systems/default/d36eeed142f88b5a636f2e3856a53c61654cf29b (2026-10-05) [not a flake]
+```
+
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
 therefore hashes, are unchanged.

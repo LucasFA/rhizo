@@ -323,6 +323,23 @@ Open:
         references.
       - Wrong fixed-output hashes and failing builders are reported with
         stable codes and a log tail.
+  - Done: `flake.lock` reading (C2f), with `rhizo flake inputs [--json]`
+    (`rhizo-core::flake_lock`). Nothing is evaluated or fetched.
+    - **Lock files:** versions 5 to 7. `follows` is resolved from the root,
+      as Nix's `findInput` does, with cycle detection.
+    - **For each locked input:** its store path (from `narHash`), and the
+      URL Nix prints for it.
+    - **Duplicates:** sources locked at more than one version are flagged,
+      such as two nixpkgs revisions: the `follows` safety question from
+      §10.
+    - **Checked against Nix:**
+      - A Nix-locked test flake with direct, nested and transitive
+        `follows`, `follows = ""` and a non-flake input. Every input path
+        resolves to the store path `builtins.getFlake` gives it, and the
+        tree of direct inputs equals `nix flake archive --json --dry-run`.
+      - URLs equal `builtins.flakeRefToString` for 15 cases: github,
+        gitlab, sourcehut, git, path, tarball, file and indirect, with
+        escaping, existing queries, and the attributes Nix drops.
   - Done: closure queries (G7), `rhizo closure`, `rhizo why` and
     `rhizo diff`, over the reference graph in `rhizo-core::graph`.
     - **Sources:** metadata comes from a store root, the host store (one
@@ -348,7 +365,6 @@ Open:
   - Open:
     - "What rebuilds if Y changes" (needs the derivation graph, not the
       reference graph).
-    - `flake.lock` reading.
     - The output-path index.
     - `exportReferencesGraph`.
     - sha1 and md5 fixed outputs.

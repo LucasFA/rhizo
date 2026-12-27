@@ -25,6 +25,7 @@ macro_rules! outln {
 }
 
 mod build;
+mod flake;
 mod query;
 
 use std::io::{self, Write};
@@ -75,6 +76,11 @@ commands:
                                       cache), --cache=URL, --trusted-key=NAME:KEY;
                                       metadata comes from DIR, the host store, then
                                       the cache; nothing but narinfos is downloaded
+  flake inputs [--json] [<dir>|<flake.lock>]
+                                      list a flake's locked inputs from its flake.lock
+                                      (default ./flake.lock): what each resolves to,
+                                      `follows` included, and sources locked at more
+                                      than one version; nothing is fetched
   help                                show this message
 
 exit codes: 0 success, 1 a check or operation failed, 2 usage or input error
@@ -177,6 +183,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             )?;
             build::run(&o)
         }
+        ["flake", "inputs", rest @ ..] => flake::inputs(&Opts::parse(rest, &["--json"])?),
         ["closure", rest @ ..] => query::closure(&Opts::parse(rest, query::OPTIONS)?),
         ["why", rest @ ..] => query::why(&Opts::parse(rest, query::OPTIONS)?),
         ["diff", rest @ ..] => query::diff(&Opts::parse(rest, query::OPTIONS)?),
