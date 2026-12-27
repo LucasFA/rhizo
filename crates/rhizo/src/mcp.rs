@@ -10,6 +10,7 @@ use std::io::{self, BufRead, Read};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 
+use rhizo_build::kill::kill_tree;
 use rhizo_core::json::{self, Json};
 
 /// Protocol versions that this server is known to follow, newest first.
@@ -401,8 +402,12 @@ pub fn serve(policy: &Policy) -> Result<ExitCode, String> {
                     let mut calls = calls.lock().expect("no panics while locked");
                     if let Some(child) = calls.running.get(&id.dump()).cloned() {
                         calls.cancelled.insert(id.dump());
-                        // The builder's sandbox dies with this process.
-                        let _ = child.lock().expect("no panics while locked").kill();
+                        // While it is locked and running, nobody else waits
+                        // for it, so its process ID is not reused.
+                        let mut child = child.lock().expect("no panics while locked");
+                        if matches!(child.try_wait(), Ok(None)) {
+                            kill_tree(child.id());
+                        }
                     }
                 }
                 continue;

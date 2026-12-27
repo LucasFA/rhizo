@@ -441,6 +441,10 @@ Open:
     runs as its own process, so the two cannot differ (a test compares the
     tools with the schema). Requests run concurrently and can be cancelled,
     which stops builders too. Also tried with the official Python client.
+    - Cancelling stops the whole process tree before killing it. bwrap's
+      `--die-with-parent` is not enough: a builder whose parents die while
+      the sandbox is set up is orphaned and runs on. Ctrl-C on `rhizo build`
+      still has that small gap.
   - Done: whoever starts the server limits it. `--read-only` offers only the
     queries, and `--store-root`, `--cache` and `--trusted-key` fix those
     options for every call, so an agent cannot pick another store or trust

@@ -8,6 +8,7 @@ pub mod attrs_sh;
 mod export_graph;
 pub mod host;
 pub mod index;
+pub mod kill;
 pub mod query;
 pub mod realise;
 pub mod sandbox;
