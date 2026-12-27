@@ -1,0 +1,91 @@
+//! Realising derivations into a store root: plan what to substitute,
+//! import and build, then do it, building in a bubblewrap sandbox.
+//!
+//! Evaluation is still delegated to the host's Nix ([`host`]); everything
+//! after the `.drv` files exist is rhizo's own.
+
+pub mod host;
+pub mod json;
+pub mod realise;
+pub mod sandbox;
+pub mod scan;
+
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+
+use rhizo_cache::CacheError;
+use rhizo_core::DrvError;
+
+#[derive(Debug)]
+pub enum BuildError {
+    Usage(String),
+    /// The host's Nix failed or answered unexpectedly.
+    Host(String),
+    Cache(CacheError),
+    Drv(DrvError),
+    Io(io::Error),
+    Unsupported(String),
+    BuildFailed {
+        drv: String,
+        status: String,
+        log: PathBuf,
+        tail: String,
+    },
+    Output {
+        drv: String,
+        reason: String,
+    },
+}
+
+impl BuildError {
+    /// A stable code for machine consumers.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Usage(_) => "build.usage",
+            Self::Host(_) => "build.host",
+            Self::Cache(e) => e.code(),
+            Self::Drv(e) => e.code(),
+            Self::Io(_) => "build.io",
+            Self::Unsupported(_) => "build.unsupported",
+            Self::BuildFailed { .. } => "build.failed",
+            Self::Output { .. } => "build.output",
+        }
+    }
+}
+
+impl fmt::Display for BuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage(m) | Self::Host(m) => f.write_str(m),
+            Self::Cache(e) => e.fmt(f),
+            Self::Drv(e) => e.fmt(f),
+            Self::Io(e) => e.fmt(f),
+            Self::Unsupported(m) => write!(f, "unsupported: {m}"),
+            Self::BuildFailed { drv, status, log, tail } => {
+                write!(f, "builder for {drv} failed ({status}); log: {}\n{tail}", log.display())
+            }
+            Self::Output { drv, reason } => write!(f, "{drv}: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for BuildError {}
+
+impl From<io::Error> for BuildError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<CacheError> for BuildError {
+    fn from(e: CacheError) -> Self {
+        Self::Cache(e)
+    }
+}
+
+impl From<DrvError> for BuildError {
+    fn from(e: DrvError) -> Self {
+        Self::Drv(e)
+    }
+}

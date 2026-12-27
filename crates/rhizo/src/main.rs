@@ -4,6 +4,8 @@
 //! JSON with `--json`. Exit codes: 0 success, 1 a check or operation failed,
 //! 2 usage or input error.
 
+mod build;
+
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -15,7 +17,7 @@ use rhizo_core::StorePath;
 use rhizo_core::store::{Checker, DrvCheck};
 use rhizo_core::{nar, nixbase32};
 
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 usage: rhizo <command> [options]
 
 commands:
@@ -30,6 +32,13 @@ commands:
                                       cache (default https://cache.nixos.org) into
                                       DIR/nix/store, checking signatures and NAR hashes;
                                       --dry-run prints the plan without fetching
+  build --store-root=DIR [--dry-run] [--json] [--rebuild] [--cache=URL] [--trusted-key=...]... <installable>...
+                                      realise installables (`nixpkgs#hello`, a flake
+                                      reference, or `/nix/store/…drv^out`) in DIR:
+                                      substitute what the cache has, build the rest in
+                                      a sandbox. --rebuild builds the targets themselves
+                                      and compares their NAR hashes with the cache's.
+                                      Evaluation is delegated to the host's nix.
   help                                show this message
 
 exit codes: 0 success, 1 a check or operation failed, 2 usage or input error
@@ -49,7 +58,7 @@ fn main() -> ExitCode {
 
 /// Options and positional arguments. `known` lists the accepted options;
 /// a trailing `=` (as in `--cache=`) means the option takes a value.
-struct Opts<'a> {
+pub(crate) struct Opts<'a> {
     opts: Vec<(&'a str, Option<&'a str>)>,
     args: Vec<&'a str>,
 }
@@ -76,15 +85,15 @@ impl<'a> Opts<'a> {
         Ok(o)
     }
 
-    fn has(&self, name: &str) -> bool {
+    pub(crate) fn has(&self, name: &str) -> bool {
         self.opts.iter().any(|(n, _)| *n == name)
     }
 
-    fn value(&self, name: &str) -> Option<&'a str> {
+    pub(crate) fn value(&self, name: &str) -> Option<&'a str> {
         self.opts.iter().rev().find(|(n, _)| *n == name).and_then(|(_, v)| *v)
     }
 
-    fn values(&self, name: &str) -> Vec<&'a str> {
+    pub(crate) fn values(&self, name: &str) -> Vec<&'a str> {
         self.opts.iter().filter(|(n, _)| *n == name).filter_map(|(_, v)| *v).collect()
     }
 }
@@ -124,6 +133,13 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
                 return Err(format!("drv check: expected a .drv path\n\n{USAGE}"));
             }
             drv_check(&o.args, o.has("--json"), o.has("--closure"))
+        }
+        ["build", rest @ ..] => {
+            let o = Opts::parse(
+                rest,
+                &["--json", "--dry-run", "--rebuild", "--store-root=", "--cache=", "--trusted-key="],
+            )?;
+            build::run(&o)
         }
         ["substitute", rest @ ..] => {
             let o =
@@ -167,6 +183,18 @@ fn drv_check(drvs: &[&str], json: bool, closure: bool) -> Result<ExitCode, Strin
     Ok(if failed + errors == 0 { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
+/// The cache from `--cache=` and the keys from `--trusted-key=`, defaulting
+/// to cache.nixos.org and its key.
+pub(crate) fn cache_and_keys(o: &Opts) -> Result<(BinaryCache, Vec<PublicKey>), String> {
+    let mut specs = o.values("--trusted-key");
+    if specs.is_empty() {
+        specs.push(keys::CACHE_NIXOS_ORG_KEY);
+    }
+    let keys =
+        specs.iter().map(|k| PublicKey::parse(k).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
+    Ok((BinaryCache::new(o.value("--cache").unwrap_or(rhizo_cache::CACHE_NIXOS_ORG)), keys))
+}
+
 fn substitute(o: &Opts) -> Result<ExitCode, String> {
     let json = o.has("--json");
     let root = o.value("--store-root").ok_or(
@@ -180,15 +208,7 @@ fn substitute(o: &Opts) -> Result<ExitCode, String> {
         .iter()
         .map(|p| StorePath::parse(p).map_err(|e| e.to_string()))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut key_specs = o.values("--trusted-key");
-    if key_specs.is_empty() {
-        key_specs.push(keys::CACHE_NIXOS_ORG_KEY);
-    }
-    let keys = key_specs
-        .iter()
-        .map(|k| PublicKey::parse(k).map_err(|e| e.to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let cache = BinaryCache::new(o.value("--cache").unwrap_or(rhizo_cache::CACHE_NIXOS_ORG));
+    let (cache, keys) = cache_and_keys(o)?;
     let store = StoreRoot::new(root);
 
     let fail = |e: CacheError| {
@@ -316,7 +336,7 @@ fn check_json(path: &str, r: &Result<DrvCheck, rhizo_core::DrvError>) -> String 
     }
 }
 
-fn json_str(s: &str) -> String {
+pub(crate) fn json_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {

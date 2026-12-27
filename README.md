@@ -13,19 +13,29 @@ replace Nix eventually. It is a research prototype for now. See
   `texliveMedium`.
 - **`rhizo-cache`** substitutes from binary caches (`https://` or `file://`)
   into a store root, checking signatures and NAR hashes.
+- **`rhizo-build`** realises installables: it plans what to substitute,
+  import or build, then builds in a bubblewrap sandbox that matches Nix's.
+  Evaluation is still delegated to the host's `nix`.
 
 ```console
 $ rhizo drv check --closure $(nix eval --raw nixpkgs#firefox.drvPath)
 3474 ok, 0 mismatched, 0 errors (3474 derivations)
 
-$ rhizo substitute --store-root=/tmp/r --dry-run /nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3
-will fetch 5 paths (8.7 MiB to download, 36.7 MiB unpacked); 0 already present
-  …
-$ rhizo substitute --store-root=/tmp/r /nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3
+$ rhizo build --store-root=/tmp/r --rebuild nixpkgs#hello
+plan: substitute 64 paths (97.5 MiB), import 0 from the host store, build 1 derivations
+  build /nix/store/nm13s2fd5nw0jfw20kn4zbcbqkhfwqh8-hello-2.12.3.drv
+  sandbox: bubblewrap 0.13.1, /bin/sh = /nix/store/zsr6…-busybox-1.37.0/bin/busybox
+building /nix/store/nm13s2fd5nw0jfw20kn4zbcbqkhfwqh8-hello-2.12.3.drv
+  | …
+/nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3  (bit-identical to cache.nixos.org)
+
 $ unshare -rm sh -c 'mount --rbind /tmp/r/nix/store /nix/store &&
     exec /nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3/bin/hello'
 Hello, world!
 ```
+
+`rhizo substitute` downloads store paths without building, and `--dry-run`
+(on `build` and `substitute`) prints the plan without doing anything.
 
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
@@ -39,5 +49,7 @@ nix develop -c cargo test             # unit tests and parity tests against real
 nix build                             # the package; parity tests skip in the sandbox
 ```
 
-`RHIZO_PARITY_NIXPKGS=0` skips the parity tests that evaluate nixpkgs, and
-`RHIZO_NETWORK=0` skips the test that downloads from cache.nixos.org.
+`RHIZO_PARITY_NIXPKGS=0` skips the parity tests that evaluate nixpkgs;
+`RHIZO_NETWORK=0` skips the test that downloads from cache.nixos.org; and
+`cargo test -- --ignored` adds the slow one that rebuilds `hello` and compares
+it with cache.nixos.org. Build tests need `bwrap` (in the dev shell).

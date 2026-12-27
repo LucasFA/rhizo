@@ -26,6 +26,8 @@
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
+          # The build sandbox runs builders through bubblewrap.
+          env.RHIZO_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
           # The parity tests need a real `nix`, which the sandbox lacks: they
           # skip themselves. Run them with `cargo test` in the dev shell.
           meta.mainProgram = "rhizo";
@@ -40,6 +42,7 @@
         default = pkgs.mkShell {
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
           packages = with pkgs; [
+            bubblewrap
             clippy
             rustfmt
             rust-analyzer

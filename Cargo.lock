@@ -295,8 +295,18 @@ dependencies = [
 name = "rhizo"
 version = "0.0.1"
 dependencies = [
+ "rhizo-build",
  "rhizo-cache",
  "rhizo-core",
+]
+
+[[package]]
+name = "rhizo-build"
+version = "0.0.1"
+dependencies = [
+ "rhizo-cache",
+ "rhizo-core",
+ "sha2 0.10.9",
 ]
 
 [[package]]
