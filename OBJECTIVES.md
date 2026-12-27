@@ -316,6 +316,7 @@ Open:
     - **`exportReferencesGraph`:** both forms, the files that
       `nix-store --load-db` reads and the `.attrs.json` attributes.
       nixpkgs' `closureInfo` comes out identical to Nix's.
+    - **Failure:** the first failed build stops the others, as in Nix.
     - **Refusals:** a derivation for another system, or one that needs a
       system feature the host's Nix doesn't offer, is refused while planning,
       as Nix does. (Until 2026-12-27 rhizo ran such builders anyway.)

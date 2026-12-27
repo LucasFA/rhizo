@@ -28,6 +28,7 @@ use sha2::{Digest, Sha256, Sha512};
 
 use crate::BuildError;
 use crate::host::Settings;
+use crate::kill::Group;
 use rhizo_core::json::{self, Json};
 
 use crate::attrs_sh::attrs_sh;
@@ -123,6 +124,8 @@ pub struct BuildJob<'a> {
     /// What the builder can see in /nix/store: the inputs plus the sandbox
     /// shell's closure.
     pub visible: &'a BTreeSet<StorePath>,
+    /// Where the builder's process is added while it runs.
+    pub builders: &'a Group,
 }
 
 const PASSWD: &str = "root:x:0:0:Nix build user:/build:/noshell\n\
@@ -288,10 +291,11 @@ fn run_builder(
             cmd.arg("--setenv").arg(k).arg(v);
         }
         cmd.arg("--").arg(&job.drv.builder).args(&job.drv.args);
+        let log = Arc::new(Mutex::new(File::create(&log_path)?));
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child =
             cmd.spawn().map_err(|e| BuildError::Host(format!("cannot run {}: {e}", sb.bwrap.display())))?;
-        let log = Arc::new(Mutex::new(File::create(&log_path)?));
+        job.builders.add(child.id());
         let on_log = Mutex::new(&mut on_log);
         let (out, err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
         std::thread::scope(|scope| {
@@ -306,6 +310,7 @@ fn run_builder(
                 });
             }
         });
+        job.builders.remove(child.id());
         child.wait()?
     };
     if !status.success() {

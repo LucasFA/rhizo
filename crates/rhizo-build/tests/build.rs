@@ -358,6 +358,33 @@ fn impossible_builds_are_refused_when_planning() {
 }
 
 #[test]
+fn a_failure_stops_other_builds() {
+    let Some(sb) = sandbox() else { return };
+    let t = TempDir::new("failfast");
+    // One build never ends. The other fails when the first has started, which
+    let expr = r#"let
+        d = name: script: extra: derivation ({
+          name = "rhizo-test-failfast-${name}"; system = builtins.currentSystem;
+          builder = "/bin/sh"; args = [ "-c" script ];
+        } // extra);
+      in d "top" "echo > $out" {
+        endless = d "endless" "echo started; while :; do :; done" { };
+        fails = d "fails" "i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; exit 3" { };
+      }"#;
+    let drv = instantiate(&t.0, "failfast", expr);
+    let store = StoreRoot::new(t.0.join("root"));
+    let start = std::time::Instant::now();
+    let e = realise(&store, &sb, &empty_cache(), &drv).unwrap_err();
+    // The error is the one of the build that failed, not of the one stopped.
+    assert!(e.to_string().contains("rhizo-test-failfast-fails.drv"), "{e}");
+    assert!(e.to_string().contains("exit status: 3"), "{e}");
+    assert!(start.elapsed().as_secs() < 60);
+    let logs = fs::read_dir(store.var_dir().join("logs")).unwrap().map(|f| f.unwrap().path());
+    let endless = logs.into_iter().find(|p| p.to_str().unwrap().contains("endless")).expect("it started");
+    assert_eq!(fs::read_to_string(endless).unwrap(), "started\n");
+}
+
+#[test]
 fn independent_builds_overlap() {
     let Some(sb) = sandbox() else { return };
     let t = TempDir::new("parallel");

@@ -22,14 +22,16 @@ struct State<E> {
 }
 
 /// Runs every task, at most `limits[kind]` of each kind at a time. After the
-/// first failure no task is started any more; those running are waited for,
-/// and that failure is returned.
+/// first failure no task is started any more, and `on_failure` is called once,
+/// which may make running tasks end sooner. They are waited for, and the first
+/// failure is returned.
 ///
 /// Panics if a task can never start: a dependency cycle, or a limit of 0.
 pub fn run<E: Send>(
     tasks: &[Task],
     limits: &[usize],
     work: impl Fn(usize) -> Result<(), E> + Sync,
+    on_failure: impl Fn() + Sync,
 ) -> Result<(), E> {
     let mut dependents = vec![Vec::new(); tasks.len()];
     let mut state = State {
@@ -83,9 +85,13 @@ pub fn run<E: Send>(
                                 }
                             }
                         }
-                        Err(e) => {
-                            st.failed.get_or_insert(e);
+                        Err(e) if st.failed.is_none() => {
+                            st.failed = Some(e);
+                            drop(st);
+                            on_failure();
+                            st = lock();
                         }
+                        Err(_) => {}
                     }
                     changed.notify_all();
                 }
@@ -120,30 +126,43 @@ mod tests {
         let tasks = tasks(200);
         let done = Mutex::new(vec![false; tasks.len()]);
         let (running, peak) = ([AtomicUsize::new(0), AtomicUsize::new(0)], AtomicUsize::new(0));
-        run(&tasks, &[1, 3], |i| {
-            assert!(tasks[i].after.iter().all(|a| done.lock().unwrap()[*a]), "{i} started too early");
-            let kind = tasks[i].kind;
-            let now = running[kind].fetch_add(1, Ordering::SeqCst) + 1;
-            assert!(now <= [1, 3][kind], "too many at once");
-            peak.fetch_max(now, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_micros(200));
-            running[kind].fetch_sub(1, Ordering::SeqCst);
-            done.lock().unwrap()[i] = true;
-            Ok::<_, ()>(())
-        })
+        run(
+            &tasks,
+            &[1, 3],
+            |i| {
+                assert!(tasks[i].after.iter().all(|a| done.lock().unwrap()[*a]), "{i} started too early");
+                let kind = tasks[i].kind;
+                let now = running[kind].fetch_add(1, Ordering::SeqCst) + 1;
+                assert!(now <= [1, 3][kind], "too many at once");
+                peak.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_micros(200));
+                running[kind].fetch_sub(1, Ordering::SeqCst);
+                done.lock().unwrap()[i] = true;
+                Ok::<_, ()>(())
+            },
+            || panic!("nothing failed"),
+        )
         .unwrap();
         assert!(done.into_inner().unwrap().iter().all(|d| *d));
         assert!(peak.into_inner() > 1, "nothing ran in parallel");
-        run(&[], &[1], |_| Err(())).unwrap();
+        run(&[], &[1], |_| Err(()), || ()).unwrap();
     }
 
     #[test]
     fn a_failure_stops_what_has_not_started() {
-        let ran = Mutex::new(Vec::new());
-        let r = run(&tasks(50), &[2, 2], |i| {
-            ran.lock().unwrap().push(i);
-            if i == 4 { Err(i) } else { Ok(()) }
-        });
+        let (ran, failures) = (Mutex::new(Vec::new()), AtomicUsize::new(0));
+        let r = run(
+            &tasks(50),
+            &[2, 2],
+            |i| {
+                ran.lock().unwrap().push(i);
+                if i == 4 { Err(i) } else { Ok(()) }
+            },
+            || {
+                failures.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        assert_eq!(failures.into_inner(), 1);
         assert_eq!(r, Err(4));
         let ran = ran.into_inner().unwrap();
         assert!(!ran.contains(&8) && !ran.contains(&12), "these depend on 4: {ran:?}");
@@ -153,6 +172,6 @@ mod tests {
     #[should_panic(expected = "could never start")]
     fn cycles_are_noticed() {
         let t = |a: usize| Task { after: vec![a], kind: 0 };
-        let _ = run(&[t(1), t(0)], &[1], |_| Ok::<_, ()>(()));
+        let _ = run(&[t(1), t(0)], &[1], |_| Ok::<_, ()>(()), || ());
     }
 }

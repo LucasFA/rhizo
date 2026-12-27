@@ -19,6 +19,7 @@ use rhizo_core::store_root::StoreRoot;
 use rhizo_core::tasks::{self, Task};
 use rhizo_core::{StorePath, nar};
 
+use crate::kill::Group;
 use crate::sandbox::{self, BuildJob, Sandbox};
 use crate::{BuildError, host};
 
@@ -291,7 +292,9 @@ pub fn apply(
         substitute::Event::Valid { path, nar_size } => emit(Event::Valid { path, nar_size }),
     };
     let limits = [substitute::PARALLEL_DOWNLOADS, 1, max_builds.max(1)];
-    let result = tasks::run(&jobs, &limits, |t| match work[t] {
+    // When something fails, other builds are stopped, as Nix does.
+    let builders = Group::default();
+    let work = |t: usize| match work[t] {
         Work::Download(p) => Ok(substitute::download(cache, store, p, fetch_event)?),
         Work::Install(p) => Ok(substitute::install(store, p, fetch_event)?),
         Work::Import(info) => {
@@ -323,6 +326,7 @@ pub fn apply(
                 outputs: &b.outputs,
                 inputs: &inputs,
                 visible: &visible,
+                builders: &builders,
             };
             let drv = &b.drv_path;
             let infos = sandbox::build(store, sandbox, &job, |line| emit(Event::Log { drv, line }))?;
@@ -331,7 +335,8 @@ pub fn apply(
             }
             Ok(())
         }
-    });
+    };
+    let result = tasks::run(&jobs, &limits, work, || builders.kill());
     if result.is_err() {
         plan.substitutions().try_for_each(|p| substitute::discard(store, p))?;
     }

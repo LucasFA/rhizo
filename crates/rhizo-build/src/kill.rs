@@ -5,8 +5,10 @@
 //! only after setting up the sandbox: a builder whose parents die before that
 //! runs on, forever if it never ends by itself.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 /// Sends a signal with the shell's `kill`, as the standard library can only
@@ -57,6 +59,45 @@ pub fn kill_tree(pid: u32) {
         found.extend(pids.filter(|p| status(*p, "PPid").as_ref() == Some(&parent)));
     }
     signal("KILL", &found);
+}
+
+/// Processes that can be killed together from another thread.
+#[derive(Default)]
+pub struct Group(Mutex<State>);
+
+#[derive(Default)]
+struct State {
+    running: BTreeSet<u32>,
+    killed: bool,
+}
+
+impl Group {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.0.lock().expect("no panics while locked")
+    }
+
+    /// Adds a child of this process. If the group was killed, so is it.
+    pub fn add(&self, pid: u32) {
+        let mut state = self.lock();
+        if state.killed {
+            kill_tree(pid);
+        } else {
+            state.running.insert(pid);
+        }
+    }
+
+    /// To be called before waiting for the process, after which its ID can
+    /// belong to another one.
+    pub fn remove(&self, pid: u32) {
+        self.lock().running.remove(&pid);
+    }
+
+    /// Kills the processes, and those that are added later.
+    pub fn kill(&self) {
+        let mut state = self.lock();
+        state.killed = true;
+        std::mem::take(&mut state.running).into_iter().for_each(kill_tree);
+    }
 }
 
 #[cfg(test)]

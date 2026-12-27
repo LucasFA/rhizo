@@ -130,10 +130,11 @@ pub fn apply(
     }
     let on_event = Mutex::new(on_event);
     let emit = |e: Event| (on_event.lock().expect("event callback panicked"))(e);
-    let result = tasks::run(&jobs, &[PARALLEL_DOWNLOADS, 1], |t| match t.checked_sub(n) {
+    let work = |t: usize| match t.checked_sub(n) {
         None => download(cache, store, &plan.fetch[t], emit),
         Some(i) => install(store, &plan.fetch[i], emit),
-    });
+    };
+    let result = tasks::run(&jobs, &[PARALLEL_DOWNLOADS, 1], work, || ());
     if result.is_err() {
         plan.fetch.iter().try_for_each(|p| discard(store, p))?;
     }
