@@ -4,7 +4,7 @@
 //! installed anywhere can still be explored (objectives G7).
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rhizo_cache::BinaryCache;
@@ -16,6 +16,7 @@ use rhizo_core::narinfo::NarInfo;
 use rhizo_core::store::read_drv;
 use rhizo_core::store_root::StoreRoot;
 
+use crate::index::{self, Entry, Index};
 use crate::{BuildError, host};
 
 /// Answers for a layer of paths, one per path asked.
@@ -113,6 +114,9 @@ impl<'a> Sources<'a> {
 /// - a store path, or a path inside one, or a symlink to one (`./result`);
 /// - a `.drv` path with optional `^outputs`, or a flake reference
 ///   (`nixpkgs#hello`), meaning the outputs `rhizo build` would realise.
+///
+/// A flake reference is looked up in the output-path index if there is one
+/// for that flake, and evaluated otherwise.
 pub fn roots(installable: &str) -> Result<Vec<StorePath>, BuildError> {
     let plain = !installable.contains('^') && !installable.ends_with(".drv");
     if plain && (installable.starts_with('/') || Path::new(installable).exists()) {
@@ -124,6 +128,38 @@ pub fn roots(installable: &str) -> Result<Vec<StorePath>, BuildError> {
         let base = base.ok_or_else(|| BuildError::Usage(format!("{installable} is /nix/store itself")))?;
         return Ok(vec![StorePath::from_base_name(&base).map_err(|e| BuildError::Usage(e.to_string()))?]);
     }
+    if let Some(roots) = index::directory().ok().and_then(|dir| indexed_roots(&dir, installable)) {
+        return Ok(roots);
+    }
+    evaluated_roots(installable)
+}
+
+/// [`roots`] of `flake#attr^outputs` from an index in `dir`. `None` means
+/// that evaluation has to answer, if only to explain what is wrong.
+pub fn indexed_roots(dir: &Path, installable: &str) -> Option<Vec<StorePath>> {
+    let (flake_ref, fragment) = installable.split_once('#')?;
+    let (attr, wanted) = match fragment.rsplit_once('^') {
+        Some((a, outputs)) => (a, Some(outputs)),
+        None => (fragment, None),
+    };
+    let attr = index::parse_attr(attr)?;
+    // Without any index, don't spend time on resolving the flake.
+    let _any = std::fs::read_dir(dir).ok()?.next()?;
+    let (flake, system) = (host::lock_flake(flake_ref).ok()?, host::system().ok()?);
+    let index = Index::load(&index::file(dir, &flake, &system)).ok()??;
+    let Entry::Package { install, outputs } = index.get(&attr)? else { return None };
+    match wanted {
+        Some("*") => Some(outputs.into_values().collect()),
+        Some(names) => {
+            let names: BTreeSet<&str> = names.split(',').collect();
+            names.into_iter().map(|n| outputs.get(n).cloned()).collect()
+        }
+        None => install.iter().map(|n| outputs.get(n).cloned()).collect(),
+    }
+}
+
+/// [`roots`] of a `.drv` path or flake reference, by evaluating it.
+pub fn evaluated_roots(installable: &str) -> Result<Vec<StorePath>, BuildError> {
     let target = host::resolve(installable)?;
     let drv = read_drv(&target.drv_path.to_string())?;
     let mut out = Vec::new();

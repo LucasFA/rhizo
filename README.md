@@ -62,7 +62,8 @@ added    gdbm                              1.26-lib             +452.6 KiB
 MiB of git's closure.
 
 `rhizo index` evaluates every package of a flake once (nixpkgs takes about 3
-minutes) and keeps the output paths. After that, lookups evaluate nothing:
+minutes) and keeps the output paths. After that, lookups evaluate nothing, and neither do
+`closure`, `why` and `diff`:
 
 ```console
 $ rhizo index nixpkgs

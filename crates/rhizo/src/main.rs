@@ -79,7 +79,8 @@ commands:
                                       the cache; nothing but narinfos is downloaded
   index [--json] [--refresh] [--system=SYSTEM] [--jobs=N] [<flake>]
                                       evaluate every package of a flake (default
-                                      nixpkgs) once and keep its output paths for lookup
+                                      nixpkgs) once and keep its output paths, so that
+                                      lookup, closure, why and diff need no evaluation
   lookup [--json] [--system=SYSTEM] <flake> <attr-or-store-path>...
                                       print the output paths of attributes, or the
                                       attributes a store path comes from, using only

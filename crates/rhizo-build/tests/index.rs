@@ -6,8 +6,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use rhizo_build::host;
 use rhizo_build::index::{self, Entry, Index};
+use rhizo_build::{host, query};
 
 fn have_nix() -> bool {
     let ok = Command::new("nix").arg("--version").output().is_ok_and(|o| o.status.success());
@@ -113,6 +113,12 @@ fn small_flake_matches_nix() {
                     assert_eq!(nix_out_path(&flake_ref, attr, o), Some(p.to_string()), "{attr}^{o}");
                     assert!(index.providers(p).contains(&(attr, o.as_str())), "{p}");
                 }
+                // The same outputs as evaluating the installable gives.
+                for suffix in ["", "^*"] {
+                    let inst = format!("{flake_ref}#{attr}{suffix}");
+                    let indexed = query::indexed_roots(&dir, &inst).expect("indexed");
+                    assert_eq!(indexed, query::evaluated_roots(&inst).unwrap(), "{inst}");
+                }
             }
             Entry::Refused => assert_eq!(attr, "refused"),
             Entry::Failed(why) if attr == "aborts" => assert!(why.contains("no way"), "{why}"),
@@ -122,6 +128,10 @@ fn small_flake_matches_nix() {
     }
     let counts = index.counts();
     assert_eq!((counts.packages, counts.refused, counts.failed), (6, 1, 2));
+    // What the index cannot answer is left to evaluation.
+    for inst in ["#refused", "#aborts", "#hidden.inside", "#multi^nope", "#nope", ""] {
+        assert_eq!(query::indexed_roots(&dir, &format!("{flake_ref}{inst}")), None, "{inst}");
+    }
 }
 
 #[test]

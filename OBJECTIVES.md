@@ -377,6 +377,9 @@ Open:
       for what Nix code cannot catch. Failures are isolated by halving the
       chunk.
     - **Lookups** go from attribute to store paths and back in about 0.1 s.
+    - **Closure queries use it** when the flake has an index, and evaluate
+      otherwise: `rhizo closure nixpkgs#firefox` takes 4 s instead of 20 s.
+      `rhizo build` still evaluates, because it needs the `.drv` files.
     - **Result** (nixpkgs-unstable dc6ea02, x86_64-linux): 114,824
       attributes, of which 92,036 have paths, 22,788 are refused and none
       failed. Of the 129,683 distinct outputs, 102,887 are in the channel's
