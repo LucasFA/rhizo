@@ -99,8 +99,11 @@ commands:
                                       than one version; nothing is fetched
   schema                              print the JSON Schema of what every command prints
                                       with --json
-  mcp                                 serve these commands as tools for agents, over the
-                                      Model Context Protocol on stdin and stdout
+  mcp [--read-only] [--store-root=DIR] [--cache=URL] [--trusted-key=NAME:KEY]...
+                                      serve these commands as tools for agents, over the
+                                      Model Context Protocol on stdin and stdout.
+                                      --read-only leaves out build, substitute and index;
+                                      callers cannot change the other options if given
   help                                show this message
 
 exit codes: 0 success, 1 a check or operation failed, 2 usage or input error
@@ -181,7 +184,18 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             out!("{USAGE}");
             Ok(ExitCode::SUCCESS)
         }
-        ["mcp"] => mcp::serve(),
+        ["mcp", rest @ ..] => {
+            let o = Opts::parse(rest, &["--read-only", "--store-root=", "--cache=", "--trusted-key="])?;
+            if let Some(a) = o.args.first() {
+                return Err(format!("mcp: unexpected argument {a:?}\n\n{USAGE}"));
+            }
+            let fixed =
+                |n: &'static str| o.values(&format!("--{n}")).into_iter().map(move |v| (n, v.to_owned()));
+            mcp::serve(&mcp::Policy {
+                read_only: o.has("--read-only"),
+                fixed: mcp::Policy::OPTIONS.into_iter().flat_map(fixed).collect(),
+            })
+        }
         ["schema"] => {
             out!("{}", include_str!("schema.json"));
             Ok(ExitCode::SUCCESS)

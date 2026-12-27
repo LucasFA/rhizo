@@ -14,9 +14,10 @@ struct Client {
 }
 
 impl Client {
-    fn start() -> Self {
+    fn start(options: &[&str]) -> Self {
         let mut server = Command::new(env!("CARGO_BIN_EXE_rhizo"))
             .arg("mcp")
+            .args(options)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -68,7 +69,7 @@ fn outcome(response: &Json) -> Result<(String, bool), String> {
 
 #[test]
 fn protocol() {
-    let mut c = Client::start();
+    let mut c = Client::start(&[]);
     // A version we know is agreed to; for another, we answer with ours.
     for (wanted, agreed) in [("2025-06-18", "2025-06-18"), ("1999-01-01", "2025-11-25")] {
         let params = format!(r#"{{"protocolVersion":"{wanted}","capabilities":{{}},"clientInfo":{{}}}}"#);
@@ -116,6 +117,39 @@ fn protocol() {
 }
 
 #[test]
+fn callers_get_no_more_than_the_policy() {
+    let names = |c: &mut Client| -> Vec<String> {
+        let r = c.request(1, "tools/list", "{}");
+        let tools = at(&r, &["result", "tools"]).as_array().unwrap();
+        tools.iter().map(|t| at(t, &["name"]).as_str().unwrap().to_owned()).collect()
+    };
+    let mut c = Client::start(&["--read-only"]);
+    let tools = names(&mut c);
+    assert!(tools.contains(&"closure".into()));
+    for name in ["build", "substitute", "index"] {
+        assert!(!tools.contains(&name.into()));
+        let call = format!(r#"{{"name":"{name}","arguments":{{"store-root":"/x"}}}}"#);
+        assert_eq!(outcome(&c.request(2, "tools/call", &call)), Err("-32602".into()));
+    }
+
+    let root = std::env::temp_dir().join(format!("rhizo-mcp-policy-{}", std::process::id()));
+    let mut c = Client::start(&[&format!("--store-root={}", root.display()), "--cache=file:///nonexistent"]);
+    assert!(names(&mut c).contains(&"build".into()));
+    let r = c.request(2, "tools/list", "{}");
+    assert!(!r.dump().contains("store-root\":{"), "{}", r.dump());
+    let path = "/nix/store/00000000000000000000000000000000-x";
+    let call = |extra: &str| {
+        format!(r#"{{"name":"substitute","arguments":{{"paths":["{path}"],"dry-run":true{extra}}}}}"#)
+    };
+    // The fixed cache is used: it doesn't have the path.
+    let (text, failed) = outcome(&c.request(3, "tools/call", &call(""))).unwrap();
+    assert!(failed && text.contains("cache.not-found"), "{text}");
+    for extra in [r#","store-root":"/x""#, r#","cache":"https://example.org""#] {
+        assert_eq!(outcome(&c.request(4, "tools/call", &call(extra))), Err("-32602".into()));
+    }
+}
+
+#[test]
 fn cancelling_a_build_stops_it() {
     if !Command::new("nix-instantiate").arg("--version").output().is_ok_and(|o| o.status.success()) {
         return eprintln!("skipping: nix not found");
@@ -148,7 +182,7 @@ fn cancelling_a_build_stops_it() {
         }
     };
 
-    let mut c = Client::start();
+    let mut c = Client::start(&[]);
     c.send(
         &format!(
             r#"{{"jsonrpc":"2.0","id":"b","method":"tools/call","params":{{"name":"build","arguments":

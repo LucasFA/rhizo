@@ -104,7 +104,9 @@ Every command takes `--json` and prints one object per line. `rhizo schema`
 prints the JSON Schema of those lines, and errors carry a stable `code`.
 
 `rhizo mcp` serves the same commands as tools for agents, over the Model
-Context Protocol. For Claude Code: `claude mcp add rhizo -- rhizo mcp`.
+Context Protocol. For Claude Code: `claude mcp add rhizo -- rhizo mcp --read-only`.
+Without `--read-only` it can also build and install, into the
+`--store-root=DIR` that you give it.
 
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and

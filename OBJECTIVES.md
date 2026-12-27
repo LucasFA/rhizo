@@ -441,9 +441,14 @@ Open:
     runs as its own process, so the two cannot differ (a test compares the
     tools with the schema). Requests run concurrently and can be cancelled,
     which stops builders too. Also tried with the official Python client.
+  - Done: whoever starts the server limits it. `--read-only` offers only the
+    queries, and `--store-root`, `--cache` and `--trusted-key` fix those
+    options for every call, so an agent cannot pick another store or trust
+    another key.
   - Open:
-    - Capabilities: any caller can use every tool and any `store-root`. The
-      server should be startable with less, such as read-only.
+    - Finer capabilities. `--read-only` and the fixed options bound what
+      rhizo does, but evaluating a caller's flake still lets Nix fetch into
+      the host store, and build there for import-from-derivation.
     - Long results: a large closure or rebuild list is returned whole.
 - **M5. Rewind builder.** `build --deterministic`, replay, flaky-build
   bisection and reproducibility reports.

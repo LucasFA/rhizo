@@ -189,10 +189,33 @@ fn object<const N: usize>(entries: [(&str, Json); N]) -> Json {
     Json::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
+/// What whoever starts the server allows its callers.
+pub struct Policy {
+    /// Only offer the tools that are `read_only`.
+    pub read_only: bool,
+    /// Options with a value that callers can neither change nor see, for
+    /// each tool that has them.
+    pub fixed: Vec<(&'static str, String)>,
+}
+
+impl Policy {
+    /// The options that can be fixed.
+    pub const OPTIONS: [&'static str; 3] = ["store-root", "cache", "trusted-key"];
+
+    fn tools(&self) -> impl Iterator<Item = &'static Tool> {
+        TOOLS.iter().filter(|t| t.read_only || !self.read_only)
+    }
+
+    /// The parameters of `tool` that are left to the caller.
+    fn params(&self, tool: &'static Tool) -> impl Iterator<Item = &'static Param> {
+        tool.params.iter().filter(|p| self.fixed.iter().all(|(name, _)| *name != p.name))
+    }
+}
+
 impl Tool {
-    fn describe(&self) -> Json {
+    fn describe(&'static self, policy: &Policy) -> Json {
         let mut properties = BTreeMap::new();
-        for p in self.params {
+        for p in policy.params(self) {
             let mut schema = BTreeMap::from([("description".to_owned(), string(p.help))]);
             let kind = match p.kind {
                 Arg | Text => "string",
@@ -210,7 +233,7 @@ impl Tool {
             }
             properties.insert(p.name.to_owned(), Json::Object(schema));
         }
-        let required = self.params.iter().filter(|p| p.required).map(|p| string(p.name)).collect();
+        let required = policy.params(self).filter(|p| p.required).map(|p| string(p.name)).collect();
         object([
             ("name", string(self.name)),
             ("description", string(self.help)),
@@ -236,13 +259,22 @@ impl Tool {
     }
 
     /// The command line for a call.
-    fn command_line(&self, arguments: &BTreeMap<String, Json>) -> Result<Vec<String>, String> {
-        if let Some(name) = arguments.keys().find(|k| self.params.iter().all(|p| p.name != *k)) {
+    fn command_line(
+        &'static self,
+        policy: &Policy,
+        arguments: &BTreeMap<String, Json>,
+    ) -> Result<Vec<String>, String> {
+        if let Some(name) = arguments.keys().find(|k| policy.params(self).all(|p| p.name != *k)) {
             return Err(format!("{} has no parameter {name:?}", self.name));
         }
         let mut line: Vec<String> = self.name.split('_').map(str::to_owned).collect();
         line.push("--json".into());
-        for p in self.params {
+        for (name, value) in &policy.fixed {
+            if self.params.iter().any(|p| p.name == *name) {
+                line.push(format!("--{name}={value}"));
+            }
+        }
+        for p in policy.params(self) {
             let wrong = |what: &str| format!("{}: {:?} must be {what}", self.name, p.name);
             let Some(v) = arguments.get(p.name).filter(|v| **v != Json::Null) else {
                 if p.required {
@@ -347,7 +379,7 @@ fn call(id: &Json, line: &[String], calls: &Mutex<Calls>) -> io::Result<()> {
     Ok(())
 }
 
-pub fn serve() -> Result<ExitCode, String> {
+pub fn serve(policy: &Policy) -> Result<ExitCode, String> {
     let calls = Mutex::new(Calls::default());
     let calls = &calls;
     std::thread::scope(|threads| {
@@ -398,17 +430,19 @@ pub fn serve() -> Result<ExitCode, String> {
                     );
                 }
                 Some("ping") => respond(id, object([])),
-                Some("tools/list") => {
-                    respond(id, object([("tools", Json::Array(TOOLS.iter().map(Tool::describe).collect()))]))
-                }
+                Some("tools/list") => respond(
+                    id,
+                    object([("tools", Json::Array(policy.tools().map(|t| t.describe(policy)).collect()))]),
+                ),
                 Some("tools/call") => {
                     let name = param("name").and_then(Json::as_str).unwrap_or("");
-                    let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
+                    let Some(tool) = policy.tools().find(|t| t.name == name) else {
                         respond_error(id, -32602, &format!("there is no tool {name:?}"));
                         continue;
                     };
                     let none = BTreeMap::new();
-                    match tool.command_line(param("arguments").and_then(Json::as_object).unwrap_or(&none)) {
+                    let arguments = param("arguments").and_then(Json::as_object).unwrap_or(&none);
+                    match tool.command_line(policy, arguments) {
                         Err(why) => respond_error(id, -32602, &why),
                         Ok(line) => {
                             let id = id.clone();
