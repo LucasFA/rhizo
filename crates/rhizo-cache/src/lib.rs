@@ -13,6 +13,7 @@ pub mod tar;
 use std::fmt;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use rhizo_core::StorePath;
 use rhizo_core::narinfo::{NarInfo, NarInfoError};
@@ -135,7 +136,7 @@ impl Client {
                 Err(e) => failed(e.to_string()),
             };
         }
-        match self.agent.get(url).call() {
+        match retry(|| self.agent.get(url).call()) {
             Ok(r) => Ok(Some(Box::new(r.into_body().into_reader()))),
             Err(ureq::Error::StatusCode(404)) => Ok(None),
             Err(e) => failed(e.to_string()),
@@ -153,8 +154,9 @@ impl Client {
         }
         let (mut link, mut next) = (None, url.to_owned());
         for _ in 0..20 {
-            let request = self.agent.get(&next).config().max_redirects(0).max_redirects_will_error(false);
-            let answer = match request.build().call() {
+            let request =
+                || self.agent.get(&next).config().max_redirects(0).max_redirects_will_error(false).build();
+            let answer = match retry(|| request().call()) {
                 Ok(answer) => answer,
                 Err(ureq::Error::StatusCode(404)) => return Err(missing()),
                 Err(e) => return Err(failed(e.to_string())),
@@ -171,6 +173,21 @@ impl Client {
         }
         Err(failed("it redirects too often".into()))
     }
+}
+
+/// Sends a request again if it may succeed later. As often as Nix does, and
+/// with the same pauses.
+fn retry<T>(mut send: impl FnMut() -> Result<T, ureq::Error>) -> Result<T, ureq::Error> {
+    use ureq::Error::{ConnectionFailed, Io, StatusCode, Timeout};
+    for attempt in 0..4 {
+        match send() {
+            Err(StatusCode(408 | 429 | 500 | 502..=504 | 506..=510 | 512..)) => {}
+            Err(ConnectionFailed | Io(_) | Timeout(_)) => {}
+            answer => return answer,
+        }
+        std::thread::sleep(Duration::from_millis(250 << attempt));
+    }
+    send()
 }
 
 /// What to read a download from.
@@ -334,6 +351,21 @@ impl Read for ZstdFrames {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_failures_are_retried() {
+        let answers = |codes: &'static [u16]| {
+            let mut asked = 0;
+            let result = retry(|| {
+                asked += 1;
+                codes.get(asked - 1).map_or(Ok(()), |code| Err(ureq::Error::StatusCode(*code)))
+            });
+            (result.is_ok(), asked)
+        };
+        assert_eq!(answers(&[503, 429]), (true, 3));
+        assert_eq!(answers(&[404]), (false, 1));
+        assert_eq!(answers(&[500; 5]), (false, 5));
+    }
 
     #[test]
     fn xz_that_asks_for_too_much_memory() {
