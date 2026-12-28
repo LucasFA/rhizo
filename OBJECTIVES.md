@@ -166,6 +166,9 @@ candidate and planting mistakes in code that never runs.
   be typed: 77% of the 22,721 `by-name` packages use `finalAttrs`. About 11%
   use `with` on something other than `lib`, which the subset would exclude
   (both counted by a rough text search).
+- **Progress:** the parser (`rhizo-nix`) gives the same syntax tree as
+  `nix-instantiate --parse` for every `.nix` file in nixpkgs, and for about 290
+  corner cases. A test compares them.
 - **Types are comments** that start with `#:`, on the lines above what they
   describe, so every file stays plain Nix that CppNix, editors and `nixfmt`
   accept, and nothing is compiled away:

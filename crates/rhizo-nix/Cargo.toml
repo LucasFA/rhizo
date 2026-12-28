@@ -1,0 +1,10 @@
+[package]
+name = "rhizo-nix"
+description = "The Nix language: parser and type checker"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
