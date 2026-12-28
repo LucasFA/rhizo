@@ -53,13 +53,14 @@ struct Known {
 
 /// The types of the sets that functions such as `python3.withPackages` give
 /// to their argument.
-const SETS: [(&str, &str); 6] = [
+const SETS: [(&str, &str); 7] = [
     ("PythonPackages", "pkgs.python3Packages"),
     ("HaskellPackages", "pkgs.haskellPackages"),
     ("PerlPackages", "pkgs.perlPackages"),
     ("EmacsPackages", "pkgs.emacsPackages"),
     ("RPackages", "pkgs.rPackages"),
     ("OcamlPackages", "pkgs.ocamlPackages"),
+    ("KdePackages", "pkgs.kdePackages"),
 ];
 
 /// The type of what a set's `callPackage` gives to a file is named by this and
@@ -139,6 +140,12 @@ fn fields(attrs: &BTreeMap<String, Shape>) -> BTreeMap<Name, Field> {
 /// Of a type in `nixpkgs.types`, where `&` only uses types above it.
 fn settle(ty: &Type, aliases: &BTreeMap<Name, Type>) -> Type {
     ty.settle(aliases).unwrap_or_else(|t| panic!("nixpkgs.types: {t} is not a set"))
+}
+
+/// Whether there is only a version, or nothing, between `start` and `end`.
+fn is_version_of(name: &str, start: &str, end: &str) -> bool {
+    let version = name.strip_prefix(start).and_then(|n| n.strip_suffix(end));
+    version.is_some_and(|v| v.bytes().all(|b| b.is_ascii_digit() || b == b'_'))
 }
 
 /// Gives the attribute at `path` a type.
@@ -310,11 +317,23 @@ impl Prelude {
             }
             let (path, ty) = done.split_once(" : ").expect("a name and a type");
             let ty = settle(&parse(ty).ty.expect("a type"), &aliases);
-            let path: Vec<_> = path.split('.').collect();
+            let mut path: Vec<_> = path.split('.').collect();
             let root = roots.get_mut(path[0]).expect("a known root");
             // Something that this nixpkgs doesn't have stays an error.
-            if root.rest.is_some() || path[0] == "builtins" || root.fields.contains_key(path[1]) {
-                set(root, &mut known, &path[1..], ty);
+            let names: Vec<Name> = match path[1].split_once('*') {
+                Some((start, end)) => {
+                    let known = root.fields.keys().filter(|n| is_version_of(n, start, end));
+                    known
+                        .cloned()
+                        .chain(root.rest.is_some().then(|| format!("{start}{end}").into()))
+                        .collect()
+                }
+                None if root.rest.is_some() || path[0] == "builtins" => vec![path[1].into()],
+                None => root.fields.get_key_value(path[1]).map(|(n, _)| n.clone()).into_iter().collect(),
+            };
+            for name in &names {
+                path[1] = name;
+                set(root, &mut known, &path[1..], ty.clone());
             }
         }
 

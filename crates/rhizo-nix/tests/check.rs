@@ -19,7 +19,7 @@ fn prelude() -> Prelude {
     let pkgs: Vec<_> = drvs
         .into_iter()
         .chain(functions.map(|n| (n, "lambda")))
-        .chain([("python3Packages", "names")])
+        .chain([("python3Packages", "names"), ("php", "drv"), ("php_8_4", "drv"), ("phpstan", "drv")])
         .collect();
     let mut lib =
         match set(&["optional", "optionals", "optionalString", "concatStringsSep", "genAttrs"]
@@ -454,4 +454,17 @@ fn flakes() {
     one(&flake.replace("pkgs.hello", "pkgs.helo"), Some("Flake"), &["type.no-attribute: helo"]);
     one(&flake.replace("{s}.zlib", "{s}.zlb"), Some("Flake"), &["type.no-attribute: zlb"]);
     one(&flake.replace("lib.genAttrs", "lib.genAttr"), Some("Flake"), &["type.misspelt: genAttr"]);
+}
+
+/// `php*` in `nixpkgs.types` is every version of `php`.
+#[test]
+fn versions_of_a_package() {
+    let typo = |php: &str| {
+        format!(
+            "#: {{ pkgs : Nixpkgs }} -> Any\n{{ pkgs }}:\npkgs.{php}.buildComposerProject2 {{ vendorHsh = \"\"; }}"
+        )
+    };
+    bad(&typo("php"), &["type.misspelt", "vendorHash"]);
+    bad(&typo("php_8_4"), &["type.misspelt", "vendorHash"]);
+    bad(&typo("phpstan"), &["type.no-attribute", "buildComposerProject2"]);
 }

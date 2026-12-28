@@ -136,6 +136,8 @@ pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
         ("package.nix", ..) => Some("Package"),
         ("default.nix", Some("python-modules"), ..) => Some("PythonPackage"),
         ("default.nix", Some("ocaml-modules"), ..) => Some("OcamlPackage"),
+        // `pkgs/kde/gear/kate/default.nix`
+        ("default.nix", _, Some("kde"), Some("pkgs")) => Some("KdePackage"),
         _ => None,
     }
 }

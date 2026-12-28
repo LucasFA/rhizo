@@ -510,7 +510,7 @@ Open:
       missing, and may use `with` only on `lib`.
     - `A & B` extends a set type, which is how the builders' arguments
       (`buildGoModule`, `buildRustPackage`, …) are described.
-    - **False alarms:** all 22,721 `by-name` packages take 15 seconds, and 48
+    - **False alarms:** all 22,721 `by-name` packages take 15 seconds, and 45
       get errors. Those looked at are mistakes in branches that nobody takes
       (`pass` still wants `tomb`, which is `pass-tomb` now), typos that Nix
       ignores (`cmakeFlag`, `subPackage`, `executable`, `postFixUp`, and `ldFlags` for
@@ -529,10 +529,16 @@ Open:
       a set that isn't known). All 10,947 files in `python-modules` and
       `ocaml-modules` take 35 seconds, and 14 get errors, most of them mistakes
       such as `buildInput`, `doChecks` and `pypriject`.
+    - **Smaller builders** have types too: Dune, Perl, Bundler, Mix, Rebar,
+      Dart, Flutter, Crystal, Composer, KDE, Home Assistant components,
+      AppImages, and the usual functions of `testers`. Of 522 typos planted in
+      their arguments, 436 are noticed, where it was 11 before; the rest are
+      nearly all in names of up to four letters, which are too close to other
+      names. The 759 files in `ocaml-modules` and the 432 of KDE have no errors.
     - A file is checked against the nixpkgs in the nearest `flake.lock` above
       it, unless `--nixpkgs` names one.
-  - Open: types for the builders of fewer than 40 packages (Flutter, OCaml,
-    Perl, Ruby, …).
+  - Open: types for the builders of a few dozen packages each (Coq, Octave,
+    Kodi, Nim, UBoot, …), and for the options of NixOS modules.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

@@ -1,6 +1,8 @@
 # Types of Nix's builtins and of the parts of nixpkgs that are used most.
 # See `types.rs` for the syntax. A line that starts with a space continues
 # the one above it. The names of everything else come from nixpkgs itself.
+# In the name of a package, `*` stands for a version or nothing: `php*` is
+# `php`, `php84` and `php_8_4`.
 
 # Not all packages have a version and a pname, but most do, and nothing says
 # which ones don't.
@@ -38,7 +40,7 @@ type DrvArgs = {
     depsTargetTarget? : [DrvInput], depsBuildBuildPropagated? : [DrvInput],
     nativeCheckInputs? : [DrvInput], checkInputs? : [DrvInput],
     nativeInstallCheckInputs? : [DrvInput], installCheckInputs? : [DrvInput],
-    patches? : [DrvSource] | Null, prePatch? : DrvScript, patchPhase? : DrvScript, postPatch? : DrvScript,
+    patches? : [DrvSource] | DrvSource, prePatch? : DrvScript, patchPhase? : DrvScript, postPatch? : DrvScript,
     patchFlags? : [String] | String,
     preUnpack? : DrvScript, unpackPhase? : DrvScript, postUnpack? : DrvScript,
     preConfigure? : DrvScript, configurePhase? : DrvScript, postConfigure? : DrvScript,
@@ -175,6 +177,47 @@ type MavenArgs = DrvArgs & {
     src : DrvSource, pname : String, version : String, buildOffline? : Bool, mvnJdk? : Drv, mvnHash? : String,
     mvnGoal? : String, mvnOffline? : Bool, mvnFetchExtraArgs? : { ... }, mvnDepsParameters? : String,
     manualMvnArtifacts? : [String], manualMvnSources? : [String], mvnParameters? : String, ... }
+
+type DuneArgs = DrvArgs & {
+    pname : String, version : String, minimalOCamlVersion? : String, duneVersion? : String,
+    dunePackages? : [String], ... }
+type PerlArgs = DrvArgs & { pname : String, version : String, checkTarget? : String, ... }
+type BundlerArgs = {
+    pname? : String | Null, gemdir? : DrvSource, gemfile? : DrvSource, lockfile? : DrvSource,
+    gemset? : DrvSource | { ... }, ruby? : Drv, postBuild? : String | Null, gemConfig? : { ... } | Null,
+    meta? : DrvMeta, passthru? : { ... }, nativeBuildInputs? : [DrvInput], buildInputs? : [DrvInput] }
+type MixArgs = DrvArgs & {
+    beamDeps? : [DrvInput], mixEnv? : String, mixTarget? : String, appConfigPath? : DrvSource,
+    enableDebugInfo? : Bool, erlangCompilerOptions? : [String], erlangDeterministicBuilds? : Bool,
+    enableHex? : Bool, ... }
+type FetchHexArgs = { pkg : String, version : String, sha256 : String, meta? : DrvMeta }
+type RebarArgs = DrvArgs & {
+    beamDeps? : [DrvInput], buildPlugins? : [Drv], enableDebugInfo? : Bool,
+    erlangCompilerOptions? : [String], erlangDeterministicBuilds? : Bool, ... }
+type DartArgs = DrvArgs & {
+    src : DrvSource, packageRoot? : String, gitHashes? : { ... : String }, sdkSourceBuilders? : { ... },
+    customSourceBuilders? : { ... }, sdkSetupScript? : String, extraPackageConfigSetup? : String,
+    dartOutputType? : String, dartCompileCommand? : String, dartCompileFlags? : [String],
+    dartJitFlags? : [String], dartEntryPoints? : { ... : String } | Null, dartRuntimeCommand? : String | Null,
+    runtimeDependencies? : [DrvInput], extraWrapProgramArgs? : [String] | String,
+    autoPubspecLock? : DrvSource, pubspecLock? : { ... }, ... }
+type FlutterArgs = DartArgs & {
+    pubGetScript? : String | Null, flutterBuildFlags? : [String], targetFlutterPlatform? : String,
+    flutterMode? : String | Null, ... }
+type CrystalArgs = DrvArgs & {
+    lockFile? : DrvSource, shardsFile? : DrvSource, format? : String, installManPages? : Bool,
+    crystalBinaries? : { ... : { src? : String, options? : [String], ... } }, copyShardDeps? : Bool, ... }
+type ComposerArgs = DrvArgs & {
+    php? : Drv, composer? : Drv, composerLock? : DrvSource, vendorHash? : String, composerNoDev? : Bool,
+    composerNoPlugins? : Bool, composerNoScripts? : Bool, composerStrictValidation? : Bool, ... }
+type KdeArgs = DrvArgs & {
+    pname : String, extraBuildInputs? : [DrvInput], extraNativeBuildInputs? : [DrvInput],
+    extraPropagatedBuildInputs? : [DrvInput], extraCmakeFlags? : [String], excludeDependencies? : [String],
+    hasPythonBindings? : Bool, ... }
+type HomeAssistantArgs = PythonArgs & {
+    owner : String, domain : String, version : String, ignoreVersionRequirement? : [String], ... }
+type AppImageArgs = FhsArgs & {
+    contents? : DrvSource, extraPkgs? : Nixpkgs -> [DrvInput], src? : DrvSource, ... }
 
 # The checker treats these two specially: it looks at the file.
 type Import = Any -> Any
@@ -390,15 +433,14 @@ pkgs.fetchurl : Fix FetchurlArgs -> DrvFetched
 pkgs.fetchFromGitHub : Fix FetchForgeArgs -> DrvFetched
 pkgs.clangStdenv : Stdenv
 pkgs.gccStdenv : Stdenv
-pkgs.buildGoModule : Fix GoArgs -> Drv
+pkgs.buildGo*Module : Fix GoArgs -> Drv
 pkgs.buildGoLatestModule : Fix GoArgs -> Drv
-pkgs.buildGo126Module : Fix GoArgs -> Drv
-pkgs.buildGo127Module : Fix GoArgs -> Drv
 pkgs.rustPlatform.buildRustPackage : Fix RustArgs -> Drv
 pkgs.buildNpmPackage : Fix NpmArgs -> Drv
 pkgs.python3.withPackages : (PythonPackages -> [Drv]) -> Drv
 pkgs.python3.pkgs : PythonPackages
 pkgs.perl.withPackages : (PerlPackages -> [Drv]) -> Drv
+pkgs.perl.pkgs : PerlPackages
 pkgs.haskellPackages.ghcWithPackages : (HaskellPackages -> [Drv]) -> Drv
 pkgs.haskellPackages.ghcWithHoogle : (HaskellPackages -> [Drv]) -> Drv
 pkgs.python3Packages.buildPythonApplication : Fix PythonArgs -> Drv
@@ -427,9 +469,47 @@ pkgs.buildDotnetModule : Fix DotnetArgs -> Drv
 pkgs.buildDotnetGlobalTool : Fix DotnetToolArgs -> Drv
 pkgs.buildFHSEnv : Fix FhsArgs -> Drv
 pkgs.buildEnv : Fix BuildEnvArgs -> Drv
-pkgs.maven.buildMavenPackage : Fix MavenArgs -> Drv
-pkgs.maven_4.buildMavenPackage : Fix MavenArgs -> Drv
+pkgs.maven*.buildMavenPackage : Fix MavenArgs -> Drv
 pkgs.makeDesktopItem : DesktopItemArgs -> Drv
+pkgs.ocamlPackages.buildDunePackage : Fix DuneArgs -> Drv
+pkgs.perlPackages.buildPerlPackage : PerlArgs -> Drv
+pkgs.perlPackages.buildPerlModule : PerlArgs -> Drv
+pkgs.bundlerApp : BundlerArgs & {
+    pname : String, exes? : [String], scripts? : [String], preferLocalBuild? : Bool, allowSubstitutes? : Bool,
+    installManpages? : Bool } -> Drv
+pkgs.bundlerEnv : BundlerArgs & {
+    name? : String | Null, version? : String | Null, groups? : [String] | Null, copyGemFiles? : Bool,
+    document? : [String], ignoreCollisions? : Bool, extraConfigPaths? : [DrvSource], ... } -> Drv
+pkgs.beamPackages.buildMix : Fix MixArgs -> Drv
+pkgs.beamPackages.buildRebar3 : Fix RebarArgs -> Drv
+pkgs.beamPackages.fetchHex : FetchHexArgs -> Drv
+pkgs.fetchHex : FetchHexArgs -> Drv
+pkgs.buildDartApplication : Fix DartArgs -> Drv
+pkgs.flutter*.buildFlutterApplication : Fix FlutterArgs -> Drv
+pkgs.crystal*.buildCrystalPackage : CrystalArgs -> Drv
+pkgs.php*.buildComposerProject2 : Fix ComposerArgs -> Drv
+pkgs.kdePackages.mkKdeDerivation : KdeArgs -> Drv
+pkgs.buildHomeAssistantComponent : Fix HomeAssistantArgs -> Drv
+pkgs.appimageTools.extract : {
+    pname : String, version : String, src : DrvSource, postExtract? : String, ... } -> Drv
+pkgs.appimageTools.wrapType2 : Fix AppImageArgs -> Drv
+pkgs.appimageTools.wrapAppImage : Fix AppImageArgs -> Drv
+pkgs.fetchDebianPatch : {
+    pname : String, version : String, debianRevision? : String | Null, area? : String, patch : String,
+    name? : String, hash : String } -> DrvFetched
+pkgs.gradle*.fetchDeps : {
+    pkg? : { ... }, pname? : String | Null, attrPath? : String, bwrapFlags? : String,
+    data : String | Path | { ... }, silent? : Bool, useBwrap? : Bool } -> Drv
+pkgs.testers.testVersion : { package : Drv, command? : String, version? : String } -> Drv
+pkgs.testers.hasPkgConfigModules : {
+    package : Drv, moduleNames? : [String], testName? : String, version? : String | Null,
+    versionCheck? : Bool } -> Drv
+pkgs.testers.hasCmakeConfigModules : {
+    package : Drv, moduleNames? : [String], nativeBuildInputs? : [DrvInput], buildInputs? : [DrvInput],
+    cmakeFlags? : [String], testName? : String, version? : String | Null, versionCheck? : Bool } -> Drv
+pkgs.testers.testEqualContents : {
+    assertion : String, actual : DrvSource, expected : DrvSource, postFailureMessage? : String | Null,
+    checkMetadata? : Bool } -> Drv
 pkgs.writeTextFile : Fix {
     name? : String, pname? : String, version? : String, text : String, executable? : Bool, destination? : String,
     checkPhase? : String, meta? : DrvMeta, passthru? : { ... }, allowSubstitutes? : Bool,
