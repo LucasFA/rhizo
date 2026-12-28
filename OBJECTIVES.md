@@ -643,8 +643,13 @@ Open:
       nixpkgs, locking a flake, downloading, and building a package with 64
       dependencies all work. The settings are then Nix's defaults, and
       `/bin/sh` in the sandbox is the busybox that rhizo was built with.
-  - Open: a test without `/nix` (it was tried by hand), and
-    `rhizo develop`.
+  - Done: `rhizo develop`. As in Nix, a build that writes down its environment
+    takes the place of the package's own. The test compares all variables,
+    arrays and functions of the shell with those of `nix develop`, for
+    `mkShell`, structured attributes, a package, and a derivation without
+    `stdenv`. Not there: `--phase`, `--redirect`, and `nix print-dev-env`,
+    whose paths only exist inside of rhizo's mounts.
+  - Open: a test without `/nix` (it was tried by hand).
 
 ## 9. Open questions
 

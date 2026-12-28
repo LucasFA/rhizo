@@ -91,6 +91,10 @@ hey
 $ rhizo shell nixpkgs#jq nixpkgs#ripgrep
 ```
 
+`rhizo develop` gives the environment of the flake's `devShells`, or of a
+package's build, as `nix develop` does: the same variables and functions.
+`rhizo develop -- make` runs one command in it.
+
 `rhizo index` evaluates every package of a flake once (nixpkgs takes about 5
 minutes) and keeps the output paths. After that, lookups and searches evaluate nothing, and neither do
 `closure`, `why` and `diff`:

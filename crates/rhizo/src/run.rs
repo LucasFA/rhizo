@@ -1,7 +1,10 @@
 //! `rhizo run` and `rhizo shell`: programs from packages, without installing
-//! them. What they print is what the program prints, so they have no --json;
+//! them. `rhizo develop`: a shell with what is needed to build a package. What they print is what the program prints, so they have no --json;
 //! `rhizo build --dry-run --json` says what they would build.
 
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -9,7 +12,7 @@ use std::process::ExitCode;
 use rhizo_build::installable::{self, Instances};
 use rhizo_build::realise::{self, Event, Planner};
 use rhizo_build::sandbox::Sandbox;
-use rhizo_build::{BuildError, host, import, run};
+use rhizo_build::{BuildError, develop, host, import, run};
 use rhizo_core::StorePath;
 use rhizo_core::store_root::StoreRoot;
 
@@ -48,6 +51,48 @@ pub fn shell(o: &Opts, args: &[&str]) -> Result<ExitCode, String> {
         let mut command = run::command(&sandbox, &root)?;
         // bwrap itself is found with the old one.
         Err(command.args(["env", &format!("PATH={path}")]).args(line).exec().into())
+    })())
+}
+
+/// `rhizo develop [<installable>] [-- <command> [<argument>...]]`
+pub fn develop(o: &Opts, args: &[&str]) -> Result<ExitCode, String> {
+    let installable = match o.args[..] {
+        [] => ".",
+        [one] => one,
+        _ => return Err(format!("develop: expected one installable\n\n{USAGE}")),
+    };
+    done((|| {
+        let root = root(o)?;
+        let shell = develop::shell(installable, builder(o, &root)?, args.is_empty())?;
+        let (sandbox, outputs) = realise(o, &root, &shell.instances, &[])?;
+        let mut script = develop::script(&shell, &root, &std::env::current_dir()?.join("outputs"))?;
+
+        let mut bash = shell.builder;
+        if args.is_empty() {
+            bash = "bash".to_owned();
+            // The last target is the Bash that people use, if there is one.
+            if let Some(path) = outputs.last().filter(|_| shell.instances.targets.len() > 1) {
+                script += &format!("PATH={path}/bin${{PATH:+:$PATH}}\n");
+                bash = format!("{path}/bin/bash");
+            }
+            script += &format!("SHELL={bash}\n");
+        }
+        let file = std::env::temp_dir().join(format!("rhizo-develop-{}.sh", std::process::id()));
+        let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+        script = format!("command rm -f {}\n{script}", quoted(&file.display().to_string()));
+        if args.is_empty() {
+            let own = r#"[ -n "$PS1" ] && [ -e ~/.bashrc ] && source ~/.bashrc"#;
+            script = format!("{own}\nshopt -u expand_aliases\n{script}shopt -s expand_aliases\n");
+        } else {
+            let line: Vec<_> = args.iter().map(|a| quoted(a)).collect();
+            script += &format!("exec {}\n", line.join(" "));
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600).open(&file)?.write_all(script.as_bytes())?;
+
+        let mut command = run::command(&sandbox, &root)?;
+        command.arg(&bash).args(args.is_empty().then_some("--rcfile")).arg(&file);
+        Err(command.env("SHELL", &bash).exec().into())
     })())
 }
 

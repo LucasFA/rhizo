@@ -63,8 +63,13 @@ commands:
                                       where `clean` removes it after some time
   shell [--store-root=DIR] [--cache=URL] [--trusted-key=...]... <installable>... [-- <command>...]
                                       run a shell, or the command, with the programs of the
-                                      installables. Neither takes --json: the output is
-                                      that of the program
+                                      installables
+  develop [--store-root=DIR] [--cache=URL] [--trusted-key=...]... [<installable>] [-- <command>...]
+                                      run a shell, or the command, in the environment that
+                                      `nix develop` gives: that of a flake's `devShells`, or
+                                      of a package's build (default: the flake here). These
+                                      three don't take --json: the output is that of the
+                                      program
   drv add --store-root=DIR [--dry-run] [--json] <file.json|->...
                                       write derivations to DIR, given as the JSON of
                                       `nix derivation show`; empty output paths are
@@ -303,12 +308,16 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             )?;
             build::run(&o)
         }
-        [command @ ("run" | "shell"), rest @ ..] => {
+        [command @ ("run" | "shell" | "develop"), rest @ ..] => {
             // What is after `--` is for the program.
             let end = rest.iter().position(|a| *a == "--").unwrap_or(rest.len());
             let args = rest.get(end + 1..).unwrap_or_default();
             let o = Opts::parse(&rest[..end], &["--store-root=", "--cache=", "--trusted-key="])?;
-            if *command == "run" { run::run(&o, args) } else { run::shell(&o, args) }
+            match *command {
+                "run" => run::run(&o, args),
+                "shell" => run::shell(&o, args),
+                _ => run::develop(&o, args),
+            }
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
         ["eval", rest @ ..] => {
