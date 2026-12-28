@@ -41,7 +41,8 @@
     "diff": {"oneOf": [{"$ref": "#/$defs/diffName"}, {"$ref": "#/$defs/diffSummary"}, {"$ref": "#/$defs/error"}]},
     "index": {
       "oneOf": [
-        {"$ref": "#/$defs/indexEvaluated"}, {"$ref": "#/$defs/index"},
+        {"$ref": "#/$defs/indexEvaluated"}, {"$ref": "#/$defs/index"}, {"$ref": "#/$defs/indexListed"},
+        {"$ref": "#/$defs/indexFiles"},
         {"$ref": "#/$defs/error"}
       ]
     },
@@ -53,6 +54,9 @@
     },
     "search": {
       "oneOf": [{"$ref": "#/$defs/searchMatch"}, {"$ref": "#/$defs/searchSummary"}, {"$ref": "#/$defs/error"}]
+    },
+    "provides": {
+      "oneOf": [{"$ref": "#/$defs/provider"}, {"$ref": "#/$defs/providesSummary"}, {"$ref": "#/$defs/error"}]
     },
     "eval": {"oneOf": [{"$ref": "#/$defs/value"}, {"$ref": "#/$defs/error"}]},
     "check": {"oneOf": [{"$ref": "#/$defs/diagnostic"}, {"$ref": "#/$defs/checkSummary"}, {"$ref": "#/$defs/error"}]},
@@ -470,6 +474,52 @@
         }
       },
       "required": ["index"], "additionalProperties": false
+    },
+    "indexListed": {
+      "type": "object",
+      "properties": {"event": {"const": "listed"}, "done": {"type": "integer"}, "paths": {"type": "integer"}},
+      "required": ["event", "done", "paths"], "additionalProperties": false
+    },
+    "indexFiles": {
+      "description": "With --files.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "object",
+          "properties": {
+            "file": {"type": "string"}, "built": {"type": "boolean"},
+            "paths": {"type": "integer"}, "files": {"type": "integer"},
+            "unknown": {
+              "description": "Paths that the cache has no list for; null if the lists were there already.",
+              "type": ["integer", "null"]
+            }
+          },
+          "required": ["file", "built", "paths", "files", "unknown"], "additionalProperties": false
+        }
+      },
+      "required": ["files"], "additionalProperties": false
+    },
+    "provider": {
+      "type": "object",
+      "properties": {
+        "query": {"type": "string"}, "file": {"type": "string"}, "path": {"$ref": "#/$defs/storePath"},
+        "installables": {
+          "description": "What to put after `nixpkgs#`, such as `ripgrep^out`, the best one first.",
+          "type": "array", "items": {"type": "string"}
+        }
+      },
+      "required": ["query", "file", "path", "installables"], "additionalProperties": false
+    },
+    "providesSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {"query": {"type": "string"}, "found": {"type": "integer"}, "shown": {"type": "integer"}},
+          "required": ["query", "found", "shown"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
     },
     "searchMatch": {
       "description": "A package. Texts are empty if it doesn't say.",

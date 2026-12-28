@@ -115,11 +115,12 @@ commands:
                                       list the derivations that build again if the path
                                       (or package name) changes, among those needed to
                                       build the installables; exit 1 if it isn't used
-  index [--json] [--refresh] [--system=SYSTEM] [--jobs=N] [<flake>]
+  index [--json] [--refresh] [--files] [--system=SYSTEM] [--jobs=N] [--cache=URL] [<flake>]
                                       evaluate every package of a flake (default
                                       nixpkgs) once and keep its output paths, so that
                                       lookup, search, closure, why and diff need no
-                                      evaluation
+                                      evaluation. --files also gets the lists of files
+                                      that the cache has, for provides
   lookup [--json] [--system=SYSTEM] <flake> <attr-or-store-path>...
                                       print the output paths of attributes, or the
                                       attributes a store path comes from, using only
@@ -130,6 +131,12 @@ commands:
                                       description, best ones first, using only the index;
                                       exit 1 if there are none. --most is how many to
                                       print (default 20)
+  provides [--json] [--flake=FLAKE] [--system=SYSTEM] [--most=N] <file>...
+                                      find the packages that have a program, library,
+                                      header, pkg-config or CMake file of that name, such
+                                      as `rg` or `include/zlib.h`; exit 1 if none has it.
+                                      Not in it are the packages of large sets such as
+                                      python3Packages
   check [--json] [--fix] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...
                                       check the types in the `#:` comments of Nix files,
                                       and names, against a nixpkgs (default: the one in
@@ -344,7 +351,11 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             flake::lock(&Opts::parse(rest, &["--json", "--check", "--update=", "--update-all"])?)
         }
         ["index", rest @ ..] => {
-            index::build(&Opts::parse(rest, &["--json", "--refresh", "--system=", "--jobs="])?)
+            let options = ["--json", "--refresh", "--files", "--system=", "--jobs=", "--cache="];
+            index::build(&Opts::parse(rest, &options)?)
+        }
+        ["provides", rest @ ..] => {
+            index::provides(&Opts::parse(rest, &["--json", "--flake=", "--system=", "--most="])?)
         }
         ["clean", rest @ ..] => clean::run(&Opts::parse(rest, &["--json", "--dry-run", "--older-than="])?),
         ["index-worker"] => index::worker(),

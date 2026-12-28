@@ -301,9 +301,23 @@ fn every_kind_of_line_matches_the_schema() {
     let found = c.check("lookup", &[&flake, "app"], 0);
     let path = found[0].get("outputs").and_then(|o| o.get("out")?.as_str()).unwrap();
     c.check("lookup", &[&flake, "refused", "aborts", "nosuch", path], 1);
-    let found = c.check("search", &[&format!("--flake={flake}"), "--most=1", "app"], 0);
+    // The cache has a list for one of the packages.
+    let flake_option = format!("--flake={flake}");
+    assert_eq!(code(&c.check("provides", &[&flake_option, "tool"], 1)), "index.missing");
+    let list = r#"{"version":1,"root":{"type":"directory","entries":{
+        "bin":{"type":"directory","entries":{"tool":{"type":"regular"}}}}}}"#;
+    c.write(&format!("lists/{}.ls", &path["/nix/store/".len()..][..32]), list);
+    let lists = format!("--cache=file://{}", c.dir.join("lists").display());
+    let listed = c.check("index", &["--files", &lists, &flake], 0);
+    let counts = listed.last().and_then(|l| l.get("files")).unwrap().dump();
+    assert!(counts.contains(r#""files":1,"paths":1,"unknown":"#), "{counts}");
+    c.check("index", &["--files", "--cache=file:///nonexistent", &flake], 0);
+    let found = c.check("provides", &[&flake_option, "/usr/bin/tool"], 0);
+    assert_eq!(found[0].get("installables").map(Json::dump), Some(r#"["app^out"]"#.into()));
+    c.check("provides", &[&flake_option, "tool", "ool"], 1);
+    let found = c.check("search", &[&flake_option, "--most=1", "app"], 0);
     assert_eq!(found[0].get("attr").and_then(Json::as_str), Some("app"));
-    c.check("search", &[&format!("--flake={flake}"), "nosuch"], 1);
+    c.check("search", &[&flake_option, "nosuch"], 1);
 
     c.write(
         "names/flake.nix",

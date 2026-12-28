@@ -15,7 +15,7 @@
 //! An attribute that nixpkgs refuses to evaluate (unfree, broken, insecure)
 //! only has those two; one whose evaluation failed has `!` and the message.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -482,13 +482,17 @@ impl Index {
 
     /// The attributes that have `path` as an output, with the output's name.
     pub fn providers(&self, path: &StorePath) -> Vec<(&str, &str)> {
-        let base = path.base_name();
-        let mut found = Vec::new();
+        self.attrs_of(&[&*path.base_name()].into()).into_values().next().unwrap_or_default()
+    }
+
+    /// [`providers`](Self::providers) of several paths, by their base names.
+    pub fn attrs_of(&self, paths: &HashSet<&str>) -> HashMap<&str, Vec<(&str, &str)>> {
+        let mut found: HashMap<&str, Vec<_>> = HashMap::new();
         for (attr, _, rest) in self.body.lines().map(split_line) {
             for field in rest.into_iter().flat_map(|r| r.split('\t').skip(1)) {
                 if let Some((name, b)) = field.split_once('=') {
-                    if b == base {
-                        found.push((attr, name));
+                    if paths.contains(b) {
+                        found.entry(b).or_default().push((attr, name));
                     }
                 }
             }

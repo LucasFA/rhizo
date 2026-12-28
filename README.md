@@ -132,6 +132,20 @@ jq 1.8.2  runs jq
 2 of 6 packages; --most=N shows more
 ```
 
+`rhizo provides` finds packages by the files in them: programs, libraries,
+headers, and what pkg-config and CMake read. It needs `rhizo index --files`,
+which takes a minute or two to get the lists of files that the cache has.
+
+```console
+$ rhizo provides nslookup zlib.h --most=2
+dig^dnsutils  bin/nslookup
+bind^dnsutils  bin/nslookup  (and 2 other names)
+2 of 3 files; --most=N shows more
+zlib^dev  include/zlib.h  (and 1 other names)
+lzham^out  include/zlib.h
+2 of 34 files; --most=N shows more
+```
+
 `rhizo check` finds mistakes in Nix files without evaluating them, also in
 branches that are never taken. Types are comments, so the files stay plain Nix:
 

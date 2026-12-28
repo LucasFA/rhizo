@@ -469,6 +469,14 @@ Open:
       the index also has what each package says about itself (28 MB in all,
       and 13 minutes to build next to other work). The output paths came out
       the same as before for all 170,614 attributes.
+  - Done: `rhizo provides <file>...` (G7), "what provides `rg`", from Hydra's
+    lists of files (`.ls`), in 0.2 s. `rhizo index --files` gets those for
+    57,190 paths in 84 s and keeps a million names of programs, libraries,
+    headers, pkg-config and CMake files (44 MB). Left out are sets of more than
+    3,000 packages (Python, Haskell, R, TeX, …). The cache has no list for
+    3,220 paths, most of which it doesn't have at all; about 2 in 1,000 lists
+    are compressed with Brotli, which rhizo doesn't read. The lists aren't
+    signed, so they are only good for finding something.
   - Done: `rhizo rebuilds <installable>... <path-or-name>` (G7), "what
     rebuilds if Y changes", over the derivation graph
     (`rhizo-core::drv_graph`).

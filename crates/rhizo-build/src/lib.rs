@@ -9,6 +9,7 @@ pub mod attrs_sh;
 pub mod clean;
 pub mod develop;
 mod export_graph;
+pub mod files;
 mod git;
 pub mod host;
 pub mod import;

@@ -19,14 +19,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use rhizo_core::StorePath;
+use rhizo_core::json::{self, Json};
 use rhizo_core::narinfo::{NarInfo, NarInfoError};
 
 use netrc::Netrc;
 
 pub const CACHE_NIXOS_ORG: &str = "https://cache.nixos.org";
 
-/// How many narinfo requests [`BinaryCache::narinfos`] keeps in flight.
+/// How many requests for narinfos are in flight at a time.
 pub const PARALLEL_REQUESTS: usize = 16;
+/// The same for listings. There are tens of thousands to get, and nearly all
+/// of the time is waiting.
+const PARALLEL_LISTINGS: usize = 64;
 
 #[derive(Debug)]
 pub enum CacheError {
@@ -291,36 +295,41 @@ impl BinaryCache {
         Ok(Some(info))
     }
 
-    /// [`narinfo`](Self::narinfo) for many paths at once, on up to
-    /// [`PARALLEL_REQUESTS`] connections. Results are in the order asked;
-    /// the first error wins.
+    /// [`narinfo`](Self::narinfo) for many paths at once. Results are in the
+    /// order asked; the first error wins.
     pub fn narinfos(&self, paths: &[StorePath]) -> Result<Vec<Option<NarInfo>>, CacheError> {
-        let next = AtomicUsize::new(0);
-        let workers = paths.len().min(PARALLEL_REQUESTS);
-        let mut results: Vec<(usize, Result<Option<NarInfo>, CacheError>)> = std::thread::scope(|s| {
-            let handles: Vec<_> = (0..workers)
-                .map(|_| {
-                    s.spawn(|| {
-                        let mut done = Vec::new();
-                        loop {
-                            let i = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(p) = paths.get(i) else { return done };
-                            let r = self.narinfo(p);
-                            let failed = r.is_err();
-                            done.push((i, r));
-                            if failed {
-                                // Stop handing out work; others finish theirs.
-                                next.store(paths.len(), Ordering::Relaxed);
-                                return done;
-                            }
-                        }
-                    })
-                })
-                .collect();
-            handles.into_iter().flat_map(|h| h.join().expect("narinfo worker panicked")).collect()
-        });
-        results.sort_by_key(|(i, _)| *i);
-        results.into_iter().map(|(_, r)| r).collect()
+        parallel(PARALLEL_REQUESTS, paths, |p| self.narinfo(p))
+    }
+
+    /// The files in `path`, as Hydra lists them next to what it uploads, or
+    /// `None` if there is no list, or one that is compressed with Brotli (a
+    /// few in a thousand).
+    pub fn listing(&self, path: &StorePath) -> Result<Option<Json>, CacheError> {
+        let file = format!("{}.ls", &path.base_name()[..32]);
+        let Some(mut body) = self.get(&file)? else { return Ok(None) };
+        let failed = |reason: String| CacheError::Http { url: format!("{}/{file}", self.base), reason };
+        // The server compresses it without being asked to.
+        let mut start = Vec::new();
+        body.by_ref().take(4).read_to_end(&mut start).map_err(|e| failed(e.to_string()))?;
+        let compression = match start[..] {
+            [b'{', ..] => "none",
+            [0x28, 0xb5, 0x2f, 0xfd] => "zstd",
+            [0x1f, 0x8b, ..] => "gzip",
+            _ => return Ok(None),
+        };
+        let mut text = String::new();
+        let body = decompress(compression, Box::new(io::Cursor::new(start).chain(body)))?;
+        body.take(1 << 30).read_to_string(&mut text).map_err(|e| failed(e.to_string()))?;
+        json::parse(&text).map(Some).map_err(failed)
+    }
+
+    /// [`listing`](Self::listing) for many paths at once, reduced by `f`.
+    pub fn listings<T: Send>(
+        &self,
+        paths: &[StorePath],
+        f: impl Fn(&Json) -> T + Sync,
+    ) -> Result<Vec<Option<T>>, CacheError> {
+        parallel(PARALLEL_LISTINGS, paths, |p| Ok(self.listing(p)?.as_ref().map(&f)))
     }
 
     /// A reader over the *decompressed* NAR that `info` describes.
@@ -331,6 +340,37 @@ impl BinaryCache {
         })?;
         decompress(&info.compression, body)
     }
+}
+
+/// Asks about each of `paths`, on up to `most` connections.
+fn parallel<T: Send>(
+    most: usize,
+    paths: &[StorePath],
+    ask: impl Fn(&StorePath) -> Result<T, CacheError> + Sync,
+) -> Result<Vec<T>, CacheError> {
+    let next = AtomicUsize::new(0);
+    let workers = paths.len().min(most);
+    let mut results: Vec<(usize, Result<T, CacheError>)> = std::thread::scope(|s| {
+        let work = || {
+            let mut done = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(p) = paths.get(i) else { return done };
+                let r = ask(p);
+                let failed = r.is_err();
+                done.push((i, r));
+                if failed {
+                    // Stop handing out work; others finish theirs.
+                    next.store(paths.len(), Ordering::Relaxed);
+                    return done;
+                }
+            }
+        };
+        let handles: Vec<_> = (0..workers).map(|_| s.spawn(work)).collect();
+        handles.into_iter().flat_map(|h| h.join().expect("a request panicked")).collect()
+    });
+    results.sort_by_key(|(i, _)| *i);
+    results.into_iter().map(|(_, r)| r).collect()
 }
 
 /// Memory for decoding xz, which the file itself asks for. `xz -9` needs 65 MiB.

@@ -89,7 +89,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "search",
         read_only: true,
-        help: "Find packages by words in their name, main program and description: \"what provides `rg`\". \
+        help: "Find packages by words in their name, main program and description. \
                Instant, but needs `index` to have run once for the flake (error `index.missing`).",
         params: &[
             param("words", Args, true, "A package must have all of them"),
@@ -105,8 +105,28 @@ const TOOLS: &[Tool] = &[
                was done before. Only writes to rhizo's cache directory.",
         params: &[
             param("flake", Arg, false, "Default `nixpkgs`"),
+            param(
+                "files",
+                Flag,
+                false,
+                "Also get the lists of files, for `provides`: minutes, and 57,000 requests to the cache",
+            ),
             SYSTEM,
             param("jobs", Count, false, "Evaluations at a time; each can take 2 GiB of memory"),
+            CACHE,
+        ],
+    },
+    Tool {
+        name: "provides",
+        read_only: true,
+        help: "Find the packages that have a program, library, header, pkg-config or CMake file, such as `rg`, \
+               `libz.so`, `zlib.h` or `bin/ld`. Instant, but needs `index` to have run with `files` once \
+               (error `index.missing`). Without the packages of large sets such as python3Packages.",
+        params: &[
+            param("files", Args, true, "Names, or ends of paths"),
+            param("flake", Text, false, "Default `nixpkgs`"),
+            SYSTEM,
+            param("most", Count, false, "How many files; default 20"),
         ],
     },
     Tool {

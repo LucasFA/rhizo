@@ -1,18 +1,20 @@
-//! `rhizo index`, `rhizo lookup` and `rhizo search`: the index of a flake's
-//! packages.
+//! `rhizo index`, `rhizo lookup`, `rhizo search` and `rhizo provides`: the
+//! index of a flake's packages.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use rhizo_build::BuildError;
+use rhizo_build::files::{self, Counts, Files};
 use rhizo_build::index::{self, Ask, AttrPath, Entry, Index};
 use rhizo_build::installable::{self, Pinned};
 use rhizo_core::StorePath;
 use rhizo_core::json::{self, Json};
 
 use crate::query::fail;
-use crate::{Opts, USAGE, json_str};
+use crate::{Opts, USAGE, cache_and_keys, json_str};
 
 fn system(o: &Opts) -> String {
     o.value("--system").map_or_else(installable::system, str::to_owned)
@@ -135,7 +137,100 @@ pub fn build(o: &Opts) -> Result<ExitCode, String> {
             );
             outln!("{file}{}", if built { "" } else { "  (already built)" });
         }
+        if o.has("--files") {
+            list_files(&index, Path::new(&file), o)?;
+        }
         Ok(ExitCode::SUCCESS)
+    })();
+    result.or_else(|e| fail(e, json))
+}
+
+/// `--files`: also gets the lists of files, for `provides`.
+fn list_files(index: &Index, file: &Path, o: &Opts) -> Result<(), BuildError> {
+    let json = o.has("--json");
+    let file = files::file(file);
+    let cached = if o.has("--refresh") { None } else { Files::load(&file)? };
+    let built = cached.is_none();
+    let (files, unknown) = match cached {
+        Some(files) => (files, None),
+        None => {
+            let (cache, _) = cache_and_keys(o).map_err(BuildError::Usage)?;
+            let (files, unknown) = Files::build(index, &cache, |done, paths| {
+                if json {
+                    outln!(r#"{{"event":"listed","done":{done},"paths":{paths}}}"#);
+                } else {
+                    eprintln!("  files of {done}/{paths} paths");
+                }
+            })?;
+            files.save(&file)?;
+            (files, Some(unknown))
+        }
+    };
+    let (Counts { paths, files }, name) = (files.counts(), file.display());
+    if json {
+        outln!(
+            r#"{{"files":{{"file":{},"built":{built},"paths":{paths},"files":{files},"unknown":{}}}}}"#,
+            json_str(&name.to_string()),
+            unknown.map_or("null".into(), |n| n.to_string())
+        );
+        return Ok(());
+    }
+    let unknown = unknown.map(|n| format!("; the cache has no list for {n} others")).unwrap_or_default();
+    outln!("{files} programs, libraries and headers in {paths} paths{unknown}");
+    outln!("{name}{}", if built { "" } else { "  (already built)" });
+    Ok(())
+}
+
+/// `rhizo provides [--flake=FLAKE] [--most=N] <file>...`: the packages that
+/// have a file.
+pub fn provides(o: &Opts) -> Result<ExitCode, String> {
+    let json = o.has("--json");
+    if o.args.is_empty() || o.args.iter().any(|f| f.trim_matches('/').is_empty()) {
+        return Err(format!("provides: expected the name of a file\n\n{USAGE}"));
+    }
+    let most = o.count("--most")?.unwrap_or(20);
+    let result = (|| {
+        let flake = Pinned::find(o.value("--flake").unwrap_or("nixpkgs"))?;
+        let system = system(o);
+        let file = index::file(&index::directory()?, &flake, &system);
+        let missing = || BuildError::NoIndex(format!("the files of {} on {system}", flake.url()));
+        let index = Index::load(&file)?.ok_or_else(missing)?;
+        let files = Files::load(&files::file(&file))?.ok_or_else(missing)?;
+        let mut all = true;
+        for query in &o.args {
+            let found = files.find(query, &index);
+            all &= !found.is_empty();
+            for f in found.iter().take(most) {
+                let shown = |(attr, output): &(String, String)| format!("{attr}^{output}");
+                if json {
+                    let attrs: Vec<String> = f.attrs.iter().map(|a| json_str(&shown(a))).collect();
+                    outln!(
+                        r#"{{"query":{},"file":{},"path":{},"installables":[{}]}}"#,
+                        json_str(query),
+                        json_str(&f.file),
+                        json_str(&f.path.to_string()),
+                        attrs.join(",")
+                    );
+                } else {
+                    let more = match f.attrs.len() {
+                        0 | 1 => String::new(),
+                        n => format!("  (and {} other names)", n - 1),
+                    };
+                    let attr = f.attrs.first().map(shown).unwrap_or_default();
+                    outln!("{attr}  {}{more}", f.file);
+                }
+            }
+            let shown = found.len().min(most);
+            if json {
+                let n = found.len();
+                outln!(r#"{{"summary":{{"query":{},"found":{n},"shown":{shown}}}}}"#, json_str(query));
+            } else if found.is_empty() {
+                outln!("no package has {query}");
+            } else if shown < found.len() {
+                outln!("{shown} of {} files; --most=N shows more", found.len());
+            }
+        }
+        Ok(ExitCode::from(if all { 0 } else { 1 }))
     })();
     result.or_else(|e| fail(e, json))
 }
