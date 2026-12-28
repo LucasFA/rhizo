@@ -292,6 +292,13 @@ fn runs_what_nix_runs() {
         assert_eq!((ours.0, &ours.1), (theirs.0, &theirs.1), "{attr}: {}{}", ours.2, theirs.2);
         assert!(ours.1.contains("--json a b"), "{attr}: {ours:?}");
     }
+    // A program that is in the store root already, seen from outside and inside.
+    let one = rhizo(&["run", &flake]).1.split_whitespace().next().unwrap().to_owned();
+    for line in [&["run", &one, "--", "a"][..], &["shell", &flake, "--", RHIZO, "run", &one, "--", "a"]] {
+        assert_eq!(rhizo(line), (Some(3), format!("{one} 1 a\n"), String::new()));
+    }
+    let none = rhizo(&["run", &one.replace("bin/one", "bin/two")]);
+    assert!(none.0 == Some(1) && none.2.contains("there is no program two, but there are one"), "{none:?}");
     for attr in ["#wrong", "#none"] {
         let ours = rhizo(&["run", &format!("{flake}{attr}")]);
         assert_eq!((ours.0, &*ours.1), (Some(1), ""), "{attr}: {}", ours.2);

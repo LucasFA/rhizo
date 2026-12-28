@@ -49,14 +49,19 @@ pub struct Sandbox {
 /// Features that need more from the sandbox than being allowed.
 const UNSUPPORTED_FEATURES: [&str; 2] = ["uid-range", "recursive-nix"];
 
+/// Where bubblewrap is, or else its name.
+pub fn bwrap() -> PathBuf {
+    std::env::var_os("RHIZO_BWRAP")
+        .map(PathBuf::from)
+        .or_else(|| option_env!("RHIZO_BWRAP").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("bwrap"))
+}
+
 impl Sandbox {
     /// Finds bwrap: `$RHIZO_BWRAP`, the path the package was built with,
     /// or `bwrap` on `PATH`.
     pub fn detect(host: Settings) -> Result<Self, BuildError> {
-        let bwrap = std::env::var_os("RHIZO_BWRAP")
-            .map(PathBuf::from)
-            .or_else(|| option_env!("RHIZO_BWRAP").map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("bwrap"));
+        let bwrap = bwrap();
         let out = Command::new(&bwrap)
             .arg("--version")
             .output()

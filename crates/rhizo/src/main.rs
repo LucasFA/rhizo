@@ -63,7 +63,9 @@ commands:
                                       run the app, or the main program of the package, that
                                       `nix run` would, downloading or building what is
                                       needed. That goes into rhizo's own cache by default,
-                                      where `clean` removes it after some time
+                                      where `clean` removes it after some time. A program
+                                      in the store root (/nix/store/…/bin/hello) runs without
+                                      evaluating anything
   shell [--store-root=DIR] [--cache=URL] [--trusted-key=...]... <installable>... [-- <command>...]
                                       run a shell, or the command, with the programs of the
                                       installables

@@ -1,13 +1,14 @@
 //! `rhizo run` and `rhizo shell`: programs from packages, without installing
-//! them. `rhizo develop`: a shell with what is needed to build a package. What they print is what the program prints, so they have no --json;
-//! `rhizo build --dry-run --json` says what they would build.
+//! them. `rhizo develop`: a shell with what is needed to build a package. What
+//! they print is what the program prints, so they have no --json; `rhizo build
+//! --dry-run --json` says what they would build.
 
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 
 use rhizo_build::installable::{self, Instances};
 use rhizo_build::realise::{self, Event, Planner};
@@ -18,18 +19,28 @@ use rhizo_core::store_root::StoreRoot;
 
 use crate::{Opts, USAGE, cache_and_keys};
 
-/// `rhizo run <installable> [-- <argument>...]`
+/// `rhizo run <installable> [-- <argument>...]`, or with a program that the
+/// store root has instead of the installable.
 pub fn run(o: &Opts, args: &[&str]) -> Result<ExitCode, String> {
     let [installable] = o.args[..] else {
         return Err(format!("run: expected one installable\n\n{USAGE}"));
     };
     done((|| {
         let root = root(o)?;
-        let program = run::program(installable, builder(o, &root)?)?;
-        let (sandbox, _) = realise(o, &root, &program.instances, &program.sources)?;
-        program.check(&root)?;
-        let mut command = run::command(&sandbox, &root)?;
-        Err(command.arg(program.path).args(args).exec().into())
+        let is_file = installable.strip_prefix("/nix/store/").is_some_and(|path| path.contains('/'));
+        let path = if is_file {
+            // Perhaps this runs in a program that sees the store root already.
+            if Path::new(installable).exists() {
+                return Err(Command::new(installable).args(args).exec().into());
+            }
+            installable.to_owned()
+        } else {
+            let program = run::program(installable, builder(o, &root)?)?;
+            realise(o, &root, &program.instances, &program.sources)?;
+            program.path
+        };
+        run::check(&path, &root)?;
+        Err(run::command(&root)?.arg(path).args(args).exec().into())
     })())
 }
 
@@ -41,14 +52,14 @@ pub fn shell(o: &Opts, args: &[&str]) -> Result<ExitCode, String> {
     done((|| {
         let root = root(o)?;
         let instances = installable::instantiate(&o.args, builder(o, &root)?)?;
-        let (sandbox, outputs) = realise(o, &root, &instances, &[])?;
+        let outputs = realise(o, &root, &instances, &[])?;
         let mut path = run::programs(&root, outputs).join(":");
         if let Ok(old) = std::env::var("PATH") {
             path = format!("{path}:{old}");
         }
         let shell = std::env::var("SHELL").unwrap_or("/bin/sh".into());
         let line = if args.is_empty() { vec![&*shell] } else { args.to_vec() };
-        let mut command = run::command(&sandbox, &root)?;
+        let mut command = run::command(&root)?;
         // bwrap itself is found with the old one.
         Err(command.args(["env", &format!("PATH={path}")]).args(line).exec().into())
     })())
@@ -64,7 +75,7 @@ pub fn develop(o: &Opts, args: &[&str]) -> Result<ExitCode, String> {
     done((|| {
         let root = root(o)?;
         let shell = develop::shell(installable, builder(o, &root)?, args.is_empty())?;
-        let (sandbox, outputs) = realise(o, &root, &shell.instances, &[])?;
+        let outputs = realise(o, &root, &shell.instances, &[])?;
         let mut script = develop::script(&shell, &root, &std::env::current_dir()?.join("outputs"))?;
 
         let mut bash = shell.builder;
@@ -90,7 +101,7 @@ pub fn develop(o: &Opts, args: &[&str]) -> Result<ExitCode, String> {
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true).mode(0o600).open(&file)?.write_all(script.as_bytes())?;
 
-        let mut command = run::command(&sandbox, &root)?;
+        let mut command = run::command(&root)?;
         command.arg(&bash).args(args.is_empty().then_some("--rcfile")).arg(&file);
         Err(command.env("SHELL", &bash).exec().into())
     })())
@@ -123,7 +134,7 @@ fn realise(
     root: &StoreRoot,
     instances: &Instances,
     sources: &[StorePath],
-) -> Result<(Sandbox, Vec<StorePath>), BuildError> {
+) -> Result<Vec<StorePath>, BuildError> {
     let (cache, keys) = cache_and_keys(o).map_err(BuildError::Usage)?;
     let sandbox = Sandbox::detect(host::settings()?)?;
     let mut planner = Planner::new(&cache, &keys, root, &sandbox, &instances.evaluated);
@@ -143,6 +154,5 @@ fn realise(
         Event::Log { line, .. } => eprintln!("  | {line}"),
         _ => {}
     })?;
-    let outputs = plan.targets.iter().flat_map(|(_, outputs)| outputs.values().cloned()).collect();
-    Ok((sandbox, outputs))
+    Ok(plan.targets.iter().flat_map(|(_, outputs)| outputs.values().cloned()).collect())
 }

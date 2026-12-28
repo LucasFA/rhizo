@@ -16,8 +16,7 @@ use rhizo_eval::{CtxElem, Error, Eval, Value};
 
 use crate::host::Target;
 use crate::installable::{self, Instances};
-use crate::sandbox::Sandbox;
-use crate::{BuildError, cache_dir};
+use crate::{BuildError, cache_dir, sandbox};
 
 /// Where programs are put if the caller names no store root. `rhizo clean`
 /// removes them after a while.
@@ -99,25 +98,37 @@ fn main_program(eval: &Eval, package: &Value) -> Result<Text, Box<Error>> {
     Ok((format!("{out}/bin/{name}"), context))
 }
 
-impl Program {
-    /// Fails if the store root doesn't have it, and says which ones it has.
-    pub fn check(&self, store: &StoreRoot) -> Result<(), BuildError> {
-        // It may be a link into `/nix/store`, which isn't there from here.
-        let path = Path::new(&self.path);
-        let real = store.root().join(path.strip_prefix("/").unwrap_or(path));
-        if !path.starts_with("/nix/store") || real.symlink_metadata().is_ok() {
-            return Ok(());
+/// Where `path`, which starts with `/nix/store`, is in the store root. Links
+/// there lead to `/nix/store`, which isn't there from here.
+pub fn real(store: &StoreRoot, path: &Path) -> PathBuf {
+    let place = |path: &Path| store.root().join(path.strip_prefix("/").unwrap_or(path));
+    let mut path = path.to_owned();
+    // As many links as Linux follows.
+    for _ in 0..40 {
+        match fs::read_link(place(&path)) {
+            Ok(target) => path = path.parent().unwrap_or(Path::new("/")).join(target),
+            Err(_) => break,
         }
-        let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let others = real.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten();
-        let mut others: Vec<_> = others.filter_map(|e| Some(name(&e.ok()?.path()))).collect();
-        others.sort();
-        let but = match others[..] {
-            [] => String::new(),
-            _ => format!(", but there are {}; `rhizo shell` can run them", others.join(", ")),
-        };
-        Err(BuildError::NoProgram(format!("there is no program {}{but}", name(path))))
     }
+    place(&path)
+}
+
+/// Fails if the store root doesn't have the program, and says which ones it has.
+pub fn check(program: &str, store: &StoreRoot) -> Result<(), BuildError> {
+    let path = Path::new(program);
+    if !path.starts_with("/nix/store") || real(store, path).exists() {
+        return Ok(());
+    }
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let dir = path.parent().map(|dir| real(store, dir));
+    let others = dir.and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten();
+    let mut others: Vec<_> = others.filter_map(|e| Some(name(&e.ok()?.path()))).collect();
+    others.sort();
+    let but = match others[..] {
+        [] => String::new(),
+        _ => format!(", but there are {}; `rhizo shell` can run them", others.join(", ")),
+    };
+    Err(BuildError::NoProgram(format!("there is no program {}{but}", name(path))))
 }
 
 /// The directories with the programs of `paths`, and of what these say that a
@@ -141,8 +152,8 @@ pub fn programs(store: &StoreRoot, paths: impl IntoIterator<Item = StorePath>) -
 
 /// A command that sees the store root's paths in `/nix/store`. The program and
 /// its arguments are to be added.
-pub fn command(sandbox: &Sandbox, store: &StoreRoot) -> Result<Command, BuildError> {
-    let mut command = Command::new(&sandbox.bwrap);
+pub fn command(store: &StoreRoot) -> Result<Command, BuildError> {
+    let mut command = Command::new(sandbox::bwrap());
     let nix = fs::canonicalize(store.root().join("nix"))?;
     if Path::new("/nix/store").is_dir() {
         // Both, since the host's own programs may be in there. What is in both
