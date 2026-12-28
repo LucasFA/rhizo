@@ -76,14 +76,30 @@ pub fn file_type(t: fs::FileType) -> &'static str {
 
 impl Eval {
     /// Where the file really is: one that Nix would have copied to the store
-    /// is still where it came from.
-    pub fn real(&self, path: &str) -> String {
-        if let Some(object) = store_object(path)
+    /// is still where it came from. Pure evaluation sees only what was added
+    /// to the store, or came there as an input.
+    pub fn real(&self, path: &str) -> R<String> {
+        let object = store_object(path);
+        if let Some(object) = object
             && let Some(origin) = self.store.origins.borrow().get(object)
         {
-            return format!("{origin}{}", &path[object.len()..]);
+            return Ok(format!("{origin}{}", &path[object.len()..]));
         }
-        path.to_owned()
+        if self.options.pure && !object.is_some_and(|o| self.is_text(o)) {
+            let message = format!("access to absolute path '{path}' is forbidden in pure evaluation mode");
+            return Err(Error::with_code("eval.impure", message));
+        }
+        Ok(path.to_owned())
+    }
+
+    /// Says where a store path really is.
+    pub fn add_origin(&self, object: &str, real: &Path) {
+        let real = real.to_string_lossy().into_owned();
+        self.store.origins.borrow_mut().insert(object.into(), real);
+    }
+
+    pub fn has_origin(&self, object: &str) -> bool {
+        self.store.origins.borrow().contains_key(object)
     }
 
     /// Whether `builtins.toFile` made it.
@@ -98,7 +114,7 @@ impl Eval {
         if path.strip_prefix(OWN_FILES) == Some("/fetchurl.nix") {
             return Ok(include_bytes!("fetchurl.nix").to_vec());
         }
-        fs::read(self.real(path)).map_err(at_path(path))
+        fs::read(self.real(path)?).map_err(at_path(path))
     }
 
     /// The file that `import` reads. A link is followed, since paths in the
@@ -109,7 +125,7 @@ impl Eval {
             return Ok(path);
         }
         for _ in 0..1024 {
-            let real = self.real(&path);
+            let real = self.real(&path)?;
             match fs::read_link(&real) {
                 Ok(to) => {
                     let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
@@ -133,7 +149,10 @@ impl Eval {
             let (CtxElem::Opaque(object) | CtxElem::Deep(object) | CtxElem::Built(object, _)) = elem;
             let is_built = matches!(elem, CtxElem::Built(..));
             let object = if is_built { store_object(&path).unwrap_or(object) } else { object };
-            let known = self.is_text(object) || Path::new(&self.real(object)).exists();
+            if !self.has_origin(object) && Path::new(object).exists() {
+                self.add_origin(object, Path::new(object));
+            }
+            let known = self.is_text(object) || self.has_origin(object);
             if !known && is_built {
                 let message = format!("'{path}' has to be built first (import from derivation)");
                 return Err(Error::with_code("eval.ifd", message));
@@ -182,7 +201,7 @@ impl Eval {
     /// The store path for a copy of `path`: of its NAR, or else its contents.
     fn add_path(&self, path: &str, name: &str, recursive: bool, filter: Option<&Value>) -> R<Rc<str>> {
         let mut hasher = Hasher::new("sha256").expect("a known algorithm");
-        let mut real = self.real(path);
+        let mut real = self.real(path)?;
         // Only of the directories around it, unless Nix was asked for more.
         if let Some((dir, base)) = real.rsplit_once('/')
             && !dir.is_empty()
@@ -214,7 +233,7 @@ impl Eval {
         let object = store_path::make_fixed_output(name, method, "sha256", &hasher.finish());
         let object: Rc<str> = object.map_err(|e| Error::new(e.to_string()))?.to_string().into();
         if filter.is_none() {
-            self.store.origins.borrow_mut().insert(object.clone(), real);
+            self.add_origin(&object, Path::new(&real));
         }
         Ok(object)
     }
@@ -230,7 +249,7 @@ impl Eval {
     /// `builtins.path` and `builtins.filterSource`
     pub fn add_source(&self, path: &str, name: &str, how: Source) -> R {
         let (mut real, mut links) = (path.to_owned(), 0);
-        while let Ok(to) = fs::read_link(self.real(&real)) {
+        while let Ok(to) = fs::read_link(self.real(&real)?) {
             let dir = real.rsplit_once('/').map_or("/", |(dir, _)| dir);
             real = crate::absolute(&to.to_string_lossy(), dir);
             links += 1;
@@ -290,7 +309,7 @@ impl Eval {
                 || std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
             let path = if path.starts_with('/') { path } else { crate::absolute(&path, &cwd()) };
             let path = crate::canonical(&format!("{path}/{rest}"));
-            if let Ok(path) = fs::canonicalize(self.real(&path)) {
+            if let Ok(path) = fs::canonicalize(self.real(&path)?) {
                 return Ok(Value::path(path.to_string_lossy()));
             }
         }

@@ -134,7 +134,7 @@ static BUILTINS: &[Builtin] = &[
     b("=fetchGit", 1, unsupported),
     b("=fetchMercurial", 1, unsupported),
     b("=fetchTarball", 1, |e, a, _| fetch(e, &a[0], true)),
-    b("=fetchTree", 1, unsupported),
+    b("=fetchTree", 1, fetch_tree),
     b("__fetchurl", 1, |e, a, _| fetch(e, &a[0], false)),
     b("__filter", 2, |e, a, pos| {
         let list = e.force_list(&a[1])?;
@@ -342,7 +342,7 @@ static BUILTINS: &[Builtin] = &[
         let v = e.force(&a[0])?;
         let is_dir = matches!(&v, Value::Str(s) if s.s.ends_with(b"/") || s.s.ends_with(b"/."));
         let path = e.readable(&v)?;
-        let real = e.real(&path);
+        let Ok(real) = e.real(&path) else { return Ok(Value::Bool(false)) };
         let exists = if is_dir {
             std::fs::metadata(real).is_ok_and(|m| m.is_dir())
         } else {
@@ -355,7 +355,7 @@ static BUILTINS: &[Builtin] = &[
         let path = e.readable(&a[0])?;
         let failed = |error| Error::new(format!("cannot read directory {path}: {error}"));
         let mut out = Vec::new();
-        for entry in std::fs::read_dir(e.real(&path)).map_err(failed)? {
+        for entry in std::fs::read_dir(e.real(&path)?).map_err(failed)? {
             let entry = entry.map_err(failed)?;
             out.push(Attr {
                 name: Sym::new(&entry.file_name().to_string_lossy()),
@@ -376,7 +376,7 @@ static BUILTINS: &[Builtin] = &[
     }),
     b("__readFileType", 1, |e, a, _| {
         let path = e.readable(&a[0])?;
-        let meta = std::fs::symlink_metadata(e.real(&path));
+        let meta = std::fs::symlink_metadata(e.real(&path)?);
         let meta = meta.map_err(|_| Error::new(format!("path '{path}' does not exist")))?;
         Ok(Value::str(store::file_type(meta.file_type())))
     }),
@@ -546,6 +546,9 @@ static BUILTINS: &[Builtin] = &[
     }),
 ];
 
+/// `builtins.fetchTree`
+pub static FETCH_TREE: Builtin = b("=fetchTree", 1, fetch_tree);
+
 /// Evaluates one of the files that belong to the evaluator.
 static OWN_SOURCE: Builtin = b("own source", 1, |e, a, _| e.eval_str(&e.force_plain(&a[0])?, "/"));
 
@@ -590,6 +593,10 @@ pub fn globals(options: &Options) -> FxMap<Sym, Value> {
     this.finish(State::Done(builtins.clone()));
     globals.insert(Sym::new("builtins"), builtins);
     globals
+}
+
+fn fetch_tree(e: &Eval, a: Args, _: Pos) -> R {
+    e.fetch_tree(&a[0])
 }
 
 fn unsupported(_: &Eval, _: Args, _: Pos) -> R {

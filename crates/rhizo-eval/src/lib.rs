@@ -8,6 +8,7 @@ mod builtins;
 mod code;
 mod convert;
 mod eval;
+mod flake;
 mod print;
 mod regex;
 mod store;
@@ -20,6 +21,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use value::{Env, Frame, FxMap};
 
+pub use flake::{Attrs as Locked, Fetch, Source};
 pub use value::{Attr, Attrs, Closure, Ctx, CtxElem, Str, Sym, Value};
 
 pub type R<T = Value> = Result<T, Box<Error>>;
@@ -79,7 +81,7 @@ impl Error {
 }
 
 /// What the result depends on, besides the files.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Options {
     /// `builtins.currentSystem`
     pub system: String,
@@ -87,6 +89,8 @@ pub struct Options {
     pub nix_path: Vec<(String, String)>,
     /// As Nix's `--pure-eval`: no environment, time or system.
     pub pure: bool,
+    /// Gets sources that aren't in the store. Without it, that is an error.
+    pub fetch: Option<Fetch>,
 }
 
 impl Default for Options {
@@ -101,6 +105,7 @@ impl Default for Options {
             system: format!("{}-{os}", std::env::consts::ARCH),
             nix_path: path.split(':').filter(|e| !e.is_empty()).map(entry).collect(),
             pure: false,
+            fetch: None,
         }
     }
 }
@@ -161,6 +166,10 @@ impl Eval {
         self.eval_source("«string»", src, dir, &None, None)
     }
 
+    fn eval_own(&self, src: &str) -> R {
+        self.eval_source("«rhizo»", src, "/", &None, None)
+    }
+
     /// The value of a file, or of the `default.nix` in a directory.
     pub fn import(&self, path: &str) -> R {
         let path = self.source_file(path)?;
@@ -209,6 +218,11 @@ impl Eval {
         // Closures refer to it for as long as they like.
         let code: &'static Code = Box::leak(Box::new(code));
         self.eval(code, env)
+    }
+
+    /// The result of a function for one argument.
+    pub fn call_with(&self, f: &Value, arg: &Value) -> R {
+        self.call(f.clone(), std::slice::from_ref(arg), Pos::NONE)
     }
 
     /// File, line and column.

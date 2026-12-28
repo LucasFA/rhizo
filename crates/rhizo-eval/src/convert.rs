@@ -194,7 +194,7 @@ fn float(n: f64) -> Json {
     })
 }
 
-fn from_json(json: &Json) -> R {
+pub fn from_json(json: &Json) -> R {
     Ok(match json {
         Json::Null => Value::Null,
         Json::Bool(b) => Value::Bool(*b),

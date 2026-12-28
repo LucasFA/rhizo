@@ -148,6 +148,12 @@ pub struct Attr {
 #[derive(Default)]
 pub struct Attrs(Box<[Attr]>);
 
+impl Attr {
+    pub fn new(name: &str, value: Value) -> Attr {
+        Attr { name: Sym::new(name), pos: Pos::NONE, value }
+    }
+}
+
 impl Attrs {
     /// Of attributes with different names.
     pub fn new(mut list: Vec<Attr>) -> Attrs {
@@ -309,8 +315,7 @@ impl Value {
 
     /// A set from names that are known here.
     pub fn set<const N: usize>(entries: [(&str, Value); N]) -> Value {
-        let attr = |(n, value): (&str, Value)| Attr { name: Sym::new(n), pos: Pos::NONE, value };
-        Value::attrs(entries.into_iter().map(attr).collect())
+        Value::attrs(entries.into_iter().map(|(name, value)| Attr::new(name, value)).collect())
     }
 
     /// As `builtins.typeOf`.

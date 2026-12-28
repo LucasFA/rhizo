@@ -42,6 +42,8 @@ pub struct LockNode {
     /// The locked flake reference as attributes; absent for the root.
     pub locked: Option<BTreeMap<String, Json>>,
     pub original: Option<BTreeMap<String, Json>>,
+    /// The input path of the flake that a relative `path:` is relative to.
+    pub parent: Option<Vec<String>>,
     /// `false` for inputs declared with `flake = false`.
     pub flake: bool,
 }
@@ -67,6 +69,10 @@ fn err<T>(msg: impl Into<String>) -> Result<T, LockError> {
     Err(LockError(msg.into()))
 }
 
+fn input_path(path: &[Json]) -> Option<Vec<String>> {
+    path.iter().map(|p| p.as_str().map(str::to_owned)).collect()
+}
+
 impl LockFile {
     pub fn parse(text: &str) -> Result<LockFile, LockError> {
         let j = json::parse(text).map_err(LockError)?;
@@ -86,9 +92,7 @@ impl LockFile {
                 let r = match v {
                     Json::String(s) => InputRef::Node(s.clone()),
                     Json::Array(path) => InputRef::Follows(
-                        path.iter()
-                            .map(|p| p.as_str().map(str::to_owned))
-                            .collect::<Option<_>>()
+                        input_path(path)
                             .ok_or_else(|| LockError(format!("node {name}: input {k}: bad follows path")))?,
                     ),
                     _ => return err(format!("node {name}: input {k}: expected a node name or a path")),
@@ -102,10 +106,11 @@ impl LockFile {
                     Some(_) => err(format!("node {name}: {key} is not an object")),
                 }
             };
+            let parent = n.get("parent").and_then(Json::as_array).and_then(input_path);
             let flake = !matches!(n.get("flake"), Some(Json::Bool(false)));
             nodes.insert(
                 name.clone(),
-                LockNode { inputs, locked: attrs("locked")?, original: attrs("original")?, flake },
+                LockNode { inputs, locked: attrs("locked")?, original: attrs("original")?, parent, flake },
             );
         }
         let lock = LockFile { version, root, nodes };
@@ -128,6 +133,15 @@ impl LockFile {
     /// the path leads nowhere.
     pub fn resolve(&self, path: &[String]) -> Result<Option<&str>, LockError> {
         self.resolve_depth(path, 0)
+    }
+
+    /// The node that an input of a node is; `None` if a `follows` leads
+    /// nowhere.
+    pub fn target<'a>(&'a self, input: &'a InputRef) -> Result<Option<&'a str>, LockError> {
+        match input {
+            InputRef::Node(name) => Ok(Some(name)),
+            InputRef::Follows(path) => self.resolve(path),
+        }
     }
 
     fn resolve_depth(&self, path: &[String], depth: usize) -> Result<Option<&str>, LockError> {
@@ -192,11 +206,12 @@ impl LockFile {
 /// named `source`, as Nix's fetchers do.
 pub fn store_path(locked: &BTreeMap<String, Json>) -> Option<StorePath> {
     let nar_hash = locked.get("narHash")?.as_str()?;
-    let digest: [u8; 32] = base64::decode(nar_hash.strip_prefix("sha256-")?)?.try_into().ok()?;
+    let digest: [u8; 32] = base64::decode_lenient(nar_hash.strip_prefix("sha256-")?)?.try_into().ok()?;
     store_path::make_fixed_output("source", IngestionMethod::Recursive, "sha256", &digest).ok()
 }
 
-fn encode(s: &str, extra: &str) -> String {
+/// Percent-encodes all but letters, digits, `-._~` and `extra`.
+pub fn encode(s: &str, extra: &str) -> String {
     let mut out = String::new();
     for &b in s.as_bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) || extra.as_bytes().contains(&b) {
