@@ -294,7 +294,8 @@ Open:
     licences and sources (`deny.toml`, cargo-deny), and the CI workflows
     (zizmor), and writes a CycloneDX SBOM. It is no gate: CI runs it on every
     push and once a week, because advisories appear without a change here. The
-    first run found RUSTSEC-2026-0344 in `ruzstd`.
+    first run found RUSTSEC-2026-0344 in `ruzstd`. The binary carries the list
+    of its own crates (cargo-auditable), so `cargo audit bin` works on it.
 - **M1. Store and derivations (C0, C1).**
   - Done:
     - Nix base 32, store paths (text, source, output, fixed output), NAR

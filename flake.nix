@@ -26,6 +26,9 @@
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
+          # The binary lists the crates it is made of, for `cargo audit bin`.
+          auditable = true;
+          postFixup = "$READELF -SW $out/bin/rhizo | grep -q '[.]dep-v0'";
           # The build sandbox runs builders through bubblewrap.
           env.RHIZO_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
           # The parity tests need a real `nix`, which the sandbox lacks: they

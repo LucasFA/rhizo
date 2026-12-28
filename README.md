@@ -114,7 +114,8 @@ Without `--read-only` it can also build and install, into the
 
 `scripts/audit` checks rhizo's dependencies for known vulnerabilities, licences
 and sources, checks the CI workflows, and writes an SBOM. CI also runs it every
-week.
+week. The `rhizo` binary from `nix build` lists the crates it is made of, which
+`cargo audit bin` and other scanners read.
 
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
