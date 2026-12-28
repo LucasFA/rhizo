@@ -9,7 +9,7 @@ pub mod keys;
 pub mod substitute;
 
 use std::fmt;
-use std::io::{self, BufReader, Read};
+use std::io::{self, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rhizo_core::StorePath;
@@ -214,25 +214,15 @@ impl BinaryCache {
     }
 }
 
+/// Memory for decoding xz, which the file itself asks for. `xz -9` needs 65 MiB.
+const XZ_MEMORY_KIB: u32 = 128 * 1024;
+
 /// Wraps `r` in a decoder for `compression` (`none`, `zstd` or `xz`).
 pub fn decompress(compression: &str, r: Box<dyn Read + Send>) -> Result<Box<dyn Read + Send>, CacheError> {
     match compression {
         "none" | "" => Ok(r),
         "zstd" => Ok(Box::new(ZstdFrames { decoder: None, source: Some(r) })),
-        "xz" => {
-            // lzma-rs only decodes into a writer, so decode on a thread and
-            // read the other end of a pipe.
-            let (rd, mut wr) = io::pipe()?;
-            std::thread::spawn(move || {
-                let mut input = BufReader::new(r);
-                if let Err(e) = lzma_rs::xz_decompress(&mut input, &mut wr) {
-                    // Dropping the writer ends the stream early; the NAR
-                    // parser or the hash check then reports the failure.
-                    eprintln!("rhizo: xz: {e}");
-                }
-            });
-            Ok(Box::new(rd))
-        }
+        "xz" => Ok(Box::new(lzma_rust2::XzReader::new_mem_limit(r, true, XZ_MEMORY_KIB))),
         other => Err(CacheError::Unsupported(format!("compression {other:?}"))),
     }
 }
@@ -266,5 +256,22 @@ impl Read for ZstdFrames {
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("zstd: {e}")))?;
             self.decoder = Some(d);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xz_that_asks_for_too_much_memory() {
+        // "small", compressed by `xz -0`, with the dictionary size in its
+        // header (and the header's CRC) changed to 1 GiB.
+        let file = b"\xfd\x37\x7a\x58\x5a\x00\x00\x01\x69\x22\xde\x36\x02\x00\x21\x01\x24\x00\x00\x00\
+          \x5e\x1f\xc7\xf9\x01\x00\x04\x73\x6d\x61\x6c\x6c\x00\x00\x00\x00\x13\xea\x45\x75\
+          \x00\x01\x19\x05\xbc\xe8\xec\xcb\x90\x42\x99\x0d\x01\x00\x00\x00\x00\x01\x59\x5a";
+        let mut out = Vec::new();
+        let e = decompress("xz", Box::new(&file[..])).unwrap().read_to_end(&mut out).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::OutOfMemory, "{e}");
     }
 }

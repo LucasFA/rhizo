@@ -174,8 +174,9 @@ pub fn download(
             });
         }
         result.map_err(|e| match e.kind() {
-            // A malformed NAR is bad data, not a local I/O problem.
-            std::io::ErrorKind::InvalidData => {
+            // A malformed NAR is bad data, not a local I/O problem. So is an
+            // xz file that asks for more memory than any should need.
+            std::io::ErrorKind::InvalidData | std::io::ErrorKind::OutOfMemory => {
                 CacheError::Integrity { path: path.to_string(), reason: e.to_string() }
             }
             _ => CacheError::Io(e),

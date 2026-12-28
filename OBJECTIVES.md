@@ -16,7 +16,7 @@
 | S7 | **Deterministic execution:** integrate Rewind VM (see D6) | LEANING YES |
 | S8 | **Flakes are first-class:** rhizo reads, locks and evaluates flakes, and a project's entry point is a flake (see D7) | DECIDED |
 | S9 | **Build sandbox:** bubblewrap (`bwrap`), not our own namespace code; its version is recorded in each output's provenance | DECIDED |
-| S10 | **Cache client dependencies:** pure-Rust crates (`ureq`/`rustls` with `ring`, `ed25519-dalek`, `ruzstd`, `lzma-rs`), kept in `rhizo-cache` | DECIDED |
+| S10 | **Cache client dependencies:** pure-Rust crates (`ureq`/`rustls` with `ring`, `ed25519-dalek`, `ruzstd`, `lzma-rust2`), kept in `rhizo-cache` | DECIDED |
 
 ## 1. Vision
 
@@ -91,7 +91,7 @@ implementation.
   - Current count: about 3,500 lines in `rhizo-core` (including its unit
     tests) with one dependency (`sha2`). `rhizo-cache` has about 500 lines
     and four direct dependencies (`ureq`/`rustls` with `ring`,
-    `ed25519-dalek`, `ruzstd`, `lzma-rs`), all pure Rust except `ring`. Its
+    `ed25519-dalek`, `ruzstd`, `lzma-rust2`), all pure Rust except `ring`. Its
     network and crypto dependencies are kept out of the core on purpose.
     `rhizo-build` has about 2,650 lines, no new crates, and one runtime
     tool (bubblewrap).
@@ -292,9 +292,9 @@ Open:
     printed.
   - Done: auditing. `scripts/audit` checks dependencies against RustSec, their
     licences and sources (`deny.toml`, cargo-deny), and the CI workflows
-    (zizmor), and writes a CycloneDX SBOM. It is no gate: CI runs it on every push and once
-    a week, because advisories appear without a change here. The first run
-    found RUSTSEC-2026-0344 in `ruzstd`.
+    (zizmor), and writes a CycloneDX SBOM. It is no gate: CI runs it on every
+    push and once a week, because advisories appear without a change here. The
+    first run found RUSTSEC-2026-0344 in `ruzstd`.
 - **M1. Store and derivations (C0, C1).**
   - Done:
     - Nix base 32, store paths (text, source, output, fixed output), NAR
@@ -510,9 +510,6 @@ Open:
 - D7: how a typed language and flakes meet.
 - **Licence.** The repository is public but has none, so nobody else may use
   or change rhizo.
-- **xz decoder.** `lzma-rs` keeps its output in memory without a limit: an xz
-  file of 87 KB makes rhizo use 1.2 GB, before any hash can be checked. No
-  advisory covers it. `lzma-rust2` would replace it, one crate for another.
 - Does "typed" need soundness guarantees? A Lean model of the type system could
   prove it, while the implementation stays in Rust.
 
