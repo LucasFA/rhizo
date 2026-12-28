@@ -505,20 +505,21 @@ Open:
       missing, and may use `with` only on `lib`.
     - `A & B` extends a set type, which is how the builders' arguments
       (`buildGoModule`, `buildRustPackage`, …) are described.
-    - **False alarms:** all 22,721 `by-name` packages take 15 seconds, and 47
+    - **False alarms:** all 22,721 `by-name` packages take 15 seconds, and 48
       get errors. Those looked at are mistakes in branches that nobody takes
       (`pass` still wants `tomb`, which is `pass-tomb` now), typos that Nix
-      ignores (`cmakeFlag`, `subPackage`, `postFixUp`, and `ldFlags` for
+      ignores (`cmakeFlag`, `subPackage`, `executable`, `postFixUp`, and `ldFlags` for
       `ldflags` in five packages), or values that work but have another type
       than the rest of nixpkgs uses.
-    - **What it catches:** of 3,250 mistakes planted in those packages, 3,216.
+    - **What it catches:** of 3,976 mistakes planted in those packages, 3,942.
     - **`rhizo lsp`** is a language server: editors show the errors of `check`
       as one types, the type of a name, and the names that could be somewhere
       (packages, attributes, a builder's arguments), and go to where a name is
       defined. A check takes 2 to 20 ms.
     - A file is checked against the nixpkgs in the nearest `flake.lock` above
       it, unless `--nixpkgs` names one.
-  - Open: types for more builders.
+  - Open: types for the builders of fewer than 40 packages (Flutter, OCaml,
+    Perl, Ruby, …).
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

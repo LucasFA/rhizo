@@ -127,6 +127,54 @@ type SymlinkJoinArgs = {
     name? : String, pname? : String, version? : String, paths : [Drv | String | Path | [Any]],
     postBuild? : String, buildInputs? : [DrvInput], nativeBuildInputs? : [DrvInput],
     preferLocalBuild? : Bool, allowSubstitutes? : Bool, meta? : { ... }, passthru? : { ... }, ... }
+type DesktopItemArgs = {
+    name : String, destination? : String, type? : String, desktopName : String, genericName? : String | Null,
+    noDisplay? : Bool | Null, comment? : String | Null, icon? : String | Path | Drv | Null, onlyShowIn? : [String],
+    notShowIn? : [String], dbusActivatable? : Bool | Null, tryExec? : String | Null, exec? : String | Null,
+    path? : String | Null, terminal? : Bool | Null,
+    actions? : { ... : { name : String, exec? : String | Null, icon? : String | Path | Drv | Null } },
+    mimeTypes? : [String], categories? : [String], implements? : [String], keywords? : [String],
+    startupNotify? : Bool | Null, startupWMClass? : String | Null, url? : String | Null,
+    prefersNonDefaultGPU? : Bool | Null, singleMainWindow? : Bool | Null, extraConfig? : { ... } }
+type FetchDepsArgs = DrvArgs & { hash? : String, src? : DrvSource, ... }
+type FetchPnpmArgs = FetchDepsArgs & {
+    pname : String, fetcherVersion : Int, pnpm? : Drv, pnpmWorkspaces? : [String],
+    prePnpmInstall? : String, pnpmInstallFlags? : [String], ... }
+type FetchCrateArgs = FetchzipArgs & {
+    crateName? : String, pname? : String, version : String, registryDl? : String, unpack? : Bool, ... }
+type FetchPypiArgs = {
+    pname : String, version : String, format? : String, hash? : String, sha256? : String, extension? : String,
+    dist? : String, python? : String, abi? : String, platform? : String, ... }
+type DotnetArgs = DrvArgs & {
+    projectFile? : String | [String] | Null, testProjectFile? : String | [String] | Null,
+    nugetDeps? : DrvSource | [Any], projectReferences? : [Drv], runtimeDeps? : [DrvInput],
+    runtimeId? : String | Null, executables? : [String] | String | Null, installPath? : String | Null,
+    dontPublish? : Bool, packNupkg? : Bool, makeWrapperArgs? : DrvFlags, dotnetFlags? : DrvFlags,
+    dotnetRestoreFlags? : DrvFlags, dotnetBuildFlags? : DrvFlags, dotnetTestFlags? : DrvFlags,
+    dotnetInstallFlags? : DrvFlags, dotnetPackFlags? : DrvFlags, testFilters? : [String],
+    disabledTests? : [String], buildType? : String, selfContainedBuild? : Bool, useDotnetFromEnv? : Bool,
+    useAppHost? : Bool, dotnet-sdk? : Drv, dotnet-runtime? : Drv | Null, versionForDotnet? : String,
+    passthru? : { fetch-deps? : Drv, nugetDeps? : Any, ... }, ... }
+type DotnetToolArgs = DotnetArgs & {
+    pname : String, version : String, nugetName? : String, nugetHash? : String, nugetSha256? : String,
+    nugetDeps? : Any, ... }
+type FhsArgs = DrvArgs & {
+    runScript? : String | Path | Drv, executableName? : String, targetPkgs? : Nixpkgs -> [DrvInput],
+    multiPkgs? : (Nixpkgs -> [DrvInput]) | Null, multiArch? : Bool, includeClosures? : Bool, profile? : String,
+    extraBuildCommands? : String, extraBuildCommandsMulti? : String, extraOutputsToInstall? : [String],
+    extraInstallCommands? : String, extraPreBwrapCmds? : String, extraBwrapArgs? : [String],
+    unshareUser? : Bool, unshareIpc? : Bool, unsharePid? : Bool, unshareNet? : Bool, unshareUts? : Bool,
+    unshareCgroup? : Bool, privateTmp? : Bool, chdirToPwd? : Bool, dieWithParent? : Bool, ... }
+type BuildEnvArgs = {
+    name? : String, pname? : String, version? : String, paths : [Drv | String | Path | Null | [Any]],
+    manifest? : String | Path | Drv, ignoreCollisions? : Bool, ignoreSingleFileOutputs? : Bool,
+    includeClosures? : Bool, checkCollisionContents? : Bool, pathsToLink? : [String],
+    extraOutputsToInstall? : [String], extraPrefix? : String, postBuild? : String, derivationArgs? : { ... },
+    nativeBuildInputs? : [DrvInput], buildInputs? : [DrvInput], meta? : DrvMeta, passthru? : { ... }, ... }
+type MavenArgs = DrvArgs & {
+    src : DrvSource, pname : String, version : String, buildOffline? : Bool, mvnJdk? : Drv, mvnHash? : String,
+    mvnGoal? : String, mvnOffline? : Bool, mvnFetchExtraArgs? : { ... }, mvnDepsParameters? : String,
+    manualMvnArtifacts? : [String], manualMvnSources? : [String], mvnParameters? : String, ... }
 
 # The checker treats these two specially: it looks at the file.
 type Import = Any -> Any
@@ -299,12 +347,12 @@ lib.versions.minor : String -> String
 lib.versions.patch : String -> String
 lib.versions.majorMinor : String -> String
 lib.versions.pad : Int -> String -> String
-lib.hasPrefix : (String | Path) -> (String | Path) -> Bool
-lib.hasSuffix : (String | Path) -> (String | Path) -> Bool
-lib.hasInfix : (String | Path) -> (String | Path) -> Bool
-lib.removePrefix : (String | Path) -> (String | Path) -> String
-lib.removeSuffix : (String | Path) -> (String | Path) -> String
-lib.splitString : String -> (String | Path) -> [String]
+lib.hasPrefix : (String | Path) -> (String | Path | Drv) -> Bool
+lib.hasSuffix : (String | Path) -> (String | Path | Drv) -> Bool
+lib.hasInfix : (String | Path) -> (String | Path | Drv) -> Bool
+lib.removePrefix : (String | Path) -> (String | Path | Drv) -> String
+lib.removeSuffix : (String | Path) -> (String | Path | Drv) -> String
+lib.splitString : String -> (String | Path | Drv) -> [String]
 lib.toUpper : String -> String
 lib.toLower : String -> String
 lib.replaceStrings : [String | Path | Drv] -> [String | Path | Drv] -> (String | Path | Drv) -> String
@@ -369,6 +417,23 @@ pkgs.fetchFromGitLab : Fix FetchGitLabArgs -> DrvFetched
 pkgs.fetchFromCodeberg : Fix FetchForgeArgs -> DrvFetched
 pkgs.fetchFromSourcehut : Fix FetchForgeArgs -> DrvFetched
 pkgs.fetchFromGitea : Fix (FetchForgeArgs & { domain : String, ... }) -> DrvFetched
+pkgs.fetchCrate : FetchCrateArgs -> DrvFetched
+pkgs.fetchPypi : FetchPypiArgs -> DrvFetched
+pkgs.rustPlatform.fetchCargoVendor : FetchDepsArgs -> Drv
+pkgs.fetchPnpmDeps : FetchPnpmArgs -> Drv
+pkgs.fetchNpmDeps : FetchDepsArgs -> Drv
+pkgs.fetchYarnDeps : FetchDepsArgs & { sha256? : String, ... } -> Drv
+pkgs.buildDotnetModule : Fix DotnetArgs -> Drv
+pkgs.buildDotnetGlobalTool : Fix DotnetToolArgs -> Drv
+pkgs.buildFHSEnv : Fix FhsArgs -> Drv
+pkgs.buildEnv : Fix BuildEnvArgs -> Drv
+pkgs.maven.buildMavenPackage : Fix MavenArgs -> Drv
+pkgs.maven_4.buildMavenPackage : Fix MavenArgs -> Drv
+pkgs.makeDesktopItem : DesktopItemArgs -> Drv
+pkgs.writeTextFile : Fix {
+    name? : String, pname? : String, version? : String, text : String, executable? : Bool, destination? : String,
+    checkPhase? : String, meta? : DrvMeta, passthru? : { ... }, allowSubstitutes? : Bool,
+    preferLocalBuild? : Bool, derivationArgs? : { ... } } -> Drv
 pkgs.runCommand : (String | Path) -> { ... : DrvEnv | { ... } } -> String -> Drv
 pkgs.writeText : String -> String -> Drv
 pkgs.writeShellScript : String -> String -> Drv

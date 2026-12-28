@@ -14,7 +14,8 @@ fn set(names: &[(&str, &str)]) -> Shape {
 /// A small nixpkgs.
 fn prelude() -> Prelude {
     let drvs = ["hello", "ripgrep", "zlib", "openssl", "python3"].map(|n| (n, "drv"));
-    let functions = ["fetchurl", "fetchFromGitHub", "runCommand", "writeText", "callPackage"];
+    let functions =
+        ["fetchurl", "fetchFromGitHub", "runCommand", "writeText", "callPackage", "makeDesktopItem"];
     let pkgs: Vec<_> = drvs
         .into_iter()
         .chain(functions.map(|n| (n, "lambda")))
@@ -108,6 +109,16 @@ fn what_editors_show() {
         probe("let ab = 1; ac = \"\"; in a|b", None),
         ("Int".into(), vec!["ab".into(), "abort".into(), "ac".into()])
     );
+}
+
+#[test]
+fn desktop_items() {
+    let item = |more: &str| {
+        format!("{{ makeDesktopItem }}: makeDesktopItem {{ name = \"a\"; desktopName = \"A\"; {more} }}")
+    };
+    assert_eq!(errors(&item("terminal = false; actions.b.name = \"B\";"), Some("Package")), [""; 0]);
+    one(&item("catgories = [ ];"), Some("Package"), &["type.unexpected", "categories"]);
+    one(&item("categories = \"Game\";"), Some("Package"), &["type.mismatch", "[String]"]);
 }
 
 #[test]
