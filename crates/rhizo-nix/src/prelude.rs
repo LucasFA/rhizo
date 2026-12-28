@@ -62,6 +62,20 @@ const SETS: [(&str, &str); 6] = [
     ("OcamlPackages", "pkgs.ocamlPackages"),
 ];
 
+/// The type of what a set's `callPackage` gives to a file is named by this and
+/// the set.
+const SCOPE: &str = "in ";
+
+/// Whether a type is what `callPackage` gives to a file: only what the file
+/// asks for.
+pub(crate) fn is_scope(name: &str) -> bool {
+    name == "Nixpkgs" || name.starts_with(SCOPE)
+}
+
+fn called_in(scope: &str) -> Type {
+    Type::fun(Type::Named(scope.into()), Type::Any)
+}
+
 #[derive(Debug, Clone)]
 pub struct Prelude {
     known: Known,
@@ -196,11 +210,35 @@ impl Prelude {
 
     /// The type of a set in nixpkgs, by the name of the type.
     pub(crate) fn set(&self, name: &Name) -> Option<Record> {
+        if let Some(set) = name.strip_prefix(SCOPE) {
+            return self.scope(set);
+        }
         let (names, typed) = self.known.sets.get(name)?;
         let any = Field::required(Type::Any);
         let mut fields: BTreeMap<Name, Field> = names.lines().map(|n| (n.into(), any.clone())).collect();
         fields.extend(typed.fields.clone());
         Some(Record { fields, rest: None })
+    }
+
+    /// What the `callPackage` of a set gives: what is in the set, or else in
+    /// nixpkgs. If the set isn't known, neither are names that nixpkgs lacks,
+    /// nor packages that it has, since the set may have others of that name.
+    fn scope(&self, set: &str) -> Option<Record> {
+        let Some(Type::Record(pkgs)) = self.aliases.get("Nixpkgs") else { return None };
+        let mut all = (**pkgs).clone();
+        if let Some(inner) = self.set(&set.into()) {
+            all.fields.extend(inner.fields);
+            return Some(all);
+        }
+        for f in all.fields.values_mut() {
+            let typed = |p| self.known.packages.get(p).is_some_and(|p| !p.typed.fields.is_empty());
+            if matches!(&f.ty, Type::Package(p) if !typed(p)) {
+                f.ty = Type::Any;
+            }
+        }
+        all.fields.insert("callPackage".into(), Field::required(Type::Any));
+        all.rest = Some(Type::Any);
+        Some(all)
     }
 
     /// Without the names in nixpkgs, only what `nixpkgs.types` has is checked.
@@ -236,7 +274,12 @@ impl Prelude {
             let is_known = known.sets.contains_key(set);
             let ty = if is_known { Type::Named(set.into()) } else { Type::any_record() };
             aliases.insert(name.into(), ty);
+            // `PythonPackage` is a file for the `callPackage` of `python3Packages`.
+            let package = name.strip_suffix('s').expect("a plural");
+            aliases.insert(package.into(), called_in(&format!("{SCOPE}{set}")));
         }
+        aliases.insert("Package".into(), called_in("Nixpkgs"));
+        aliases.insert("ScopePackage".into(), called_in(&format!("{SCOPE}another set")));
         // Types with `&` of a type that isn't there yet, such as `Lib`.
         let mut later = Vec::new();
 
@@ -302,7 +345,6 @@ impl Prelude {
             pkgs.fields.insert(name.into(), Field::required(Type::Named(ty.into())));
         }
         aliases.insert("Nixpkgs".into(), Type::record(pkgs));
-        aliases.insert("Package".into(), Type::fun(Type::Named("Nixpkgs".into()), Type::Any));
         for (name, ty) in later {
             let ty = settle(&ty, &aliases);
             aliases.insert(name, ty);

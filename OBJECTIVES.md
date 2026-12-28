@@ -524,6 +524,11 @@ Open:
       as one types, the type of a name, and the names that could be somewhere
       (packages, attributes, a builder's arguments), apply fixes, and go to
       where a name is defined. A check takes 2 to 20 ms.
+    - **Packages of other sets** are checked with what the `callPackage` of
+      their set gives (`PythonPackage`, `OcamlPackage`, … and `ScopePackage` for
+      a set that isn't known). All 10,947 files in `python-modules` and
+      `ocaml-modules` take 35 seconds, and 14 get errors, most of them mistakes
+      such as `buildInput`, `doChecks` and `pypriject`.
     - A file is checked against the nixpkgs in the nearest `flake.lock` above
       it, unless `--nixpkgs` names one.
   - Open: types for the builders of fewer than 40 packages (Flutter, OCaml,

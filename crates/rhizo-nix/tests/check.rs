@@ -133,6 +133,28 @@ fn fixes() {
     assert_eq!(fixes("{ zlib }: nothing"), [None]);
 }
 
+/// Files that `callPackage` of a set in nixpkgs is for.
+#[test]
+fn packages_in_sets() {
+    let python = Some("PythonPackage");
+    let file = |args: &str| {
+        format!("{{ {args}, buildPythonPackage, hello, lib }}: buildPythonPackage {{ {{}} }}")
+            .replace("{}", "pname = \"a\"; version = \"1\"; buildInputs = [ hello.dev ];")
+    };
+    assert_eq!(errors(&file("numpy, pkgs"), python), [""; 0]);
+    one(&file("numpi"), python, &["type.no-package: numpi", "did you mean 'numpy'?"]);
+    one(&file("numpy").replace("buildInputs", "buildInput"), python, &["type.misspelt"]);
+    one(&file("numpy").replace("hello.dev", "hello.dov"), python, &["type.no-attribute"]);
+    one(&file("zlib"), Some("Package"), &["type.no-package: buildPythonPackage"]);
+
+    // Of an unknown set, nothing is known that nixpkgs doesn't have, and its
+    // `hello` may be another one.
+    let scope = Some("ScopePackage");
+    let ok = "{ mkFoo, hello, callPackage }: [ (mkFoo { }) hello.foo (callPackage ./foo.nix { }) ]";
+    assert_eq!(errors(ok, scope), [""; 0]);
+    one("{ lib, mkFoo }: mkFoo lib.optionl", scope, &["type.no-attribute", "optional"]);
+}
+
 #[test]
 fn desktop_items() {
     let item = |more: &str| {

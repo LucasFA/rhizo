@@ -66,6 +66,9 @@ fn locked_nixpkgs() {
         );
         files.push(write(&format!("{flake}/pkgs/package.nix"), "{ old }: old"));
     }
+    // Packages of other sets than nixpkgs itself.
+    files.push(write("b/tcl/by-name/fo/foo/package.nix", "{ old }: old"));
+    files.push(write("b/python-modules/foo/default.nix", "{ old }: old"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_rhizo"));
     command.args(["check", "--json"]).args(&files).env("XDG_CACHE_HOME", dir.join("cache"));
     let (code, out) = answer(&mut command);

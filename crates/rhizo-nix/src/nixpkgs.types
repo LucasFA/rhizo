@@ -118,8 +118,8 @@ type PythonArgs = DrvArgs & {
     pyproject? : Bool | Null, format? : String | Null, build-system? : [DrvInput],
     dependencies? : [DrvInput], optional-dependencies? : { ... }, disabled? : Bool,
     pythonImportsCheck? : [String], pythonRelaxDeps? : Bool | [String],
-    pythonRemoveDeps? : Bool | [String], disabledTests? : [String], disabledTestPaths? : [String],
-    enabledTestPaths? : [String], pytestFlags? : [String], makeWrapperArgs? : DrvFlags,
+    pythonRemoveDeps? : Bool | [String], disabledTests? : [String] | Null, disabledTestPaths? : [String] | Null,
+    enabledTestPaths? : [String] | Null, pytestFlags? : [String] | Null, makeWrapperArgs? : DrvFlags,
     dontWrapPythonPrograms? : Bool, catchConflicts? : Bool, permitUserSite? : Bool,
     passthru? : {
         optional-dependencies? : { ... }, dependencies? : [DrvInput], build-system? : [DrvInput], ... }, ... }

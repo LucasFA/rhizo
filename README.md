@@ -165,8 +165,11 @@ imported with `import` or `callPackage` keep their types.
 
 Files without types are checked too, for names and for what is wrong whatever
 the values are. A `package.nix` is checked as `callPackage` would call it, and a
-`flake.nix` as a flake; `--as=Package` does so for other files. `--fix` corrects
-misspelt names in the files, where it is clear what was meant.
+`flake.nix` as a flake; `--as=Package` does so for other files. Files for the
+`callPackage` of `python3Packages` are a `PythonPackage` (likewise
+`HaskellPackage`, `OcamlPackage`, …), and those of a set of your own, which has
+names that nixpkgs doesn't, a `ScopePackage`. `--fix` corrects misspelt names in
+the files, where it is clear what was meant.
 
 `rhizo lsp` is a language server: an editor that starts it for Nix files shows
 these errors and their fixes, types, and the names that could be somewhere. In

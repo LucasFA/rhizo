@@ -122,7 +122,8 @@ commands:
                                       the nearest flake.lock, or else nixpkgs);
                                       --as is the type of files that don't declare one
                                       (default Flake for flake.nix, and for package.nix
-                                      Package, what callPackage takes); --fix corrects
+                                      Package, what callPackage takes; PythonPackage is
+                                      one for python3Packages.callPackage); --fix corrects
                                       misspelt names in the files, where it is clear what
                                       was meant; exit 1 if anything is wrong still
   eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]

@@ -4,7 +4,7 @@
 
 use crate::ast::*;
 use crate::parse::File;
-use crate::prelude::Prelude;
+use crate::prelude::{Prelude, is_scope};
 use crate::types::{Comment, Field, Import, PRIMITIVES, Record, Type, is_name, parse_comment};
 use crate::{Error, Span};
 use std::cell::RefCell;
@@ -614,6 +614,14 @@ impl<'a> Checker<'a> {
         Type::Any
     }
 
+    /// What `callPackage` gives to a file of this type, such as `Package`.
+    fn scope_of(&self, name: &Name) -> Option<Type> {
+        match self.prelude.aliases.get(name)? {
+            Type::Fun(f) if matches!(&f.0, Type::Named(n) if is_scope(n)) => Some(f.0.clone()),
+            _ => None,
+        }
+    }
+
     /// One record for a set, or for one of several: then attributes that not
     /// all have are optional.
     fn as_record(&mut self, t: &Type) -> Option<Rc<Record>> {
@@ -690,8 +698,9 @@ impl<'a> Checker<'a> {
             (Type::Package(_), Type::Named(n)) if &**n == "Drv" => return Ok(()),
             (Type::Named(n), Type::Package(_)) if &**n == "Drv" => return Ok(()),
             // callPackage only gives what a function asks for.
-            (Type::Fun(f), Type::Named(n)) if &**n == "Package" => {
-                let nixpkgs = self.as_record(&Type::Named("Nixpkgs".into()));
+            (Type::Fun(f), Type::Named(n)) if self.scope_of(n).is_some() => {
+                let scope = self.scope_of(n).expect("it has one");
+                let nixpkgs = self.as_record(&scope);
                 let (Some(params), Some(nixpkgs)) = (self.as_record(&f.0), nixpkgs) else { return Ok(()) };
                 let missing = |(n, p): &(&Name, &Field)| {
                     !p.optional && !nixpkgs.fields.contains_key(*n) && nixpkgs.rest.is_none()
@@ -1375,7 +1384,7 @@ impl<'a> Checker<'a> {
         if let Some((name, _)) = &l.arg {
             let whole = match (arg, &record) {
                 // callPackage only gives what a function asks for.
-                (Type::Named(n), Some(r)) if &**n == "Nixpkgs" => {
+                (Type::Named(n), Some(r)) if is_scope(n) => {
                     let asked = |f: &Formal| Some((f.name.clone(), r.fields.get(&f.name)?.clone()));
                     let fields = formals.list.iter().filter_map(asked).collect();
                     Type::record(Record { fields, rest: r.rest.clone() })
@@ -1395,7 +1404,7 @@ impl<'a> Checker<'a> {
 
     /// Checks a function that is called with a `param`.
     fn check_lambda(&mut self, l: &'a Lambda, param: &Type, result: &Type, env: &Env) {
-        let package = matches!(param, Type::Named(n) if ["Nixpkgs", "FlakeInputs"].contains(&&**n));
+        let package = matches!(param, Type::Named(n) if is_scope(n) || &**n == "FlakeInputs");
         if let (Some(f), Some(r)) = (&l.formals, self.as_record(param)) {
             for formal in &f.list {
                 if self.is_probed(formal.span) {
@@ -1495,10 +1504,8 @@ impl<'a> Checker<'a> {
             return;
         }
         if let Type::Named(n) = &expected {
-            if &**n == "Package" {
-                if let Kind::Lambda(l) = &e.kind {
-                    return self.check_lambda(l, &Type::Named("Nixpkgs".into()), &Type::Any, env);
-                }
+            if let (Some(scope), Kind::Lambda(l)) = (self.scope_of(n), &e.kind) {
+                return self.check_lambda(l, &scope, &Type::Any, env);
             }
         }
         let expanded = self.expand(&expected);

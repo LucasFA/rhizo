@@ -128,9 +128,14 @@ pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
     if matches!(parsed.root.kind, rhizo_nix::ast::Kind::Typed(..)) {
         return None;
     }
-    match file.file_name()?.to_str()? {
-        "flake.nix" => Some("Flake"),
-        "package.nix" => Some("Package"),
+    // From the right: name, two letters, `by-name`, and where that is.
+    let above = |n| file.ancestors().nth(n).and_then(Path::file_name).and_then(|n| n.to_str());
+    match (above(0)?, above(2), above(3), above(4)) {
+        ("flake.nix", ..) => Some("Flake"),
+        ("package.nix", _, Some("by-name"), Some(set)) if set != "pkgs" => Some("ScopePackage"),
+        ("package.nix", ..) => Some("Package"),
+        ("default.nix", Some("python-modules"), ..) => Some("PythonPackage"),
+        ("default.nix", Some("ocaml-modules"), ..) => Some("OcamlPackage"),
         _ => None,
     }
 }
@@ -143,7 +148,15 @@ pub fn find(
     expected: Option<&str>,
 ) -> Result<Vec<Diagnostic>, String> {
     match rhizo_nix::parse(src) {
-        Ok(parsed) => session.check(&parsed, src, Some(path), expected.or_else(|| usual(path, &parsed))),
+        Ok(parsed) => {
+            let ty = expected.or_else(|| usual(path, &parsed));
+            let mut found = session.check(&parsed, src, Some(path), ty)?;
+            // The caller of these gives many of them names of its own.
+            if expected.is_none() && ty.is_some() && path.ends_with("default.nix") {
+                found.retain(|d| d.code != "type.no-package");
+            }
+            Ok(found)
+        }
         Err(e) => {
             let (start, end) = (e.span.start, e.span.end);
             Ok(vec![Diagnostic { start, end, code: "syntax", message: e.message, fix: None }])
