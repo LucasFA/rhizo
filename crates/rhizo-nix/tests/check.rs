@@ -495,3 +495,16 @@ fn versions_of_a_package() {
     bad(&typo("php_8_4"), &["type.misspelt", "vendorHash"]);
     bad(&typo("phpstan"), &["type.no-attribute", "buildComposerProject2"]);
 }
+
+/// In files without types, only what is wrong whatever the values are.
+#[test]
+fn either_type() {
+    let ty = "{ x : Null | String, list : [Null | String], ... } -> [String]";
+    for body in ["list", "[ x ]", "builtins.filter (s: s != null) list"] {
+        let src = format!("{{ x, list, ... }}: {body}");
+        assert_eq!(errors(&src, Some(ty)), [""; 0], "{src}");
+    }
+    one("{ x, list, ... }: [ x 1 ]", Some(ty), &["expected String, found Int"]);
+    good(&format!("#: {ty}\n{{ x, list, ... }}: builtins.filter (s: s != null) list"));
+    bad(&format!("#: {ty}\n{{ x, list, ... }}: list"), &["expected String, found Null"]);
+}

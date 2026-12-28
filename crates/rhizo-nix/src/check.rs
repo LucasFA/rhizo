@@ -721,10 +721,16 @@ impl<'a> Checker<'a> {
                 };
             }
             (Type::Union(parts), _) => {
+                let mut wrong = Ok(());
                 for p in parts.iter() {
-                    self.assignable(p, &t, depth + 1)?;
+                    match self.assignable(p, &t, depth + 1) {
+                        Ok(()) if !self.typed => return Ok(()),
+                        Ok(()) => {}
+                        Err(e) if self.typed => return Err(e),
+                        Err(e) => wrong = wrong.and(Err(e)),
+                    }
                 }
-                return Ok(());
+                return wrong;
             }
             (_, Type::Union(parts)) => {
                 let mut reason = None;
@@ -732,7 +738,9 @@ impl<'a> Checker<'a> {
                     match self.assignable(&s, p, depth + 1) {
                         Ok(()) => return Ok(()),
                         // Of a set, say what is wrong with it as a set.
-                        Err(r) if r.starts_with("attribute") => reason = Some(r),
+                        Err(r) if r.starts_with("attribute") || r.starts_with("in attribute") => {
+                            reason = Some(r)
+                        }
                         Err(_) => {}
                     }
                 }
@@ -747,6 +755,8 @@ impl<'a> Checker<'a> {
         let ok = match (&se, &te) {
             (Type::Any, _) | (_, Type::Any) => true,
             (Type::Text(_), Type::Str) | (Type::Int, Type::Float) => true,
+            // Nobody knows which string it is.
+            (Type::Str, Type::Text(_)) if !self.typed => true,
             (Type::List(a), Type::List(b)) => return self.assignable(a, b, depth + 1),
             (Type::Fun(a), Type::Fun(b)) => {
                 let any = |_: &Name| Type::Any;
@@ -779,6 +789,8 @@ impl<'a> Checker<'a> {
                 }
                 Some(f) => f.ty.clone(),
                 None => match &a.rest {
+                    // It may have that attribute, but nobody knows.
+                    Some(_) if want.optional && !self.typed => continue,
                     Some(rest) => rest.clone(),
                     None if want.optional => continue,
                     None => return Err(format!("attribute '{name}' is missing")),
@@ -800,12 +812,6 @@ impl<'a> Checker<'a> {
 
     fn expect(&mut self, span: Span, found: &Type, expected: &Type) {
         if let Err(message) = self.assignable(found, expected, 0) {
-            if !self.typed {
-                let found = self.expand(found);
-                if found.parts().iter().any(|p| self.assignable(p, expected, 0).is_ok()) {
-                    return;
-                }
-            }
             self.error(span, "type.mismatch", message);
         }
     }
@@ -1720,7 +1726,19 @@ impl<'a> Checker<'a> {
             self.expect(l.body.span, &result, &want);
         }
         let result = callee.replace(&|v| found.get(v).cloned().unwrap_or(Type::Any));
+        if let (Some("filter"), [Expr { kind: Kind::Lambda(l), .. }, list]) = (last_name(f), args) {
+            return self.filtered(l, list, &env).unwrap_or(result);
+        }
         self.resolve(&result)
+    }
+
+    /// `filter (x: x != null) list`: a list of what the condition says.
+    fn filtered(&mut self, l: &'a Lambda, list: &'a Expr, env: &Env) -> Option<Type> {
+        let (name, _) = l.arg.as_ref()?;
+        let Type::List(t) = self.infer(list, env) else { return None };
+        let env = self.lambda_env(l, &t, env);
+        let facts = self.facts(&l.body, true, &env);
+        facts.into_iter().rev().find(|(k, _)| **k == **name).map(|(_, t)| Type::list(t))
     }
 
     /// Finds what the variables in `param` stand for if it is given an `arg`.
