@@ -196,6 +196,16 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "clean",
+        read_only: false,
+        help: "Remove what was not used for some time from rhizo's own cache: sources, indexes and builds \
+               that evaluations needed. All of it can be made again. Store roots are not touched.",
+        params: &[
+            param("dry-run", Flag, false, "Only return what would be removed"),
+            param("older-than", Count, false, "Days without use; default 30"),
+        ],
+    },
+    Tool {
         name: "build",
         read_only: false,
         help: "Build packages into a store root: substitute what the cache has, and build the rest in a \

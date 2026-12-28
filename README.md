@@ -184,6 +184,10 @@ nixpkgs                  github:NixOS/nixpkgs/7687e73ff4391c39d61e37f5628756e47b
 systems                  github:nix-systems/default/d36eeed142f88b5a636f2e3856a53c61654cf29b (2026-10-05) [not a flake]
 ```
 
+Sources, indexes and what evaluations need to have built are kept in
+`~/.cache/rhizo`. `rhizo clean` removes what wasn't used for 30 days, or
+`--older-than=DAYS`; `--dry-run` only says how much that is.
+
 Every command takes `--json` and prints one object per line. `rhizo schema`
 prints the JSON Schema of those lines, and errors carry a stable `code`.
 

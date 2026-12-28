@@ -63,7 +63,7 @@ pub fn plan(
     let mut fetched: BTreeMap<StorePath, NarInfo> = BTreeMap::new();
     let graph = Graph::load(roots, |layer| {
         let (valid, absent): (Vec<&StorePath>, Vec<&StorePath>) =
-            layer.iter().partition(|p| store.is_valid(p));
+            layer.iter().partition(|p| store.use_valid(p));
         let absent: Vec<StorePath> = absent.into_iter().cloned().collect();
         let mut from_cache = cache.narinfos(&absent)?.into_iter();
         let mut infos = Vec::with_capacity(layer.len());

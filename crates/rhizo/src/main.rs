@@ -26,6 +26,7 @@ macro_rules! outln {
 
 mod build;
 mod check;
+mod clean;
 mod eval;
 mod flake;
 mod index;
@@ -122,6 +123,11 @@ commands:
                                       not change in flake.nix (`a/b` is the input b of a).
                                       --check changes nothing, and exits with 1 if the
                                       file is not up to date
+  clean [--json] [--dry-run] [--older-than=DAYS]
+                                      remove sources, indexes and builds for evaluations
+                                      from rhizo's own cache that weren't used for some
+                                      time (default 30 days). Not what `build` and
+                                      `substitute` put into a store root
   schema                              print the JSON Schema of what every command prints
                                       with --json
   mcp [--read-only] [--store-root=DIR] [--cache=URL] [--trusted-key=NAME:KEY]...
@@ -284,6 +290,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         ["index", rest @ ..] => {
             index::build(&Opts::parse(rest, &["--json", "--refresh", "--system=", "--jobs="])?)
         }
+        ["clean", rest @ ..] => clean::run(&Opts::parse(rest, &["--json", "--dry-run", "--older-than="])?),
         ["index-worker"] => index::worker(),
         ["lookup", rest @ ..] => index::lookup(&Opts::parse(rest, &["--json", "--system="])?),
         ["closure", rest @ ..] => query::closure(&Opts::parse(rest, query::OPTIONS)?),

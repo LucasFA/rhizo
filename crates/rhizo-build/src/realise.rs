@@ -130,7 +130,7 @@ impl<'a> Planner<'a> {
     }
 
     fn is_ready(&self, p: &StorePath) -> bool {
-        self.planned.contains(p) || self.store.is_valid(p)
+        self.planned.contains(p) || self.store.use_valid(p)
     }
 
     fn merge(&mut self, sub: substitute::Plan) {

@@ -16,6 +16,7 @@ use rhizo_core::json::Json;
 use rhizo_core::{base64, flake_lock, nar};
 
 use crate::BuildError;
+use crate::clean::mark_used;
 use crate::git::{self, Commit, With};
 use crate::resolve::{self, Registries};
 
@@ -55,6 +56,7 @@ pub fn fetch(locked: &Attrs, dir: &Path) -> Result<PathBuf, BuildError> {
     };
     let kept = dir.join(store_path.base_name());
     if fs::symlink_metadata(&kept).is_ok() {
+        mark_used(&kept);
         return Ok(kept);
     }
     let check = |path: &Path| match nar::hash_path(path)?.0 {

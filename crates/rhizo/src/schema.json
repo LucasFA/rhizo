@@ -53,6 +53,9 @@
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
     },
+    "clean": {
+      "oneOf": [{"$ref": "#/$defs/cleanedItem"}, {"$ref": "#/$defs/cleanSummary"}, {"$ref": "#/$defs/error"}]
+    },
     "flake lock": {
       "oneOf": [{"$ref": "#/$defs/lockChange"}, {"$ref": "#/$defs/lockSummary"}, {"$ref": "#/$defs/error"}]
     }
@@ -487,6 +490,33 @@
       },
       "required": ["input", "follows", "node", "flake", "url", "storePath", "lastModified", "locked"],
       "additionalProperties": false
+    },
+    "cleanedItem": {
+      "description": "Something that was removed, or would be.",
+      "type": "object",
+      "properties": {
+        "kind": {"enum": ["source", "index", "build"]},
+        "path": {"type": "string"}, "bytes": {"type": "integer"},
+        "lastUsed": {"description": "In seconds since 1970.", "type": "integer"}
+      },
+      "required": ["kind", "path", "bytes", "lastUsed"],
+      "additionalProperties": false
+    },
+    "cleanSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "removed": {"type": "integer"}, "freed": {"description": "In bytes.", "type": "integer"},
+            "kept": {"type": "integer"}, "left": {"description": "In bytes.", "type": "integer"},
+            "dryRun": {"type": "boolean"}
+          },
+          "required": ["removed", "freed", "kept", "left", "dryRun"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
     },
     "flakeSummary": {
       "type": "object",

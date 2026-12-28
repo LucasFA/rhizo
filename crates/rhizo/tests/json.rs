@@ -277,6 +277,16 @@ fn every_kind_of_line_matches_the_schema() {
     c.check("build", &[&root("b"), &from[0], &from[1], app], 0);
     assert_eq!(code(&c.check("substitute", &[&root("s"), &from[0], path], 1)), "cache.not-found");
 
+    // In the test's own cache, a path that nobody used since 1970.
+    let old = format!("{}-old", "1".repeat(32));
+    let old = c.write(&format!("cache/rhizo/store/nix/store/{old}"), "");
+    let record = old.replace("/nix/store/", "/nix/var/rhizo/valid/") + ".narinfo";
+    fs::create_dir_all(PathBuf::from(&record).parent().unwrap()).unwrap();
+    fs::File::create(&record).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    let cleaned = c.check("clean", &["--older-than=7"], 0);
+    assert_eq!(cleaned[0].get("path").and_then(Json::as_str), Some(&*old));
+    assert!(cleaned.len() == 2 && !PathBuf::from(old).exists());
+
     // Together, that was every kind of line but the ones tested offline.
     let seen = c.seen.borrow();
     for command in c.schema.get("commands").unwrap().as_object().unwrap().keys() {

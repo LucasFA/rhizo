@@ -7,12 +7,14 @@
 //! Records are written last, and only after the path's references are valid,
 //! so the valid set is always closed under references.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::StorePath;
+use crate::nar;
 use crate::narinfo::NarInfo;
 
 pub struct StoreRoot {
@@ -55,6 +57,65 @@ impl StoreRoot {
 
     pub fn is_valid(&self, path: &StorePath) -> bool {
         self.record_path(path).is_file()
+    }
+
+    /// As [`is_valid`](Self::is_valid), and notes that it is still of use.
+    pub fn use_valid(&self, path: &StorePath) -> bool {
+        let Ok(record) = fs::File::open(self.record_path(path)) else { return false };
+        // Without that, it is only removed too early.
+        let _ = record.set_modified(SystemTime::now());
+        true
+    }
+
+    /// All valid paths, and when each was last used.
+    pub fn valid(&self) -> io::Result<Vec<(StorePath, SystemTime)>> {
+        let mut valid = Vec::new();
+        let records = match fs::read_dir(self.var_dir().join("valid")) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(valid),
+            records => records?,
+        };
+        for record in records {
+            let record = record?;
+            let name = record.file_name().to_string_lossy().into_owned();
+            let path = name.strip_suffix(".narinfo").map(StorePath::from_base_name);
+            if let Some(Ok(path)) = path {
+                valid.push((path, record.metadata()?.modified()?));
+            }
+        }
+        valid.sort();
+        Ok(valid)
+    }
+
+    /// The paths that nothing needs which was used since `time`, each before
+    /// those that it refers to.
+    pub fn unused_since(&self, time: SystemTime) -> io::Result<Vec<(StorePath, SystemTime)>> {
+        let (used, old): (Vec<_>, Vec<_>) = self.valid()?.into_iter().partition(|(_, used)| *used >= time);
+        let needed = self.closure(used.iter().map(|(path, _)| path))?;
+        let mut left: BTreeMap<_, _> = old.into_iter().filter(|(path, _)| !needed.contains(path)).collect();
+        let mut found = Vec::new();
+        while let Some((path, _)) = left.first_key_value() {
+            // References first, and so in the end last.
+            let mut todo = vec![path.clone()];
+            while let Some(path) = todo.last().cloned() {
+                let references = self.info(&path).map(|info| info.references).unwrap_or_default();
+                let next = references.into_iter().find(|r| left.contains_key(r) && !todo.contains(r));
+                if let Some(next) = next {
+                    todo.push(next);
+                    continue;
+                }
+                todo.pop();
+                found.extend(left.remove_entry(&path));
+            }
+        }
+        found.reverse();
+        Ok(found)
+    }
+
+    /// Removes a path that no other valid path refers to.
+    pub fn remove(&self, path: &StorePath) -> io::Result<()> {
+        fs::remove_file(self.record_path(path))?;
+        let _ = fs::remove_file(self.var_dir().join("provenance").join(format!("{}.json", path.base_name())));
+        nar::remove_tree(&self.real_path(path))
     }
 
     /// The validity record of `path`, if it is valid.

@@ -579,6 +579,9 @@ Open:
       of the build, or else in one in rhizo's cache. What the host's store has
       isn't built again. `readFile` keeps the references of what was built.
       `rhizo index` builds nothing.
+    - **`rhizo clean`** removes sources, indexes and builds for evaluations
+      from `~/.cache/rhizo` that weren't used for 30 days. It doesn't touch
+      other store roots: those have no record yet of what is still wanted.
     - **Fetching in programs:** `getFlake`, `fetchTree`, `fetchGit` (which
       leaves out what `.gitattributes` keeps from exports), `fetchTarball` and
       `fetchurl` give what they give in Nix, in pure and impure evaluation, also
@@ -595,8 +598,6 @@ Open:
       and nothing of `pkgsStatic`: an error that Nix cannot catch ends each
       run of 500 names.
   - Open:
-    - Nothing cleans up what was built for evaluations in
-      `~/.cache/rhizo/store`.
     - The rest of `pkgsStatic`, `pkgsMusl` and `pkgsCross`, compared with Nix.
     - Git LFS and signatures, Mercurial, zip and bzip2; access tokens for
       private repositories; `inputs.self.submodules`.

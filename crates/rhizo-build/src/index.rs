@@ -26,6 +26,7 @@ use rhizo_core::json::{self, Json};
 use rhizo_eval::{Error, Options, Value};
 
 use crate::BuildError;
+use crate::clean::mark_used;
 use crate::host::DEFAULT_OUTPUTS;
 use crate::installable::{self, Pinned};
 
@@ -382,6 +383,7 @@ impl Index {
         let field = |k: &str| header.get(k).and_then(Json::as_str).map(str::to_owned);
         match (header.get("format").and_then(Json::as_u64), field("url"), field("system")) {
             (Some(FORMAT), Some(url), Some(system)) => {
+                mark_used(file);
                 Ok(Some(Index { url, rev: field("rev"), system, body }))
             }
             _ => Ok(None),

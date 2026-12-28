@@ -6,6 +6,7 @@
 
 pub mod add;
 pub mod attrs_sh;
+pub mod clean;
 mod export_graph;
 mod git;
 pub mod host;
