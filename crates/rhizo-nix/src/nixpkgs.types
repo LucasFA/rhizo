@@ -13,6 +13,8 @@ type DrvEnv = String | Path | Drv | Int | Bool | Null | [Any]
 type DrvInput = Drv | String | Path | Null | [Any]
 type DrvSource = Drv | String | Path | Null
 type DrvScript = String | Null
+# Lists in them are flattened.
+type DrvFlags = [String | Path | Drv | [Any] | Null] | String | Null
 type License = { ... } | String
 type DrvMeta = {
     description? : String, longDescription? : String, homepage? : String | [String] | Null,
@@ -37,14 +39,14 @@ type DrvArgs = {
     patchFlags? : [String] | String,
     preUnpack? : DrvScript, unpackPhase? : DrvScript, postUnpack? : DrvScript,
     preConfigure? : DrvScript, configurePhase? : DrvScript, postConfigure? : DrvScript,
-    configureFlags? : [String | Path | Drv | [Any] | Null] | String | Null, configureScript? : String | Path | Drv,
-    cmakeFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
-    mesonFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
+    configureFlags? : DrvFlags, configureScript? : String | Path | Drv,
+    cmakeFlags? : DrvFlags,
+    mesonFlags? : DrvFlags,
     preBuild? : DrvScript, buildPhase? : DrvScript, postBuild? : DrvScript,
-    makeFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
-    buildFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
-    installFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
-    checkFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
+    makeFlags? : DrvFlags,
+    buildFlags? : DrvFlags,
+    installFlags? : DrvFlags,
+    checkFlags? : DrvFlags,
     preCheck? : DrvScript, checkPhase? : DrvScript, postCheck? : DrvScript,
     preInstall? : DrvScript, installPhase? : DrvScript, postInstall? : DrvScript,
     preFixup? : DrvScript, fixupPhase? : DrvScript, postFixup? : DrvScript,
@@ -66,10 +68,62 @@ type FetchurlArgs = {
     outputHashAlgo? : String | Null, outputHashMode? : String, recursiveHash? : Bool,
     executable? : Bool, curlOpts? : String, curlOptsList? : [String], postFetch? : String,
     downloadToTemp? : Bool, showURLs? : Bool, meta? : DrvMeta, passthru? : { ... }, ... }
+type FetchpatchArgs = FetchurlArgs & {
+    relative? : String | Null, stripLen? : Int, extraPrefix? : String | Null, excludes? : [String],
+    includes? : [String], hunks? : [Int], revert? : Bool, decode? : String, ... }
+type FetchzipArgs = FetchurlArgs & {
+    stripRoot? : Bool, extension? : String | Null, extraPostFetch? : String, withUnzip? : Bool,
+    nativeBuildInputs? : [DrvInput], ... }
 type FetchForgeArgs = {
     owner : String, repo : String, rev? : String | Null, tag? : String | Null,
     hash? : String, sha256? : String, name? : String, fetchSubmodules? : Bool, leaveDotGit? : Bool,
     deepClone? : Bool, forceFetchGit? : Bool, private? : Bool, postFetch? : String, ... }
+type FetchGitLabArgs = {
+    owner? : String, group? : String | Null, repo : String, domain? : String, rev? : String | Null,
+    tag? : String | Null, hash? : String, sha256? : String, name? : String, protocol? : String,
+    fetchSubmodules? : Bool, leaveDotGit? : Bool, deepClone? : Bool, forceFetchGit? : Bool,
+    private? : Bool, postFetch? : String, ... }
+type FetchgitArgs = {
+    url : String, rev? : String | Null, tag? : String | Null, hash? : String, sha256? : String,
+    name? : String, fetchSubmodules? : Bool, leaveDotGit? : Bool, deepClone? : Bool,
+    fetchLFS? : Bool, sparseCheckout? : [String], postFetch? : String, ... }
+type GoArgs = DrvArgs & {
+    vendorHash : String | Null, modRoot? : String, goSum? : DrvSource, proxyVendor? : Bool,
+    deleteVendor? : Bool, allowGoReference? : Bool, ldflags? : [String], tags? : [String],
+    subPackages? : [String] | String, excludedPackages? : [String] | String,
+    overrideModAttrs? : Any, goModules? : DrvSource, CGO_ENABLED? : Int | String,
+    passthru? : { go? : Drv, overrideModAttrs? : Any, ... }, ... }
+type RustArgs = DrvArgs & {
+    cargoHash? : String | Null, cargoLock? : { ... } | Null, cargoDeps? : DrvSource,
+    cargoVendorDir? : String | Path | Null, cargoRoot? : String | Null, cargoPatches? : [DrvSource],
+    cargoBuildFlags? : [String] | String, cargoTestFlags? : [String] | String,
+    cargoCBuildFlags? : [String], cargoCTestFlags? : [String], cargoInstallFlags? : [String],
+    buildFeatures? : [String], checkFeatures? : [String], buildNoDefaultFeatures? : Bool,
+    checkNoDefaultFeatures? : Bool, buildAndTestSubdir? : String | Null, buildType? : String,
+    checkType? : String, useNextest? : Bool, auditable? : Bool, useFetchCargoVendor? : Bool,
+    cargoBuildType? : String, cargoCheckType? : String, cargoBuildFeatures? : [String],
+    cargoCheckFeatures? : [String], cargoBuildNoDefaultFeatures? : Bool,
+    cargoCheckNoDefaultFeatures? : Bool, ... }
+type NpmArgs = DrvArgs & {
+    npmDepsHash? : String, npmDeps? : DrvSource, npmDepsFetcherVersion? : Int, npmRoot? : String,
+    npmFlags? : [String] | String, npmInstallFlags? : [String] | String, npmRebuildFlags? : [String] | String,
+    npmBuildFlags? : [String] | String, npmPackFlags? : [String] | String, npmPruneFlags? : [String] | String,
+    npmBuildScript? : String, npmWorkspace? : String | Null, makeCacheWritable? : Bool,
+    forceGitDeps? : Bool, forceEmptyCache? : Bool, dontNpmBuild? : Bool, dontNpmInstall? : Bool,
+    dontNpmPrune? : Bool, nodejs? : Drv, ... }
+type PythonArgs = DrvArgs & {
+    pyproject? : Bool | Null, format? : String | Null, build-system? : [DrvInput],
+    dependencies? : [DrvInput], optional-dependencies? : { ... }, disabled? : Bool,
+    pythonImportsCheck? : [String], pythonRelaxDeps? : Bool | [String],
+    pythonRemoveDeps? : Bool | [String], disabledTests? : [String], disabledTestPaths? : [String],
+    enabledTestPaths? : [String], pytestFlags? : [String], makeWrapperArgs? : [String] | String,
+    dontWrapPythonPrograms? : Bool, catchConflicts? : Bool, permitUserSite? : Bool,
+    passthru? : {
+        optional-dependencies? : { ... }, dependencies? : [DrvInput], build-system? : [DrvInput], ... }, ... }
+type SymlinkJoinArgs = {
+    name? : String, pname? : String, version? : String, paths : [Drv | String | Path | [Any]],
+    postBuild? : String, buildInputs? : [DrvInput], nativeBuildInputs? : [DrvInput],
+    preferLocalBuild? : Bool, allowSubstitutes? : Bool, meta? : { ... }, passthru? : { ... }, ... }
 
 # Builtins
 
@@ -270,6 +324,30 @@ stdenv.isDarwin : Bool
 pkgs.stdenvNoCC : Stdenv
 pkgs.fetchurl : Fix FetchurlArgs -> Drv
 pkgs.fetchFromGitHub : Fix FetchForgeArgs -> Drv
+pkgs.clangStdenv : Stdenv
+pkgs.gccStdenv : Stdenv
+pkgs.buildGoModule : Fix GoArgs -> Drv
+pkgs.buildGoLatestModule : Fix GoArgs -> Drv
+pkgs.buildGo126Module : Fix GoArgs -> Drv
+pkgs.buildGo127Module : Fix GoArgs -> Drv
+pkgs.rustPlatform.buildRustPackage : Fix RustArgs -> Drv
+pkgs.buildNpmPackage : Fix NpmArgs -> Drv
+pkgs.python3Packages.buildPythonApplication : Fix PythonArgs -> Drv
+pkgs.python3Packages.buildPythonPackage : Fix PythonArgs -> Drv
+pkgs.symlinkJoin : Fix SymlinkJoinArgs -> Drv
+pkgs.writeShellApplication : {
+    name : String, text : String, runtimeInputs? : [DrvInput], runtimeEnv? : { ... } | Null,
+    meta? : DrvMeta, passthru? : { ... }, checkPhase? : String | Null, excludeShellChecks? : [String],
+    extraShellCheckFlags? : [String], bashOptions? : [String], derivationArgs? : { ... },
+    inheritPath? : Bool, shellOptions? : [String] } -> Drv
+pkgs.fetchpatch : Fix FetchpatchArgs -> Drv
+pkgs.fetchpatch2 : Fix FetchpatchArgs -> Drv
+pkgs.fetchzip : Fix FetchzipArgs -> Drv
+pkgs.fetchgit : Fix FetchgitArgs -> Drv
+pkgs.fetchFromGitLab : Fix FetchGitLabArgs -> Drv
+pkgs.fetchFromCodeberg : Fix FetchForgeArgs -> Drv
+pkgs.fetchFromSourcehut : Fix FetchForgeArgs -> Drv
+pkgs.fetchFromGitea : Fix (FetchForgeArgs & { domain : String, ... }) -> Drv
 pkgs.runCommand : (String | Path) -> { ... : DrvEnv | { ... } } -> String -> Drv
 pkgs.writeText : String -> String -> Drv
 pkgs.writeShellScript : String -> String -> Drv

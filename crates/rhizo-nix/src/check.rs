@@ -183,8 +183,14 @@ fn distance(a: &str, b: &str) -> usize {
 /// Whether a name is so close to another that it is probably that one. Names
 /// like `src2` and `qmakeFlags` (for `cmakeFlags`) are not.
 fn slip(name: &str, meant: &str) -> bool {
+    let sorted = |s: &str| {
+        let mut letters: Vec<_> = s.chars().collect();
+        letters.sort_unstable();
+        letters
+    };
     let digit = |s: &str| s.contains(|c: char| c.is_ascii_digit());
-    name.len() >= 3
+    // Among short names, only swapped letters: there are `tag` and `tags`.
+    (name.len() >= 5 || sorted(name) == sorted(meant))
         && name.chars().next() == meant.chars().next()
         && digit(name) == digit(meant)
         && distance(name, meant) == 1
@@ -244,6 +250,24 @@ impl<'a> Checker<'a> {
                 self.aliases.insert(name, Type::Any);
             }
         }
+        // Now that all names are known, `&` can be worked out.
+        for (i, span) in self.file.comments.iter().enumerate() {
+            let own = self.comments[i].aliases.iter().map(|(name, _, _)| name.clone()).collect::<Vec<_>>();
+            for name in own {
+                let t = self.settle(&self.aliases[&name].clone(), *span);
+                self.aliases.insert(name, t);
+            }
+            if let Some(t) = self.comments[i].ty.clone() {
+                self.comments[i].ty = Some(self.settle(&t, *span));
+            }
+        }
+    }
+
+    fn settle(&mut self, t: &Type, span: Span) -> Type {
+        t.settle(&self.aliases).unwrap_or_else(|t| {
+            self.error(span, "type.syntax", format!("`&` needs two sets, and {t} is not one"));
+            Type::Any
+        })
     }
 
     /// The type in a comment. `None` if it only names types.
@@ -268,8 +292,21 @@ impl<'a> Checker<'a> {
                 let body = self.infer(body, &env);
                 match (self.as_record(&base), self.as_record(&body)) {
                     (Some(base), Some(body)) => {
+                        let (mut base, mut body) = ((*base).clone(), (*body).clone());
+                        // Builders add attributes to sets such as `passthru`.
+                        for (name, f) in &mut body.fields {
+                            let Some(Field { ty: added @ Type::Record(_), .. }) = base.fields.get(name)
+                            else {
+                                continue;
+                            };
+                            if let (Some(added), Some(own)) = (self.as_record(added), self.as_record(&f.ty)) {
+                                let mut added = (*added).clone();
+                                added.fields.values_mut().for_each(|f| f.optional = false);
+                                let rest = own.rest.clone();
+                                f.ty = Type::record(Record { rest, ..self.merge(&added, &own) });
+                            }
+                        }
                         // What the body doesn't set may be missing.
-                        let mut base = (*base).clone();
                         base.fields.values_mut().for_each(|f| f.optional = true);
                         base.fields.insert("finalPackage".into(), Field::required(Type::Named("Drv".into())));
                         base.fields.insert("overrideAttrs".into(), Field::required(Type::Any));
@@ -563,6 +600,11 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 Type::Record(r) => r,
+                // What `callPackage` adds to functions.
+                Type::Fun(_) if name.starts_with("override") => {
+                    found.push(Type::Any);
+                    continue;
+                }
                 _ if may_miss => {
                     missing = true;
                     continue;

@@ -2,13 +2,15 @@
 //!
 //! ```text
 //! type     = union [ "->" type ]
-//! union    = atom { "|" atom }
+//! union    = both { "|" both }
+//! both     = atom { "&" atom }
 //! atom     = Name | "text" | "[" type "]" | "(" type ")" | "{" fields "}" | "Fix" atom
 //! fields   = [ field { "," field } ] [ "," "..." [ ":" type ] ]
 //! field    = name [ "?" ] ":" type
 //! ```
 //!
-//! A name that starts with a small letter is a type variable.
+//! A name that starts with a small letter is a type variable. `A & B` is the
+//! set type `A` with the attributes of `B`, as `a // b` would have.
 
 use crate::ast::Name;
 use crate::{Error, Span};
@@ -41,6 +43,8 @@ pub enum Type {
     Named(Name),
     /// `T`, or a function from the final `T` to `T`, as `mkDerivation` takes.
     Fix(Rc<Type>),
+    /// `A & B`. [`settle`](Type::settle) turns it into a record.
+    Both(Rc<(Type, Type)>),
     /// Of an expression that is only looked at when it is needed. The checker
     /// knows which.
     Lazy(usize),
@@ -130,7 +134,7 @@ impl Type {
         match self {
             Type::Var(_) => true,
             Type::List(t) | Type::Fix(t) => t.has_vars(),
-            Type::Fun(f) => f.0.has_vars() || f.1.has_vars(),
+            Type::Fun(f) | Type::Both(f) => f.0.has_vars() || f.1.has_vars(),
             Type::Union(parts) => parts.iter().any(Type::has_vars),
             Type::Record(r) => {
                 r.fields.values().any(|f| f.ty.has_vars()) || r.rest.as_ref().is_some_and(Type::has_vars)
@@ -149,6 +153,7 @@ impl Type {
             Type::List(t) => Type::list(t.replace(f)),
             Type::Fix(t) => Type::Fix(Rc::new(t.replace(f))),
             Type::Fun(t) => Type::fun(t.0.replace(f), t.1.replace(f)),
+            Type::Both(t) => Type::Both(Rc::new((t.0.replace(f), t.1.replace(f)))),
             Type::Union(parts) => Type::union(parts.iter().map(|t| t.replace(f))),
             Type::Record(r) => {
                 let field = |x: &Field| Field { ty: x.ty.replace(f), optional: x.optional };
@@ -159,6 +164,60 @@ impl Type {
             }
             t => t.clone(),
         }
+    }
+
+    fn has_both(&self) -> bool {
+        match self {
+            Type::Both(_) => true,
+            Type::List(t) | Type::Fix(t) => t.has_both(),
+            Type::Fun(f) => f.0.has_both() || f.1.has_both(),
+            Type::Union(parts) => parts.iter().any(Type::has_both),
+            Type::Record(r) => {
+                r.fields.values().any(|f| f.ty.has_both()) || r.rest.as_ref().is_some_and(Type::has_both)
+            }
+            _ => false,
+        }
+    }
+
+    /// Replaces each `A & B` by a record. `Err` has a type that isn't a set.
+    pub fn settle(&self, aliases: &BTreeMap<Name, Type>) -> Result<Type, Type> {
+        /// The record that a type stands for.
+        fn record(t: &Type, aliases: &BTreeMap<Name, Type>, depth: usize) -> Result<Record, Type> {
+            match t {
+                Type::Record(r) => Ok((**r).clone()),
+                Type::Named(n) if depth < 20 => {
+                    record(aliases.get(n).ok_or_else(|| t.clone())?, aliases, depth + 1)
+                }
+                Type::Both(t) if depth < 20 => {
+                    let (mut a, b) = (record(&t.0, aliases, depth + 1)?, record(&t.1, aliases, depth + 1)?);
+                    a.fields.extend(b.fields);
+                    a.rest = b.rest.or(a.rest);
+                    Ok(a)
+                }
+                t => Err(t.clone()),
+            }
+        }
+        if !self.has_both() {
+            return Ok(self.clone());
+        }
+        Ok(match self {
+            Type::Both(_) => Type::record(record(self, aliases, 0)?).settle(aliases)?,
+            Type::List(t) => Type::list(t.settle(aliases)?),
+            Type::Fix(t) => Type::Fix(Rc::new(t.settle(aliases)?)),
+            Type::Fun(t) => Type::fun(t.0.settle(aliases)?, t.1.settle(aliases)?),
+            Type::Union(parts) => {
+                Type::union(parts.iter().map(|t| t.settle(aliases)).collect::<Result<Vec<_>, _>>()?)
+            }
+            Type::Record(r) => {
+                let mut r = (**r).clone();
+                for f in r.fields.values_mut() {
+                    f.ty = f.ty.settle(aliases)?;
+                }
+                r.rest = r.rest.map(|t| t.settle(aliases)).transpose()?;
+                Type::record(r)
+            }
+            t => t.clone(),
+        })
     }
 }
 
@@ -189,6 +248,7 @@ impl fmt::Display for Type {
             }
             Type::Var(v) | Type::Named(v) => f.write_str(v),
             Type::Fix(t) => write!(f, "Fix {}", atom(t)),
+            Type::Both(t) => write!(f, "{} & {}", atom(&t.0), atom(&t.1)),
             Type::Lazy(_) => f.write_str("_"),
             Type::Record(r) => {
                 let field = |(n, x): (&Name, &Field)| {
@@ -351,11 +411,19 @@ impl<'a> Parser<'a> {
 
     fn union(&mut self) -> Result<Type, Error> {
         self.eat("|");
-        let mut parts = vec![self.atom()?];
+        let mut parts = vec![self.both()?];
         while self.eat("|") {
-            parts.push(self.atom()?);
+            parts.push(self.both()?);
         }
         Ok(if parts.len() == 1 { parts.remove(0) } else { Type::union(parts) })
+    }
+
+    fn both(&mut self) -> Result<Type, Error> {
+        let mut t = self.atom()?;
+        while self.eat("&") {
+            t = Type::Both(Rc::new((t, self.atom()?)));
+        }
+        Ok(t)
     }
 
     fn atom(&mut self) -> Result<Type, Error> {

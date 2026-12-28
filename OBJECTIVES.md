@@ -496,16 +496,17 @@ Open:
     - A file without types only gets errors for what is wrong whatever the
       values are. A file with types also gets those for what may be null or
       missing, and may use `with` only on `lib`.
-    - **False alarms:** all 22,721 `by-name` packages take 11 seconds, and 18
+    - `A & B` extends a set type, which is how the builders' arguments
+      (`buildGoModule`, `buildRustPackage`, …) are described.
+    - **False alarms:** all 22,721 `by-name` packages take 11 seconds, and 35
       get errors. Those looked at are mistakes in branches that nobody takes,
-      typos that Nix ignores (`cmakeFlag`, `buildInput`), or values that work
+      typos that Nix ignores (`cmakeFlag`, `subPackage`, `postFixUp`, and
+      `ldFlags` for `ldflags` in five packages), or values that work
       but have another type than the rest of nixpkgs uses.
-    - **What it catches:** of 3,000 mistakes planted in those packages, 2,261.
-      The rest are in arguments of builders without a type
-      (`buildGoModule`, `buildRustPackage`, …) and in names of packages'
-      attributes (`${zlib.dve}`).
-  - Open: types for the other builders; the attributes that each package has;
-    types across files (`import ./x.nix`); a language server.
+    - **What it catches:** of 3,000 mistakes planted in those packages, 2,678.
+      Most of the rest are in names of packages' attributes (`${zlib.dve}`).
+  - Open: the attributes that each package has; types for more builders; types
+    across files (`import ./x.nix`); a language server.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

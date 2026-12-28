@@ -213,6 +213,11 @@ fn what_types_say_about_themselves() {
     bad("#: Int Int\n1", &["type.syntax"]);
     bad("[ 1\n#: Int\n]", &["type.loose"]);
     bad("#: type A = Int\n#: type A = String\n#: A\n1", &["type.duplicate"]);
+    let both = "#: type A = { a : Int, b? : Int }\n#: A & { b : String }\n";
+    good(&format!("{both}{{ a = 1; b = \"\"; }}"));
+    bad(&format!("{both}{{ a = 1; }}"), &["type.missing", "'b' : String"]);
+    bad("#: { a : Int } & Int\n1", &["type.syntax", "Int is not one"]);
+    bad("#: type A = A & { }\n#: A\n1", &["type.syntax", "A & { } is not one"]);
     // Types that contain themselves.
     let tree = "#: type Tree = { value : Int, children : [Tree] }\n#: Tree\n";
     good(&format!("{tree}{{ value = 1; children = [ {{ value = 2; children = [ ]; }} ]; }}"));

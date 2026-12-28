@@ -74,6 +74,11 @@ fn fields(attrs: &BTreeMap<String, Shape>) -> BTreeMap<Name, Field> {
     attrs.iter().map(|(n, s)| (n.as_str().into(), Field::required(s.to_type()))).collect()
 }
 
+/// Of a type in `nixpkgs.types`, where `&` only uses types above it.
+fn settle(ty: &Type, aliases: &BTreeMap<Name, Type>) -> Type {
+    ty.settle(aliases).unwrap_or_else(|t| panic!("nixpkgs.types: {t} is not a set"))
+}
+
 /// Gives the attribute at `path` a type.
 fn set(record: &mut Record, path: &[&str], ty: Type) {
     let [name, rest @ ..] = path else { return };
@@ -96,7 +101,10 @@ impl Prelude {
         let c = parse_comment(ty, Span::new(0, ty.len())).map_err(|e| format!("{ty:?}: {}", e.message))?;
         match c.uses.iter().find(|(n, _)| !self.aliases.contains_key(n)) {
             Some((name, _)) => Err(format!("{ty:?}: there is no type {name}")),
-            None => c.ty.ok_or_else(|| format!("{ty:?} is not a type")),
+            None => {
+                let t = c.ty.ok_or_else(|| format!("{ty:?} is not a type"))?;
+                t.settle(&self.aliases).map_err(|t| format!("{ty:?}: {t} is not a set"))
+            }
         }
     }
 
@@ -128,11 +136,14 @@ impl Prelude {
                     .unwrap_or_else(|e| panic!("nixpkgs.types: {s}: {}", e.message))
             };
             if done.starts_with("type ") {
-                aliases.extend(parse(&done).aliases.into_iter().map(|(name, _, ty)| (name, ty)));
+                for (name, _, ty) in parse(&done).aliases {
+                    let ty = settle(&ty, &aliases);
+                    aliases.insert(name, ty);
+                }
                 continue;
             }
             let (path, ty) = done.split_once(" : ").expect("a name and a type");
-            let ty = parse(ty).ty.expect("a type");
+            let ty = settle(&parse(ty).ty.expect("a type"), &aliases);
             let path: Vec<_> = path.split('.').collect();
             let root = roots.get_mut(path[0]).expect("a known root");
             // Something that this nixpkgs doesn't have stays an error.
