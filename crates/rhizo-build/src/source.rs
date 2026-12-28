@@ -5,7 +5,6 @@
 //! from the network is trusted. Sources are kept, by their store path, in
 //! `~/.cache/rhizo/sources`.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write as _};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -14,13 +13,11 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rhizo_cache::{CacheError, Client, decompress, tar};
+use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use rhizo_core::{base64, flake_lock, nar};
 
 use crate::BuildError;
-
-/// The attributes of a flake reference, as in a lock file.
-pub type Attrs = BTreeMap<String, Json>;
 
 /// Where sources are kept: `~/.cache/rhizo/sources`.
 pub fn directory() -> Result<PathBuf, BuildError> {
@@ -49,7 +46,7 @@ impl Drop for Scratch {
 
 /// The source for `locked`, from `dir` or else from where it says.
 pub fn fetch(locked: &Attrs, dir: &Path) -> Result<PathBuf, BuildError> {
-    let name = || flake_lock::to_url(locked).unwrap_or_else(|| Json::Object(locked.clone()).dump());
+    let name = || flake_ref::to_url(locked).unwrap_or_else(|| Json::Object(locked.clone()).dump());
     let failed = |what: String| BuildError::Host(format!("{}: {what}", name()));
     let wanted = locked.get("narHash").and_then(Json::as_str);
     let digest = wanted.and_then(|h| base64::decode_lenient(h.strip_prefix("sha256-")?));
@@ -77,7 +74,7 @@ pub fn fetch(locked: &Attrs, dir: &Path) -> Result<PathBuf, BuildError> {
     }
     let scratch = Scratch::new(dir)?;
     let tree = scratch.0.join("source");
-    let path = |key: &str| need(key).map(|s| flake_lock::encode(s, ""));
+    let path = |key: &str| need(key).map(|s| flake_ref::encode(s, ""));
     let url = match need("type")? {
         "github" => match text("host") {
             None | Some("github.com") => {
@@ -105,7 +102,7 @@ pub fn fetch(locked: &Attrs, dir: &Path) -> Result<PathBuf, BuildError> {
         "sourcehut" => format!(
             "https://{}/{}/{}/archive/{}.tar.gz",
             text("host").unwrap_or("git.sr.ht"),
-            flake_lock::encode(need("owner")?, "~"),
+            flake_ref::encode(need("owner")?, "~"),
             path("repo")?,
             path("rev")?
         ),

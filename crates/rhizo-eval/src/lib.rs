@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use value::{Env, Frame, FxMap};
 
-pub use flake::{Attrs as Locked, Fetch, Source};
+pub use flake::{Fetch, Source};
 pub use value::{Attr, Attrs, Closure, Ctx, CtxElem, Str, Sym, Value};
 
 pub type R<T = Value> = Result<T, Box<Error>>;

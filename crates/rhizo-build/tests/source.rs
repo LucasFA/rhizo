@@ -5,7 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rhizo_build::source::{self, Attrs};
+use rhizo_build::source;
+use rhizo_core::flake_ref::Attrs;
 use rhizo_core::json::{self, Json};
 use rhizo_core::{flake_lock, nar};
 

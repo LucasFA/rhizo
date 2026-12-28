@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rhizo_core::flake_lock::{self, LockFile};
+use rhizo_core::flake_ref;
 use rhizo_core::json::Json;
 
 use crate::{Opts, json_str};
@@ -56,7 +57,7 @@ pub fn inputs(o: &Opts) -> Result<ExitCode, String> {
         let name = i.path.join("/");
         let node = i.node.as_deref().map(|n| &lock.nodes[n]);
         let locked = node.and_then(|n| n.locked.as_ref());
-        let url = locked.and_then(flake_lock::to_url);
+        let url = locked.and_then(flake_ref::to_url);
         let store = locked.and_then(flake_lock::store_path);
         let modified = locked.and_then(|l| l.get("lastModified")).and_then(Json::as_u64);
         if json {

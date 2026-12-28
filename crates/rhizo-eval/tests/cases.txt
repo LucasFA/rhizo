@@ -364,3 +364,10 @@ builtins.concatStringsSep "" [ ]
 builtins.fromJSON "{\"a\":1}"
 (derivation { name = "x"; system = "y"; builder = "z"; outputs = [ "dev" "out" ]; a = 1; b = true; c = null; d = [ 1 2 ]; e = ./data/text; args = [ "a" 1 ./data ]; }).drvPath
 let a = derivation { name = "a"; system = "y"; builder = "z"; outputs = [ "out" "dev" ]; }; in (derivation { name = "b"; system = "y"; builder = a; x = a.dev; }).drvPath
+builtins.parseFlakeRef "github:NixOS/nixpkgs/nixos-26.11?dir=x"
+builtins.parseFlakeRef "path:/a?lastModified=3"
+builtins.parseFlakeRef "./a"
+builtins.parseFlakeRef "a:b"
+builtins.flakeRefToString { type = "github"; owner = "a"; repo = "b"; ref = "c"; }
+builtins.flakeRefToString { type = "github"; }
+builtins.flakeRefToString (builtins.parseFlakeRef "git+https://x/y?dir=z&ref=a&submodules=1")

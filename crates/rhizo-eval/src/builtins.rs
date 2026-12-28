@@ -6,7 +6,9 @@ use crate::regex::Regex;
 use crate::store::{self, STORE_DIR, Source, context};
 use crate::value::{Attr, Attrs, Builtin, Ctx, CtxElem, FxMap, State, Str, Sym, Value};
 use crate::{Error, Eval, Options, Pos, R};
+use rhizo_core::flake_ref;
 use rhizo_core::hash::{self, Hasher};
+use rhizo_core::json::Json;
 use rhizo_core::store_path::StorePath;
 use rhizo_nix::ast::Op;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -160,7 +162,11 @@ static BUILTINS: &[Builtin] = &[
         let name = e.force_plain(&a[1])?;
         e.find_file(&a[0], &name)
     }),
-    b("__flakeRefToString", 1, unsupported),
+    b("__flakeRefToString", 1, |e, a, _| {
+        let attrs = e.fetch_attrs(&a[0])?;
+        let url = flake_ref::to_url(&attrs);
+        url.map(Value::str).ok_or_else(|| Error::new("not the attributes of a flake reference"))
+    }),
     b("__floor", 1, |e, a, _| round(e, &a[0], f64::floor)),
     b("__foldl'", 3, |e, a, pos| {
         let f = e.force_function(&a[0])?;
@@ -306,7 +312,13 @@ static BUILTINS: &[Builtin] = &[
         let (name, version) = dash.map_or((&*name, ""), |i| (&name[..i], &name[i + 1..]));
         Ok(Value::set([("name", Value::str(name)), ("version", Value::str(version))]))
     }),
-    b("__parseFlakeRef", 1, unsupported),
+    b("__parseFlakeRef", 1, |e, a, _| {
+        let url = e.force_plain(&a[0])?;
+        if flake_ref::is_relative(&url) {
+            return Err(Error::new(format!("flake reference {url:?} is not an absolute path")));
+        }
+        crate::convert::from_json(&Json::Object(flake_ref::parse(&url, true).map_err(Error::new)?))
+    }),
     b("__partition", 2, |e, a, pos| {
         let f = e.force_function(&a[0])?;
         let (mut right, mut wrong) = (Vec::new(), Vec::new());

@@ -220,7 +220,7 @@ fn names_split_like_parse_drv_name() {
 /// `builtins.flakeRefToString`.
 #[test]
 fn flake_ref_urls_match_nix() {
-    use rhizo_core::flake_lock::to_url;
+    use rhizo_core::flake_ref::to_url;
     use rhizo_core::json::{self, Json};
     if !have_nix() {
         return;
@@ -258,6 +258,96 @@ fn flake_ref_urls_match_nix() {
         let Json::Object(attrs) = case else { panic!() };
         assert_eq!(to_url(attrs).as_deref(), want.as_str(), "{}", case.dump());
     }
+}
+
+/// Flake references as attributes, compared with `builtins.parseFlakeRef`.
+#[test]
+fn flake_refs_parse_as_in_nix() {
+    if !have_nix() {
+        return;
+    }
+    let rev = "0e38b80e89954d74990f056730ca713b6d95cdd6";
+    let refs = [
+        "nixpkgs",
+        "nixpkgs/nixos-unstable",
+        "nixpkgs/a/b",
+        "my-flake_2/v1.0/REV",
+        "nixpkgs/REV",
+        "1nixpkgs",
+        "flake:nixpkgs",
+        "flake:nixpkgs/x/REV",
+        "flake:a/b/c",
+        "flake:",
+        "github:NixOS/nixpkgs",
+        "github:NixOS",
+        "github:NixOS/nixpkgs/nixos-26.11",
+        "github:o/r/feature/x",
+        "github:o/r/REV",
+        "github:o/r?ref=x&dir=a/b",
+        "github:o/r?rev=REV&host=gh.example",
+        "github:o/r/x?ref=y",
+        "github:o/r/x?rev=REV",
+        "github:o/r?foo=1",
+        "github:o/r/",
+        "github:o//r",
+        "github:o/r?dir=",
+        "github:o%20x/r",
+        "gitlab:o%2Fgroup/r",
+        "sourcehut:~o/r",
+        "git+https://x/y",
+        "git+https://x/y.git?ref=main&rev=REV&dir=sub",
+        "git+ssh://git@x/y?shallow=1&submodules=0",
+        "git+file:///a/b?z=1&a=%20",
+        "git://x/y",
+        "git+https://x/y?lfs=1&allRefs=1&exportIgnore=1",
+        "path:/a/b",
+        "path:./sub",
+        "path:///a",
+        "path:/a%20b?lastModified=3&revCount=2&rev=REV",
+        "path:/a?x=1",
+        "path:..",
+        "path:/a?lastModified=x",
+        "https://x/y.tar.gz",
+        "https://x/y",
+        "https://x/y?a=b&dir=s&rev=REV",
+        "tarball+https://x/y",
+        "tarball+file:///x",
+        "file+https://x/y.zip",
+        "file:///x/y.tar.xz",
+        "http://x/y.zip",
+        "https://x/y?narHash=sha256-47DEQpj8HBSa%2B/TImW%2B5JCeuQeRkm5NMpJWZG3hSuFU%3D&lastModified=4&revCount=5",
+        "https://x/y?name=z&unpack=1&q=1",
+        "ftp://x/y",
+        "nope+https://x/y",
+        "",
+        "a b",
+        "./a",
+        "/a/b",
+        "x.y",
+    ];
+    // What Nix refuses cannot be caught, so each is asked for on its own.
+    let nix = |r: &&str| {
+        let expr = format!("builtins.parseFlakeRef \"{}\"", r.replace("REV", rev));
+        let out = Command::new("nix").args(["eval", "--impure", "--json", "--expr", &expr]).output().unwrap();
+        out.status.success().then(|| String::from_utf8(out.stdout).unwrap())
+    };
+    let theirs: Vec<Option<String>> = std::thread::scope(|s| {
+        let ask = |part| s.spawn(move || Vec::from_iter(<[&str]>::iter(part).map(nix)));
+        let parts: Vec<_> = refs.chunks(10).map(ask).collect();
+        parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    let mut bad = Vec::new();
+    for (r, theirs) in refs.iter().zip(theirs) {
+        let theirs = theirs.map(|t| rhizo_core::json::parse(&t).unwrap().dump());
+        let url = r.replace("REV", rev);
+        let ours = rhizo_core::flake_ref::parse(&url, true).ok();
+        let ours = ours.filter(|_| !rhizo_core::flake_ref::is_relative(&url));
+        let ours = ours.map(|attrs| rhizo_core::json::Json::Object(attrs).dump());
+        if ours != theirs {
+            bad.push(format!("{r}\n  rhizo: {ours:?}\n  nix:   {theirs:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// A flake with `follows` (direct, nested, and through another input) and a

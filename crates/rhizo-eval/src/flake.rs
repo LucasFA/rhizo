@@ -3,16 +3,14 @@
 //! [`Fetch`]; where it would be in the store follows from its NAR hash.
 
 use crate::store::context;
-use crate::value::{CtxElem, Value};
+use crate::value::{Attr, CtxElem, Sym, Value};
 use crate::{Error, Eval, Pos, R};
-use rhizo_core::flake_lock::{self, LockFile};
+use rhizo_core::flake_lock::{self, InputRef, LockFile};
+use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// The attributes of a flake reference, as in a lock file.
-pub type Attrs = BTreeMap<String, Json>;
 
 /// Gives the directory (or file) that a locked reference means, having
 /// checked its NAR hash.
@@ -36,6 +34,8 @@ impl Eval {
         let lock = lock.unwrap_or(r#"{ "nodes": { "root": { } }, "root": "root", "version": 7 }"#);
         let lock = LockFile::parse(lock).map_err(lock_error)?;
         self.add_origin(&source.store_path, &source.path);
+        let file = if dir.is_empty() { "flake.nix" } else { &format!("{dir}/flake.nix") };
+        self.check_lock(&format!("{}/{file}", source.store_path), &lock)?;
         let nodes = self.nodes(&lock)?;
         let call = self.eval_own(include_str!("call-flake.nix"))?;
         let args = Value::set([
@@ -46,6 +46,102 @@ impl Eval {
             ("fetch", Value::Builtin(&crate::builtins::FETCH_TREE)),
         ]);
         self.call(call, &[args], Pos::NONE)
+    }
+
+    /// Whether the lock file is for the inputs that `flake.nix` has. Nix
+    /// would lock those that are new or have changed.
+    fn check_lock(&self, file: &str, lock: &LockFile) -> R<()> {
+        let flake = self.import(file)?;
+        let flake = self.force_attrs(&flake, Pos::NONE)?;
+        let get = |name: &str| flake.get(Sym::new(name)).map(|v| self.force(v)).transpose();
+        let inputs = get("inputs")?.map(|v| self.force_attrs(&v, Pos::NONE)).transpose()?;
+        let mut declared = BTreeMap::new();
+        for a in inputs.iter().flat_map(|set| set.iter()) {
+            declared.insert(a.name.name(), Some(&a.value));
+        }
+        // Without a declaration, an argument is a name of the registry.
+        if let Some(Value::Lambda(f)) = get("outputs")? {
+            let formals = f.code.formals.iter().flat_map(|formals| &formals.list);
+            for name in formals.map(|(name, ..)| name.name()).filter(|name| *name != "self") {
+                declared.entry(name).or_default();
+            }
+        }
+        let root = &lock.nodes[&lock.root].inputs;
+        if let Some(name) = root.keys().find(|name| !declared.contains_key(&***name)) {
+            return Err(stale(&format!("input '{name}' is not in flake.nix")));
+        }
+        for (name, v) in declared {
+            let Some(locked) = root.get(name) else {
+                return Err(stale(&format!("input '{name}' is not in flake.lock")));
+            };
+            self.check_input(lock, name, v, locked, true)?;
+        }
+        Ok(())
+    }
+
+    /// For inputs of inputs, only what is said about them has to agree.
+    fn check_input(
+        &self,
+        lock: &LockFile,
+        name: &str,
+        v: Option<&Value>,
+        locked: &InputRef,
+        top: bool,
+    ) -> R<()> {
+        let (mut attrs, mut follows, mut is_flake, mut inputs) = (Vec::new(), None, true, None);
+        for a in v.map(|v| self.force_attrs(v, Pos::NONE)).transpose()?.iter().flat_map(|set| set.iter()) {
+            match a.name.name() {
+                "follows" => follows = Some(self.force_plain(&a.value)?),
+                "flake" => is_flake = self.force_bool(&a.value)?,
+                "inputs" => inputs = Some(self.force_attrs(&a.value, Pos::NONE)?),
+                // A path in the flake; what it is relative to is not known here.
+                "url" if matches!(self.force(&a.value)?, Value::Path(_)) => return Ok(()),
+                _ => attrs.push(Attr { name: a.name, pos: a.pos, value: a.value.clone() }),
+            }
+        }
+        let node = match locked {
+            InputRef::Node(node) => lock.nodes.get(node),
+            InputRef::Follows(_) => None,
+        };
+        let (wanted, found) = if let Some(follows) = follows {
+            let path = |s: &str| s.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("/");
+            let found = match locked {
+                InputRef::Follows(path) => format!("follows '{}'", path.join("/")),
+                InputRef::Node(_) => "does not follow anything".to_owned(),
+            };
+            (format!("follows '{}'", path(&follows)), found)
+        } else if attrs.is_empty() && !top {
+            (String::new(), String::new())
+        } else {
+            let attrs = Value::attrs(attrs);
+            let mut attrs = self.fetch_attrs(&attrs)?;
+            if attrs.is_empty() {
+                attrs = Attrs::from(
+                    [("type", "indirect"), ("id", name)].map(|(k, v)| (k.into(), Json::String(v.into()))),
+                );
+            } else if !attrs.contains_key("type") {
+                let url = attrs.get("url").and_then(Json::as_str).unwrap_or_default();
+                attrs = flake_ref::parse(url, is_flake).map_err(Error::new)?;
+            }
+            let show = |attrs: &Attrs| {
+                flake_ref::to_url(attrs).unwrap_or_else(|| Json::Object(attrs.clone()).dump())
+            };
+            let original = node.and_then(|node| node.original.as_ref());
+            (
+                format!("is {}", show(&attrs)),
+                original.map_or("follows another".into(), |o| format!("is {}", show(o))),
+            )
+        };
+        if wanted != found {
+            return Err(stale(&format!("input '{name}' {wanted}, but in flake.lock it {found}")));
+        }
+        for a in inputs.iter().flat_map(|set| set.iter()) {
+            let input = a.name.name();
+            if let Some(locked) = node.and_then(|node| node.inputs.get(input)) {
+                self.check_input(lock, &format!("{name}/{input}"), Some(&a.value), locked, false)?;
+            }
+        }
+        Ok(())
     }
 
     fn nodes(&self, lock: &LockFile) -> R {
@@ -70,8 +166,8 @@ impl Eval {
         crate::convert::from_json(&Json::Object(nodes))
     }
 
-    /// `builtins.fetchTree`
-    pub fn fetch_tree(&self, v: &Value) -> R {
+    /// The attributes of a flake reference that a program gives.
+    pub fn fetch_attrs(&self, v: &Value) -> R<Attrs> {
         let set = self.force_attrs(v, Pos::NONE)?;
         let mut attrs = Attrs::new();
         for a in set.iter() {
@@ -83,6 +179,12 @@ impl Eval {
             };
             attrs.insert(a.name.name().to_owned(), v);
         }
+        Ok(attrs)
+    }
+
+    /// `builtins.fetchTree`
+    pub fn fetch_tree(&self, v: &Value) -> R {
+        let attrs = self.fetch_attrs(v)?;
         let store_path = flake_lock::store_path(&attrs);
         // Those that the fetcher would have to find out.
         let (Some(store_path), true) = (store_path, attrs.contains_key("lastModified")) else {
@@ -93,7 +195,7 @@ impl Eval {
             self.add_origin(&store_path, Path::new(&store_path));
         } else if !self.has_origin(&store_path) {
             let Some(fetch) = &self.options.fetch else {
-                let url = flake_lock::to_url(&attrs).unwrap_or_else(|| Json::Object(attrs).dump());
+                let url = flake_ref::to_url(&attrs).unwrap_or_else(|| Json::Object(attrs).dump());
                 return Err(Error::unsupported(format!("to fetch {url}")));
             };
             let path = fetch(&attrs).map_err(|e| Error::with_code("eval.fetch", e))?;
@@ -101,6 +203,11 @@ impl Eval {
         }
         Ok(info(&store_path, &attrs))
     }
+}
+
+fn stale(what: &str) -> Box<Error> {
+    let message = format!("{what}; `nix flake lock` updates it");
+    Error::with_code("eval.flake-lock", message)
 }
 
 fn lock_error(e: flake_lock::LockError) -> Box<Error> {
