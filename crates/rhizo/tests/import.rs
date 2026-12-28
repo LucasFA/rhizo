@@ -66,8 +66,8 @@ fn imports_are_built() {
     let dir = TempDir(dir.canonicalize().unwrap());
     let system = Command::new("nix").args(["config", "show", "system"]).output().unwrap().stdout;
     let system = String::from_utf8(system).unwrap().trim().to_owned();
-    // Something unique, so that no store has it.
-    let id = format!("rhizo-import-{}", std::process::id());
+    // Something unique, so that no store has it. Process IDs come round again.
+    let id = format!("rhizo-import-{}", std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos());
     let flake = FLAKE.replace("ID", &id).replace("SYSTEM", &system);
     fs::write(dir.0.join("flake/flake.nix"), flake).unwrap();
     fs::write(dir.0.join("flake/files/one.nix"), format!("{{ n }}: [ n \"{id}\" ]\n")).unwrap();

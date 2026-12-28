@@ -34,8 +34,8 @@ fn sources_and_derivations_come_from_the_evaluation() {
     let dir = TempDir(dir.canonicalize().unwrap());
     let system = Command::new("nix").args(["config", "show", "system"]).output().unwrap().stdout;
     let system = String::from_utf8(system).unwrap().trim().to_owned();
-    // Something unique, so that no store has it.
-    let id = std::process::id();
+    // Something unique, so that no store has it. Process IDs come round again.
+    let id = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
     let flake = r#"{ outputs = { self }: let
         drv = name: script: extra: derivation ({
           name = "ID-${name}"; system = "SYSTEM"; builder = "/bin/sh"; args = [ "-c" script ];
