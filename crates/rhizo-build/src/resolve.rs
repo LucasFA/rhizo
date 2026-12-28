@@ -14,7 +14,7 @@ use rhizo_core::json::{self, Json};
 use rhizo_core::{hash, nixbase32};
 pub use rhizo_eval::Registries;
 
-use crate::{BuildError, source};
+use crate::{BuildError, git, source};
 
 const REGISTRY: &str = "https://channels.nixos.org/flake-registry.json";
 const FRESH: Duration = Duration::from_secs(3600);
@@ -186,7 +186,7 @@ fn remote_ref(url: &str, name: Option<&str>) -> Result<(String, String), BuildEr
     let patterns: Vec<String> = names.iter().cloned().chain(peeled).collect();
     let mut args = vec!["ls-remote", "--symref", "--end-of-options", url];
     args.extend(patterns.iter().map(String::as_str));
-    let out = source::git(&args, Path::new("/"))?;
+    let out = git::git(&args, Path::new("/"))?;
     let out = String::from_utf8_lossy(&out);
     let lines: Vec<(&str, &str)> = out.lines().filter_map(|l| l.split_once('\t')).collect();
     let get = |name: &str| lines.iter().find(|(v, n)| *n == name && !v.starts_with("ref: ")).map(|(v, _)| *v);

@@ -16,7 +16,7 @@ use rhizo_eval::{Change, Error, Eval, Options, Relocked, Resolved, Source, Sourc
 use crate::host::{self, Target};
 use crate::index::parse_attr;
 use crate::resolve::{self, Registries};
-use crate::{BuildError, source};
+use crate::{BuildError, git, source};
 
 const STORE_DIR: &str = "/nix/store/";
 
@@ -294,7 +294,7 @@ pub fn write_lock(reference: &str, update: &Update, dry_run: bool) -> Result<Loc
         std::fs::rename(&new, &file)?;
         // Nix, and `source::find`, only see files that Git knows of.
         if before.is_none() && here.ancestors().any(|dir| dir.join(".git").exists()) {
-            source::git(&["add", "--intent-to-add", "--force", "--", "flake.lock"], here)?;
+            git::git(&["add", "--intent-to-add", "--force", "--", "flake.lock"], here)?;
         }
     }
     Ok(Locking { file, changed, changes: relocked.changes, warnings: relocked.warnings })

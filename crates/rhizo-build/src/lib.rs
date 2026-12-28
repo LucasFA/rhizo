@@ -7,6 +7,7 @@
 pub mod add;
 pub mod attrs_sh;
 mod export_graph;
+mod git;
 pub mod host;
 pub mod import;
 pub mod index;
