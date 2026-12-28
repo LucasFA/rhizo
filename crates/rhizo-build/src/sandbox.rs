@@ -282,7 +282,8 @@ fn run_builder(
     let log_dir = store.var_dir().join("logs");
     fs::create_dir_all(&log_dir)?;
     let log_path = log_dir.join(format!("{}.log", job.drv_path.base_name()));
-    let status = {
+    let mut tries = 0;
+    let status = loop {
         let mut cmd = Command::new(&sb.bwrap);
         cmd.args(bwrap_args(job, sb, store, top, fixed));
         for (k, v) in &env {
@@ -309,7 +310,12 @@ fn run_builder(
             }
         });
         job.builders.remove(child.id());
-        child.wait()?
+        let status = child.wait()?;
+        tries += 1;
+        if status.success() || tries == 5 || !is_busy(&log_path) {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(20 << tries));
     };
     if !status.success() {
         let log = fs::read_to_string(&log_path).unwrap_or_default();
@@ -323,6 +329,16 @@ fn run_builder(
         });
     }
     Ok(())
+}
+
+/// Whether the builder didn't start because its file is still open for
+/// writing. After a download that happens for a moment, if another thread
+/// starts a program meanwhile: until that runs, it has our open files too.
+fn is_busy(log: &Path) -> bool {
+    let log = fs::read_to_string(log).unwrap_or_default();
+    log.starts_with("bwrap: execvp ")
+        && log.trim_end().ends_with(": Text file busy")
+        && log.lines().count() == 1
 }
 
 /// The builder that `<nix/fetchurl.nix>` uses: downloads `url` into `out`,

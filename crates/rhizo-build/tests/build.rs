@@ -492,6 +492,36 @@ fn independent_builds_overlap() {
     assert_eq!(fs::read_to_string(store.real_path(root)).unwrap(), "1\n2\n3\n");
 }
 
+/// Another program can still have the shell open that was just downloaded.
+#[test]
+fn a_busy_shell_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(sb) = sandbox() else { return };
+    let t = TempDir::new("busy");
+    let store = StoreRoot::new(t.0.join("root"));
+    let drv = |name: &str| {
+        let expr = format!(
+            r#"derivation {{
+              name = "rhizo-test-busy-{name}"; system = builtins.currentSystem; builder = "/bin/sh";
+              args = [ "-c" "echo > $out" ];
+            }}"#
+        );
+        instantiate(&t.0, name, &expr)
+    };
+    realise(&store, &sb, &empty_cache(), &drv("first")).unwrap();
+    let (path, file) = sb.shell.clone().unwrap();
+    let shell = store.real_path(&path).join(file);
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let open = std::fs::OpenOptions::new().append(true).open(&shell).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(open);
+        });
+        realise(&store, &sb, &empty_cache(), &drv("second")).unwrap();
+    });
+}
+
 #[test]
 fn failing_builder_reports_its_log() {
     let Some(sb) = sandbox() else { return };
