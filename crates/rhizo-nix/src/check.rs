@@ -385,6 +385,16 @@ impl<'a> Checker<'a> {
         relative.then_some(self.path?.parent()?.join(path))
     }
 
+    /// Whether there are files whose names start with this path, as `./fix-`
+    /// in `./fix- + v`.
+    fn starts_a_name(&self, path: &str) -> bool {
+        let Some(path) = self.find(path) else { return false };
+        let (Some(dir), Some(start)) = (path.parent(), path.file_name()) else { return false };
+        let start = start.as_encoded_bytes();
+        let mut files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        files.any(|f| f.file_name().as_encoded_bytes().starts_with(start))
+    }
+
     /// The type of an imported file.
     fn import(&mut self, path: &str, span: Span) -> Type {
         let Some(path) = self.find(path) else { return Type::Any };
@@ -1293,7 +1303,11 @@ impl<'a> Checker<'a> {
                 if types == [Type::Int, Type::Int] { Type::Int } else { Type::Any }
             }
             Op::Add => {
-                let (ta, tb) = (self.infer(a, env), self.infer(b, env));
+                let ta = match &a.kind {
+                    Kind::Path(p) if self.starts_a_name(p) => Type::Path,
+                    _ => self.infer(a, env),
+                };
+                let tb = self.infer(b, env);
                 let number = |t: &Type| matches!(t, Type::Int | Type::Float);
                 match (&ta, &tb) {
                     (Type::Any, _) => Type::Any,

@@ -432,6 +432,8 @@ fn paths_and_call_package() {
     assert_eq!(as_package("{ lib, zlib }@args: import ./p.nix (args // { extra = 1; })"), [""; 0]);
     assert_eq!(check("[ ./p.nix ../. (if builtins.pathExists ./q then ./q else 1) ]"), [""; 0]);
     assert_eq!(check("[ ./q ]"), ["type.no-file: ./q: there is no ./q"]);
+    assert_eq!(check("x: [ (./p + \".nix\") (./p. + x + \"\") ]"), [""; 0], "the start of a name");
+    assert_eq!(check("x: ./q + x"), ["type.no-file: ./q: there is no ./q"]);
     let with = |args: &str| {
         format!("#: {{ pkgs : Nixpkgs }} -> Any\n{{ pkgs }}: (pkgs.callPackage ./p.nix {{ {args} }})")
     };
