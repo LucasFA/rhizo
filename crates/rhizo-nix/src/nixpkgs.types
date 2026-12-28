@@ -128,6 +128,18 @@ type SymlinkJoinArgs = {
     postBuild? : String, buildInputs? : [DrvInput], nativeBuildInputs? : [DrvInput],
     preferLocalBuild? : Bool, allowSubstitutes? : Bool, meta? : { ... }, passthru? : { ... }, ... }
 
+# The checker treats these two specially: it looks at the file.
+type Import = Any -> Any
+type CallPackage = Any -> { ... } -> Any
+# flake.nix. `FlakeInputs` only has what `outputs` asks for.
+type FlakeLib = Lib & { nixosSystem : Any, nixos : Any, ... }
+type NixpkgsFlake = {
+    legacyPackages : { ... : Nixpkgs }, lib : FlakeLib, nixosModules : { ... }, outPath : String,
+    rev? : String, shortRev? : String, lastModifiedDate? : String, ... }
+type FlakeInputs = { self : { ... }, nixpkgs : NixpkgsFlake, ... }
+type Flake = {
+    description? : String, inputs? : { ... }, nixConfig? : { ... }, outputs : FlakeInputs -> { ... } }
+
 # Builtins
 
 builtins.abort : (String | Path | Drv) -> Never
@@ -189,7 +201,7 @@ builtins.hasContext : String -> Bool
 builtins.hashFile : String -> (Path | String) -> String
 builtins.hashString : String -> String -> String
 builtins.head : [a] -> a
-builtins.import : Any -> Any
+builtins.import : Import
 builtins.importNative : Any
 builtins.intersectAttrs : { ... } -> { ... : a } -> { ... : a }
 builtins.isAttrs : Any -> Bool
@@ -325,6 +337,7 @@ stdenv.shell : String
 stdenv.isLinux : Bool
 stdenv.isDarwin : Bool
 pkgs.stdenvNoCC : Stdenv
+pkgs.callPackage : CallPackage
 pkgs.fetchurl : Fix FetchurlArgs -> DrvFetched
 pkgs.fetchFromGitHub : Fix FetchForgeArgs -> DrvFetched
 pkgs.clangStdenv : Stdenv

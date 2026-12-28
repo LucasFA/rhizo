@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -9,7 +10,7 @@ use rhizo_build::BuildError;
 use rhizo_build::host::{self, Eval};
 use rhizo_build::index;
 use rhizo_core::json::{self, Json};
-use rhizo_nix::{Names, Prelude, Shape, position};
+use rhizo_nix::{Names, Prelude, Session, Shape, position};
 
 use crate::query::fail;
 use crate::{Opts, USAGE, json_str};
@@ -105,17 +106,31 @@ fn shorten(mut v: Json) -> Json {
     v
 }
 
+/// The type that a file should have, going by its name, if it doesn't say.
+fn usual(file: &str, parsed: &rhizo_nix::File) -> Option<&'static str> {
+    if matches!(parsed.root.kind, rhizo_nix::ast::Kind::Typed(..)) {
+        return None;
+    }
+    match Path::new(file).file_name()?.to_str()? {
+        "flake.nix" => Some("Flake"),
+        "package.nix" => Some("Package"),
+        _ => None,
+    }
+}
+
 /// What is printed for one file, and how many errors it has.
 fn check_file(
     file: &str,
-    prelude: &Prelude,
+    session: &Session,
     expected: Option<&str>,
     json: bool,
 ) -> Result<(String, usize), String> {
     let src = fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let src = String::from_utf8(src).map_err(|_| format!("{file}: not UTF-8"))?;
     let found = match rhizo_nix::parse(&src) {
-        Ok(parsed) => rhizo_nix::check(&parsed, &src, prelude, expected)?,
+        Ok(parsed) => {
+            session.check(&parsed, &src, Some(Path::new(file)), expected.or_else(|| usual(file, &parsed)))?
+        }
         Err(e) => vec![rhizo_nix::Diagnostic {
             start: e.span.start,
             end: e.span.end,
@@ -161,10 +176,10 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     };
     let next = AtomicUsize::new(0);
     let work = || {
-        let prelude = Prelude::new(Some(&names));
+        let session = Session::new(Prelude::new(Some(&names)));
         let mut done = Vec::new();
         while let Some(file) = o.args.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.push((*file, check_file(file, &prelude, expected, json)));
+            done.push((*file, check_file(file, &session, expected, json)));
         }
         done
     };

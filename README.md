@@ -125,8 +125,27 @@ tool.nix:12:3: attribute 'dpes' is not expected; did you mean 'deps'? [type.unex
 1 files, 2 errors
 ```
 
+A `#:` comment stands above the binding, argument or expression it describes:
+
+| Type | Meaning |
+|------|---------|
+| `String`, `Path`, `Int`, `Float`, `Bool`, `Null`, `Any` | |
+| `"a" \| "b"` | one of these |
+| `[T]`, `T -> U` | a list, a function |
+| `{ a : T, b? : U }` | a set with `a`, perhaps `b`, and nothing else |
+| `{ a : T, ... }`, `{ ... : T }` | with other attributes, and those of type `T` |
+| `A & { b : U }` | the set type `A` with `b` added or replaced |
+| `a -> [a]` | small letters: any type, but the same one each time |
+| `Fix T` | a `T`, or a function `finalAttrs: T` |
+| `Drv`, `Nixpkgs`, `Lib`, `Stdenv` | a derivation, and the sets of nixpkgs |
+
+`#: type System = "x86_64-linux" | "aarch64-linux"` names a type, and
+`#: import System from ./types.nix` takes it from another file. Values that are
+imported with `import` or `callPackage` keep their types.
+
 Files without types are checked too, for names and for what is wrong whatever
-the values are. `--as=Package` checks a file as `callPackage` would call it.
+the values are. A `package.nix` is checked as `callPackage` would call it, and a
+`flake.nix` as a flake; `--as=Package` does so for other files.
 
 `rhizo flake inputs` reads a `flake.lock` (no evaluation, no fetching),
 resolves `follows`, and flags sources locked at more than one version:

@@ -5,9 +5,11 @@
 use crate::ast::*;
 use crate::parse::File;
 use crate::prelude::Prelude;
-use crate::types::{Comment, Field, PRIMITIVES, Record, Type, parse_comment};
+use crate::types::{Comment, Field, Import, PRIMITIVES, Record, Type, parse_comment};
 use crate::{Error, Span};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// Something wrong in a file.
@@ -80,11 +82,32 @@ enum Lazy<'a> {
     Done(Type),
 }
 
-pub struct Checker<'a> {
+/// Checks files that can import each other.
+pub struct Session {
+    prelude: Prelude,
+    /// `None` while a file is looked at.
+    modules: RefCell<BTreeMap<PathBuf, Option<Rc<Exports>>>>,
+}
+
+/// What a file gives to files that import it.
+#[derive(Default)]
+struct Exports {
+    ty: Option<Type>,
+    /// The types it names, by the name that they have everywhere.
+    names: BTreeMap<Name, Name>,
+    /// Those types, and those that they use.
+    aliases: BTreeMap<Name, Type>,
+}
+
+struct Checker<'a> {
     file: &'a File,
+    session: &'a Session,
     prelude: &'a Prelude,
+    path: Option<&'a Path>,
     /// Of packages that were looked at.
     packages: BTreeMap<Name, Type>,
+    /// The types this file can use, and how they are called in `aliases`.
+    names: BTreeMap<Name, Name>,
     aliases: BTreeMap<Name, Type>,
     comments: Vec<Comment>,
     lazies: Vec<Lazy<'a>>,
@@ -94,39 +117,93 @@ pub struct Checker<'a> {
     typed: bool,
 }
 
-/// Checks a file. `expected` is the type it should have, if it isn't enough
-/// that it is right by itself. An error is about `expected`.
-pub fn check(
-    file: &File,
-    src: &str,
-    prelude: &Prelude,
-    expected: Option<&str>,
-) -> Result<Vec<Diagnostic>, String> {
-    let expected = expected.map(|t| prelude.parse(t)).transpose()?;
-    let mut c = Checker {
-        file,
-        prelude,
-        packages: BTreeMap::new(),
-        aliases: prelude.aliases.clone(),
-        comments: Vec::new(),
-        lazies: Vec::new(),
-        out: BTreeSet::new(),
-        typed: !file.comments.is_empty(),
-    };
-    c.read_comments(src);
-    let env = Env::default().with(ScopeKind::Vars(prelude.globals.clone()));
-    match expected {
-        Some(t) => c.check(&file.root, &t, &env),
-        None => drop(c.infer(&file.root, &env)),
+impl Session {
+    pub fn new(prelude: Prelude) -> Session {
+        Session { prelude, modules: RefCell::default() }
     }
-    let mut i = 0;
-    while i < c.lazies.len() {
-        if matches!(c.lazies[i], Lazy::Todo(_, true)) {
-            c.force(i);
+
+    /// Checks a file. `path` is where it is, to find others from it.
+    /// `expected` is the type it should have, if it isn't enough that it is
+    /// right by itself. An error is about `expected`.
+    pub fn check(
+        &self,
+        file: &File,
+        src: &str,
+        path: Option<&Path>,
+        expected: Option<&str>,
+    ) -> Result<Vec<Diagnostic>, String> {
+        let expected = expected.map(|t| self.prelude.parse(t)).transpose()?;
+        let mut c = self.checker(file, src, path);
+        let env = c.globals();
+        match expected {
+            Some(t) => c.check(&file.root, &t, &env),
+            None => drop(c.infer(&file.root, &env)),
         }
-        i += 1;
+        let mut i = 0;
+        while i < c.lazies.len() {
+            if matches!(c.lazies[i], Lazy::Todo(_, true)) {
+                c.force(i);
+            }
+            i += 1;
+        }
+        Ok(c.out.into_iter().collect())
     }
-    Ok(c.out.into_iter().collect())
+
+    fn checker<'a>(&'a self, file: &'a File, src: &str, path: Option<&'a Path>) -> Checker<'a> {
+        let mut c = Checker {
+            file,
+            session: self,
+            prelude: &self.prelude,
+            path,
+            packages: BTreeMap::new(),
+            names: self.prelude.aliases.keys().map(|n| (n.clone(), n.clone())).collect(),
+            aliases: self.prelude.aliases.clone(),
+            comments: Vec::new(),
+            lazies: Vec::new(),
+            out: BTreeSet::new(),
+            typed: !file.comments.is_empty(),
+        };
+        c.read_comments(src);
+        c
+    }
+
+    /// Looks at a file that another one imports. Errors in it are not
+    /// reported, since they are its own.
+    fn module(&self, path: &Path) -> Result<Rc<Exports>, String> {
+        let shown = path.display();
+        let mut path = path.canonicalize().map_err(|_| format!("there is no {shown}"))?;
+        if path.is_dir() {
+            path.push("default.nix");
+        }
+        if let Some(known) = self.modules.borrow().get(&path) {
+            // A file that imports itself has some type, but which?
+            return Ok(known.clone().unwrap_or_default());
+        }
+        let src = std::fs::read_to_string(&path).map_err(|e| format!("{shown}: {e}"))?;
+        let file = crate::parse(&src).map_err(|e| {
+            let (line, column) = crate::position(&src, e.span.start);
+            format!("{shown}:{line}:{column}: {}", e.message)
+        })?;
+        self.modules.borrow_mut().insert(path.clone(), None);
+        let exports = {
+            let mut c = self.checker(&file, &src, Some(&path));
+            let declared = match &file.root.kind {
+                Kind::Typed(i, _) => c.annotation(Some(*i)),
+                _ => None,
+            };
+            let ty = declared.unwrap_or_else(|| {
+                let env = c.globals();
+                let t = c.infer(&file.root, &env);
+                c.freeze(&t, 8)
+            });
+            let known = &self.prelude.aliases;
+            c.names.retain(|n, _| !known.contains_key(n));
+            c.aliases.retain(|n, _| !known.contains_key(n));
+            Rc::new(Exports { ty: Some(ty), names: c.names, aliases: c.aliases })
+        };
+        self.modules.borrow_mut().insert(path, Some(exports.clone()));
+        Ok(exports)
+    }
 }
 
 /// `x` or `x.a.b`, with its first name.
@@ -226,6 +303,55 @@ impl<'a> Checker<'a> {
         self.out.insert(Diagnostic { start: span.start, end: span.end, code, message: message.into() });
     }
 
+    fn globals(&self) -> Env {
+        Env::default().with(ScopeKind::Vars(self.prelude.globals.clone()))
+    }
+
+    /// Where a path in this file leads, if it is known where this file is.
+    fn find(&self, path: &str) -> Option<PathBuf> {
+        let relative = path.starts_with("./") || path.starts_with("../");
+        relative.then_some(self.path?.parent()?.join(path))
+    }
+
+    /// The type of an imported file.
+    fn import(&mut self, path: &str, span: Span) -> Type {
+        let Some(path) = self.find(path) else { return Type::Any };
+        match self.session.module(&path) {
+            Ok(m) => {
+                self.aliases.extend(m.aliases.iter().map(|(n, t)| (n.clone(), t.clone())));
+                m.ty.clone().unwrap_or(Type::Any)
+            }
+            Err(message) => {
+                self.error(span, "type.import", message);
+                Type::Any
+            }
+        }
+    }
+
+    /// A type that doesn't need this checker. What is deeper than `depth` or
+    /// contains itself becomes `Any`.
+    fn freeze(&mut self, t: &Type, depth: usize) -> Type {
+        let t = self.resolve(t);
+        if depth == 0 {
+            return Type::Any;
+        }
+        match &t {
+            Type::List(t) => Type::list(self.freeze(t, depth - 1)),
+            Type::Fix(t) => Type::Fix(Rc::new(self.freeze(t, depth - 1))),
+            Type::Fun(f) => Type::fun(self.freeze(&f.0, depth - 1), self.freeze(&f.1, depth - 1)),
+            Type::Union(parts) => {
+                Type::union(parts.iter().map(|t| self.freeze(t, depth - 1)).collect::<Vec<_>>())
+            }
+            Type::Record(r) => {
+                let mut r = (**r).clone();
+                r.fields.values_mut().for_each(|f| f.ty = self.freeze(&f.ty, depth - 1));
+                r.rest = r.rest.map(|t| self.freeze(&t, depth - 1));
+                Type::record(r)
+            }
+            _ => t,
+        }
+    }
+
     fn read_comments(&mut self, src: &str) {
         for (i, span) in self.file.comments.iter().enumerate() {
             let comment = parse_comment(src, *span).unwrap_or_else(|Error { span, message }| {
@@ -237,35 +363,80 @@ impl<'a> Checker<'a> {
                                expression that is not part of an operation or list";
                 self.error(*span, "type.loose", message);
             }
-            for (name, span, ty) in &comment.aliases {
-                if self.aliases.contains_key(name) {
-                    self.error(*span, "type.duplicate", format!("there is already a type {name}"));
-                } else {
-                    self.aliases.insert(name.clone(), ty.clone());
-                }
-            }
             self.comments.push(comment);
         }
-        let uses: Vec<_> = self.comments.iter().flat_map(|c| c.uses.clone()).collect();
-        for (name, span) in uses {
-            if !self.aliases.contains_key(&name) {
-                let known = PRIMITIVES.map(Name::from);
-                let hint = did_you_mean(&name, self.aliases.keys().chain(&known));
-                self.error(span, "type.unknown-type", format!("there is no type {name}{hint}"));
-                self.aliases.insert(name, Type::Any);
+        let mut comments = std::mem::take(&mut self.comments);
+
+        // A file's own types may have the names of those in `nixpkgs.types`.
+        let mut own: BTreeMap<Name, Name> = BTreeMap::new();
+        for Import { names, path, span: at } in comments.iter().flat_map(|c| &c.imports) {
+            let module = match self.find(path).map(|p| self.session.module(&p)) {
+                Some(Ok(module)) => module,
+                Some(Err(message)) => {
+                    self.error(*at, "type.import", message);
+                    Rc::default()
+                }
+                None => Rc::default(),
+            };
+            self.aliases.extend(module.aliases.iter().map(|(n, t)| (n.clone(), t.clone())));
+            for (name, span) in names {
+                let known = module.names.get(name).cloned();
+                if known.is_none() && module.ty.is_some() {
+                    let hint = did_you_mean(name, module.names.keys());
+                    self.error(*span, "type.unknown-type", format!("{path} has no type {name}{hint}"));
+                }
+                let known = known.unwrap_or_else(|| {
+                    self.aliases.insert(name.clone(), Type::Any);
+                    name.clone()
+                });
+                if own.insert(name.clone(), known).is_some() {
+                    self.error(*span, "type.duplicate", format!("there is already a type {name}"));
+                }
             }
+        }
+        let path = self.path.map(|p| p.display().to_string()).unwrap_or_default();
+        for comment in &mut comments {
+            comment.aliases.retain(|(name, span, _)| {
+                let new = !own.contains_key(name);
+                if new {
+                    own.insert(name.clone(), format!("{name}\0{path}").into());
+                } else {
+                    self.error(*span, "type.duplicate", format!("there is already a type {name}"));
+                }
+                new
+            });
+        }
+        self.names.extend(own);
+
+        for (name, span) in comments.iter().flat_map(|c| &c.uses) {
+            if !self.names.contains_key(name) {
+                let known = PRIMITIVES.map(Name::from);
+                let hint = did_you_mean(name, self.names.keys().chain(&known));
+                self.error(*span, "type.unknown-type", format!("there is no type {name}{hint}"));
+                self.names.insert(name.clone(), name.clone());
+                self.aliases.insert(name.clone(), Type::Any);
+            }
+        }
+        let mut rename = |t: &Type| match t {
+            Type::Named(n) => Some(Type::Named(self.names[n].clone())),
+            _ => None,
+        };
+        for comment in &mut comments {
+            for (name, _, ty) in &mut comment.aliases {
+                *ty = ty.map(&mut rename);
+                self.aliases.insert(self.names[name].clone(), ty.clone());
+            }
+            comment.ty = comment.ty.as_ref().map(|t| t.map(&mut rename));
         }
         // Now that all names are known, `&` can be worked out.
-        for (i, span) in self.file.comments.iter().enumerate() {
-            let own = self.comments[i].aliases.iter().map(|(name, _, _)| name.clone()).collect::<Vec<_>>();
-            for name in own {
-                let t = self.settle(&self.aliases[&name].clone(), *span);
-                self.aliases.insert(name, t);
+        for (comment, span) in comments.iter_mut().zip(&self.file.comments) {
+            for (name, _, ty) in &comment.aliases {
+                let t = self.settle(ty, *span);
+                self.aliases.insert(self.names[name].clone(), t);
             }
-            if let Some(t) = self.comments[i].ty.clone() {
-                self.comments[i].ty = Some(self.settle(&t, *span));
-            }
+            comment.ty = comment.ty.as_ref().map(|t| self.settle(t, *span));
         }
+        self.comments = comments;
     }
 
     fn settle(&mut self, t: &Type, span: Span) -> Type {
@@ -438,6 +609,18 @@ impl<'a> Checker<'a> {
             (Type::Package(_), Type::Package(_)) => return Ok(()),
             (Type::Package(_), Type::Named(n)) if &**n == "Drv" => return Ok(()),
             (Type::Named(n), Type::Package(_)) if &**n == "Drv" => return Ok(()),
+            // callPackage only gives what a function asks for.
+            (Type::Fun(f), Type::Named(n)) if &**n == "Package" => {
+                let nixpkgs = self.as_record(&Type::Named("Nixpkgs".into()));
+                let (Some(params), Some(nixpkgs)) = (self.as_record(&f.0), nixpkgs) else { return Ok(()) };
+                let missing = |(n, p): &(&Name, &Field)| {
+                    !p.optional && !nixpkgs.fields.contains_key(*n) && nixpkgs.rest.is_none()
+                };
+                return match params.fields.iter().find(missing) {
+                    Some((name, _)) => Err(format!("it needs '{name}', which nixpkgs doesn't have")),
+                    None => Ok(()),
+                };
+            }
             (Type::Union(parts), _) => {
                 for p in parts.iter() {
                     self.assignable(p, &t, depth + 1)?;
@@ -744,10 +927,15 @@ impl<'a> Checker<'a> {
                 };
                 self.only(e, holds == (*op == Op::Eq), |t| *t == Type::Null, env)
             }
+            Kind::Call(f, args) if holds && last_name(f) == Some("pathExists") => match &args[0].kind {
+                Kind::Path(p) => vec![(p.to_string(), Type::Path)],
+                _ => vec![],
+            },
             Kind::Call(f, args) if args.len() == 1 => match last_name(f).and_then(predicate) {
                 Some(p) => self.only(&args[0], holds, p, env),
                 None => vec![],
             },
+
             Kind::Call(f, args) if holds && last_name(f) == Some("hasAttr") => {
                 let [Expr { kind: Kind::Str(name), .. }, from] = &**args else { return vec![] };
                 let Some((k, _)) = key(from) else { return vec![] };
@@ -855,7 +1043,13 @@ impl<'a> Checker<'a> {
             Kind::Int(_) => Type::Int,
             Kind::Float(_) => Type::Float,
             Kind::Str(s) => Type::Text(s.clone()),
-            Kind::Path(_) | Kind::SearchPath(_) => Type::Path,
+            Kind::Path(p) => {
+                if self.find(p).is_some_and(|p| !p.exists()) && env.fact(p, "").is_none() {
+                    self.error(e.span, "type.no-file", format!("there is no {p}"));
+                }
+                Type::Path
+            }
+            Kind::SearchPath(_) => Type::Path,
             Kind::Concat { parts, path } => {
                 for part in parts.iter().filter(|p| !matches!(p.kind, Kind::Str(_) | Kind::Path(_))) {
                     self.coerce(part, env);
@@ -1034,7 +1228,16 @@ impl<'a> Checker<'a> {
             vars.insert(f.name.clone(), ty);
         }
         if let Some((name, _)) = &l.arg {
-            vars.insert(name.clone(), arg.clone());
+            let whole = match (arg, &record) {
+                // callPackage only gives what a function asks for.
+                (Type::Named(n), Some(r)) if &**n == "Nixpkgs" => {
+                    let asked = |f: &Formal| Some((f.name.clone(), r.fields.get(&f.name)?.clone()));
+                    let fields = formals.list.iter().filter_map(asked).collect();
+                    Type::record(Record { fields, rest: r.rest.clone() })
+                }
+                _ => arg.clone(),
+            };
+            vars.insert(name.clone(), whole);
         }
         let env = env.with(ScopeKind::Vars(vars));
         for (i, f) in formals.list.iter().enumerate() {
@@ -1047,7 +1250,7 @@ impl<'a> Checker<'a> {
 
     /// Checks a function that is called with a `param`.
     fn check_lambda(&mut self, l: &'a Lambda, param: &Type, result: &Type, env: &Env) {
-        let package = matches!(param, Type::Named(n) if &**n == "Nixpkgs");
+        let package = matches!(param, Type::Named(n) if ["Nixpkgs", "FlakeInputs"].contains(&&**n));
         if let (Some(f), Some(r)) = (&l.formals, self.as_record(param)) {
             for formal in &f.list {
                 match r.fields.get(&formal.name) {
@@ -1205,8 +1408,80 @@ impl<'a> Checker<'a> {
         self.check(&l.body, t, &env);
     }
 
-    fn call(&mut self, f: &'a Expr, args: &'a [Expr], env: &Env) -> Type {
+    /// `callPackage f args`: `f` gets `args`, and the rest from nixpkgs.
+    fn call_package(&mut self, f: &'a Expr, args: &'a Expr, env: &Env) -> Type {
+        let callee = match &f.kind {
+            Kind::Path(p) => self.import(p, f.span),
+            _ => self.infer(f, env),
+        };
+        let given = self.infer(args, env);
+        let Type::Fun(fun) = self.expand(&callee) else { return Type::Any };
+        let nixpkgs = self.as_record(&Type::Named("Nixpkgs".into()));
+        let records = (self.as_record(&fun.0), self.as_record(&given), nixpkgs);
+        let (Some(params), Some(given), Some(nixpkgs)) = records else { return Type::Any };
+        for (name, g) in &given.fields {
+            // Where it is, if it is written here.
+            let span = match &args.kind {
+                Kind::Attrs(set) => set.attrs.get(name).map_or(args.span, |a| a.span),
+                _ => args.span,
+            };
+            match params.fields.get(name) {
+                Some(p) => self.expect(span, &g.ty, &p.ty),
+                None if params.rest.is_none() => {
+                    let hint = did_you_mean(name, params.fields.keys());
+                    let message = format!("the function doesn't take '{name}'{hint}");
+                    self.error(span, "type.unexpected", message);
+                }
+                None => {}
+            }
+        }
+        for (name, p) in &params.fields {
+            let there = given.fields.contains_key(name) || nixpkgs.fields.contains_key(name);
+            if !p.optional && !there && given.rest.is_none() && nixpkgs.rest.is_none() {
+                let message = format!("the function needs '{name}', which nixpkgs doesn't have");
+                self.error(f.span, "type.missing", message);
+            }
+        }
+        match self.expand(&fun.1) {
+            // It adds `override`.
+            Type::Record(r) if matches!(fun.1, Type::Record(_) | Type::Lazy(_)) => {
+                let mut r = (*r).clone();
+                for name in ["override", "overrideDerivation"] {
+                    r.fields.entry(name.into()).or_insert(Field::required(Type::Any));
+                }
+                Type::record(r)
+            }
+            _ => self.resolve(&fun.1),
+        }
+    }
+
+    fn call(&mut self, f: &'a Expr, mut args: &'a [Expr], env: &Env) -> Type {
         let mut callee = self.infer(f, env);
+        match (&callee, args) {
+            (Type::Named(n), [path, rest @ ..]) if &**n == "Import" => {
+                let imported = match &path.kind {
+                    Kind::Path(p) => self.import(p, path.span),
+                    Kind::SearchPath(p) if &**p == "nixpkgs" => {
+                        Type::fun(Type::any_record(), Type::Named("Nixpkgs".into()))
+                    }
+                    _ => {
+                        self.infer(path, env);
+                        Type::Any
+                    }
+                };
+                (callee, args) = (imported, rest);
+            }
+            (Type::Named(n), [function, given, rest @ ..]) if &**n == "CallPackage" => {
+                (callee, args) = (self.call_package(function, given, env), rest);
+            }
+            _ => {}
+        }
+        if args.is_empty() {
+            return callee;
+        }
+        if last_name(f) == Some("pathExists") {
+            return Type::Bool; // Whatever the path is.
+        }
         let mut found: BTreeMap<Name, Type> = BTreeMap::new();
         // Functions wait until the other arguments say what they are given.
         let mut waiting: Vec<(&'a Expr, Type)> = Vec::new();

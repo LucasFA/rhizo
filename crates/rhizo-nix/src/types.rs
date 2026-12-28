@@ -9,6 +9,13 @@
 //! field    = name [ "?" ] ":" type
 //! ```
 //!
+//! A comment has at most one type, and any number of these:
+//!
+//! ```text
+//! type Name = type
+//! import Name { "," Name } from ./file.nix
+//! ```
+//!
 //! A name that starts with a small letter is a type variable. `A & B` is the
 //! set type `A` with the attributes of `B`, as `a // b` would have.
 
@@ -39,7 +46,7 @@ pub enum Type {
     Union(Rc<[Type]>),
     /// A type variable.
     Var(Name),
-    /// A type by its name.
+    /// A type by its name. For one from a file, that ends in `\0` and the path.
     Named(Name),
     /// A package in nixpkgs, by its name there: a `Drv` with known attributes.
     Package(Name),
@@ -155,19 +162,28 @@ impl Type {
         if !self.has_vars() {
             return self.clone();
         }
+        self.map(&mut |t| match t {
+            Type::Var(v) => Some(f(v)),
+            _ => None,
+        })
+    }
+
+    /// Replaces the types inside for which `f` gives another.
+    pub fn map(&self, f: &mut impl FnMut(&Type) -> Option<Type>) -> Type {
+        if let Some(t) = f(self) {
+            return t;
+        }
         match self {
-            Type::Var(v) => f(v),
-            Type::List(t) => Type::list(t.replace(f)),
-            Type::Fix(t) => Type::Fix(Rc::new(t.replace(f))),
-            Type::Fun(t) => Type::fun(t.0.replace(f), t.1.replace(f)),
-            Type::Both(t) => Type::Both(Rc::new((t.0.replace(f), t.1.replace(f)))),
-            Type::Union(parts) => Type::union(parts.iter().map(|t| t.replace(f))),
+            Type::List(t) => Type::list(t.map(f)),
+            Type::Fix(t) => Type::Fix(Rc::new(t.map(f))),
+            Type::Fun(t) => Type::fun(t.0.map(f), t.1.map(f)),
+            Type::Both(t) => Type::Both(Rc::new((t.0.map(f), t.1.map(f)))),
+            Type::Union(parts) => Type::union(parts.iter().map(|t| t.map(f)).collect::<Vec<_>>()),
             Type::Record(r) => {
-                let field = |x: &Field| Field { ty: x.ty.replace(f), optional: x.optional };
-                Type::record(Record {
-                    fields: r.fields.iter().map(|(n, x)| (n.clone(), field(x))).collect(),
-                    rest: r.rest.as_ref().map(|t| t.replace(f)),
-                })
+                let mut r = (**r).clone();
+                r.fields.values_mut().for_each(|x| x.ty = x.ty.map(f));
+                r.rest = r.rest.map(|t| t.map(f));
+                Type::record(r)
             }
             t => t.clone(),
         }
@@ -253,7 +269,9 @@ impl fmt::Display for Type {
                 f.write_str(&parts.iter().take(8).map(atom).collect::<Vec<_>>().join(" | "))?;
                 f.write_str(if parts.len() > 8 { " | …" } else { "" })
             }
-            Type::Var(v) | Type::Named(v) => f.write_str(v),
+            Type::Var(v) => f.write_str(v),
+            // Without the file that it comes from.
+            Type::Named(n) => f.write_str(n.split('\0').next().unwrap_or(n)),
             Type::Package(p) => write!(f, "the package {p}"),
             Type::Fix(t) => write!(f, "Fix {}", atom(t)),
             Type::Both(t) => write!(f, "{} & {}", atom(&t.0), atom(&t.1)),
@@ -290,10 +308,20 @@ fn is_name(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-'".contains(c))
 }
 
-/// What a comment says: `type Name = …` items, and a type.
+/// `import Name from ./file.nix`
+#[derive(Debug)]
+pub struct Import {
+    pub names: Vec<(Name, Span)>,
+    pub path: String,
+    /// Of the path.
+    pub span: Span,
+}
+
+/// What a comment says.
 #[derive(Debug, Default)]
 pub struct Comment {
     pub aliases: Vec<(Name, Span, Type)>,
+    pub imports: Vec<Import>,
     pub ty: Option<Type>,
     /// Names of types it uses, to check that they exist.
     pub uses: Vec<(Name, Span)>,
@@ -318,16 +346,28 @@ pub fn parse_comment(src: &str, span: Span) -> Result<Comment, Error> {
             return Ok(p.out);
         }
         let start = p.pos;
-        if p.word() == Some("type") {
-            p.skip();
-            let at = p.pos;
-            let Some(name) = p.word().filter(|n| n.starts_with(|c: char| c.is_ascii_uppercase())) else {
-                return p.error_at(at, "expected a name that starts with a capital letter");
-            };
-            let (name, span) = (name.into(), Span::new(at, p.pos));
+        let word = p.word();
+        if word == Some("type") {
+            let (name, span) = p.type_name()?;
             p.expect("=")?;
             let ty = p.ty()?;
             p.out.aliases.push((name, span, ty));
+        } else if word == Some("import") {
+            let mut names = vec![p.type_name()?];
+            while p.eat(",") {
+                names.push(p.type_name()?);
+            }
+            p.expect("from")?;
+            p.skip();
+            let at = p.pos;
+            let len = p.rest().find(char::is_whitespace).unwrap_or(p.rest().len());
+            let path = &p.rest()[..len];
+            if !path.starts_with("./") && !path.starts_with("../") {
+                return p.error_at(at, "expected a path that starts with ./ or ../");
+            }
+            p.pos += len;
+            p.last = p.pos;
+            p.out.imports.push(Import { names, path: path.into(), span: Span::new(at, p.pos) });
         } else if p.out.ty.is_some() {
             return p.error_at(start, "expected an operator or the end of the type");
         } else {
@@ -368,6 +408,15 @@ impl<'a> Parser<'a> {
             self.last = self.pos;
         }
         found
+    }
+
+    fn type_name(&mut self) -> Result<(Name, Span), Error> {
+        self.skip();
+        let at = self.pos;
+        match self.word().filter(|n| n.starts_with(|c: char| c.is_ascii_uppercase())) {
+            Some(name) => Ok((name.into(), Span::new(at, self.pos))),
+            None => self.error_at(at, "expected a name that starts with a capital letter"),
+        }
     }
 
     fn expect(&mut self, s: &str) -> Result<(), Error> {

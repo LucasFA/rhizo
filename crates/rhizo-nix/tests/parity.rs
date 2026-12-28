@@ -461,10 +461,9 @@ fn builtins_are_those_of_nix() {
     let out = Command::new("nix").args(["eval", "--raw", "--expr", names]).output().unwrap();
     let names = String::from_utf8(out.stdout).unwrap();
     assert!(names.lines().count() > 100, "{}", String::from_utf8_lossy(&out.stderr));
-    let prelude = rhizo_nix::Prelude::new(None);
-    let known = |src: &str| {
-        rhizo_nix::check(&rhizo_nix::parse(src).unwrap(), src, &prelude, None).unwrap().is_empty()
-    };
+    let session = rhizo_nix::Session::new(rhizo_nix::Prelude::new(None));
+    let known =
+        |src: &str| session.check(&rhizo_nix::parse(src).unwrap(), src, None, None).unwrap().is_empty();
     let global = |src: &str| {
         let out = Command::new("nix-instantiate").args(["--parse", "-E", src]).output().unwrap();
         out.status.success()

@@ -494,19 +494,24 @@ Open:
       Nix's) and the parts of `lib`, `stdenv` and nixpkgs used most. All other
       names, those of each package's attributes included, come from the nixpkgs
       that is checked against, evaluated once.
+    - `import ./x.nix` and `callPackage ./x.nix { … }` have the type that the
+      file declares, or else the one that the checker finds, and paths that lead
+      nowhere are errors. Named types belong to their file, and others take them
+      with `#: import Name from ./types.nix`. `flake.nix` is checked as a flake.
     - A file without types only gets errors for what is wrong whatever the
       values are. A file with types also gets those for what may be null or
       missing, and may use `with` only on `lib`.
     - `A & B` extends a set type, which is how the builders' arguments
       (`buildGoModule`, `buildRustPackage`, …) are described.
-    - **False alarms:** all 22,721 `by-name` packages take 11 seconds, and 37
-      get errors. Those looked at are mistakes in branches that nobody takes,
-      typos that Nix ignores (`cmakeFlag`, `subPackage`, `postFixUp`, and
-      `ldFlags` for `ldflags` in five packages), or values that work
-      but have another type than the rest of nixpkgs uses.
-    - **What it catches:** of 3,000 mistakes planted in those packages, 2,862.
+    - **False alarms:** all 22,721 `by-name` packages take 13 seconds, and 38
+      get errors. Those looked at are mistakes in branches that nobody takes
+      (`pass` still wants `tomb`, which is `pass-tomb` now), typos that Nix
+      ignores (`cmakeFlag`, `subPackage`, `postFixUp`, and `ldFlags` for
+      `ldflags` in five packages), or values that work but have another type
+      than the rest of nixpkgs uses.
+    - **What it catches:** of 3,000 mistakes planted in those packages, 2,916.
   - Open: types for more builders; the names in sets such as
-    `python3Packages`; types across files (`import ./x.nix`); a language server.
+    `python3Packages`; a language server.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

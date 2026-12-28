@@ -181,6 +181,8 @@ impl Prelude {
         ]);
         roots.insert("builtins", Record::default());
         let mut aliases = BTreeMap::new();
+        // Types with `&` of a type that isn't there yet, such as `Lib`.
+        let mut later = Vec::new();
 
         // Each line has a type; indented ones continue it.
         let mut item = String::new();
@@ -200,8 +202,10 @@ impl Prelude {
             };
             if done.starts_with("type ") {
                 for (name, _, ty) in parse(&done).aliases {
-                    let ty = settle(&ty, &aliases);
-                    aliases.insert(name, ty);
+                    match ty.settle(&aliases) {
+                        Ok(ty) => drop(aliases.insert(name, ty)),
+                        Err(_) => later.push((name, ty)),
+                    }
                 }
                 continue;
             }
@@ -243,6 +247,10 @@ impl Prelude {
         }
         aliases.insert("Nixpkgs".into(), Type::record(pkgs));
         aliases.insert("Package".into(), Type::fun(Type::Named("Nixpkgs".into()), Type::Any));
+        for (name, ty) in later {
+            let ty = settle(&ty, &aliases);
+            aliases.insert(name, ty);
+        }
         let common = names.iter().flat_map(|n| &n.common).map(|n| n.as_str().into()).collect();
         Prelude { packages, common, globals, aliases }
     }

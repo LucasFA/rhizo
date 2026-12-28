@@ -9,7 +9,7 @@ mod prelude;
 mod show;
 pub mod types;
 
-pub use check::{Diagnostic, check};
+pub use check::{Diagnostic, Session};
 pub use parse::{File, parse};
 pub use prelude::{Names, Prelude, Shape};
 pub use show::show;

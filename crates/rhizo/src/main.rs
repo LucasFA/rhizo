@@ -100,8 +100,10 @@ commands:
   check [--json] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...
                                       check the types in the `#:` comments of Nix files,
                                       and names, against a nixpkgs (default nixpkgs);
-                                      --as is the type of the files, such as Package for
-                                      what callPackage takes; exit 1 if anything is wrong
+                                      --as is the type of files that don't declare one
+                                      (default Flake for flake.nix, and for package.nix
+                                      Package, what callPackage takes); exit 1 if
+                                      anything is wrong
   flake inputs [--json] [<dir>|<flake.lock>]
                                       list a flake's locked inputs from its flake.lock
                                       (default ./flake.lock): what each resolves to,

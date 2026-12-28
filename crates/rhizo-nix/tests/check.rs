@@ -1,6 +1,6 @@
 //! What the type checker finds, and what it must accept.
 
-use rhizo_nix::{Names, Prelude, Shape, check, parse};
+use rhizo_nix::{Names, Prelude, Session, Shape, parse};
 
 fn set(names: &[(&str, &str)]) -> Shape {
     let shape = |k: &str| match k {
@@ -33,7 +33,7 @@ fn prelude() -> Prelude {
 /// The errors in a file, as `code: marked text: message`.
 fn errors(src: &str, ty: Option<&str>) -> Vec<String> {
     let file = parse(src).unwrap_or_else(|e| panic!("{}: {src}", e.message));
-    let found = check(&file, src, &prelude(), ty).unwrap();
+    let found = Session::new(prelude()).check(&file, src, None, ty).unwrap();
     found
         .iter()
         .map(|d| format!("{}: {}: {}", d.code, &src[d.start as usize..d.end as usize], d.message))
@@ -247,5 +247,105 @@ fn with_in_typed_files() {
 #[test]
 fn an_unknown_type_to_check_against() {
     let file = parse("1").unwrap();
-    assert!(check(&file, "1", &prelude(), Some("Packge")).unwrap_err().contains("there is no type Packge"));
+    assert!(
+        Session::new(prelude())
+            .check(&file, "1", None, Some("Packge"))
+            .unwrap_err()
+            .contains("there is no type Packge")
+    );
+}
+
+/// Writes files to a directory of their own, and checks the first one.
+fn files(tag: &str, files: &[(&str, &str)], ty: Option<&str>) -> Vec<String> {
+    let dir = std::env::temp_dir().join(format!("rhizo-check-{tag}-{}", std::process::id()));
+    for (name, text) in files {
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let (name, src) = files[0];
+    let session = Session::new(prelude());
+    let found = session.check(&parse(src).unwrap(), src, Some(&dir.join(name)), ty).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let dir = dir.display().to_string();
+    let show = |d: &rhizo_nix::Diagnostic| {
+        let text = &src[d.start as usize..d.end as usize];
+        format!("{}: {text}: {}", d.code, d.message.replace(&dir, "DIR"))
+    };
+    found.iter().map(show).collect()
+}
+
+#[test]
+fn imports() {
+    let check = |main: &str, other: &str| files("import", &[("main.nix", main), ("other.nix", other)], None);
+    let typed = "#: { name : String, n? : Int } -> { out : Int }\n{ name, n ? 1 }: { out = n; }";
+    assert_eq!(check("(import ./other.nix { name = \"a\"; }).out + 1", typed), [""; 0]);
+    let wrong = check("(import ./other.nix { name = 1; }).ot", typed);
+    assert_eq!(wrong.len(), 2, "{wrong:#?}");
+    assert!(wrong[0].contains("expected String, found Int"), "{wrong:#?}");
+    assert!(wrong[1].contains("no attribute 'ot'; did you mean 'out'?"), "{wrong:#?}");
+    // Without types, by what it is.
+    let plain = "let f = x: { a = [ x ]; }; in { inherit f; b = { c = 1; }; }";
+    assert_eq!(check("(import ./other.nix).b.c + 1", plain), [""; 0]);
+    let wrong = check("(import ./other.nix).b.d", plain);
+    assert!(wrong.len() == 1 && wrong[0].contains("no attribute 'd'"), "{wrong:#?}");
+    // Errors in it are its own, but not being able to read it isn't.
+    assert_eq!(check("import ./other.nix", "zzz"), [""; 0]);
+    assert_eq!(
+        check("import ./other.nix", "1 +")[0],
+        "type.import: ./other.nix: DIR/./other.nix:1:4: expected an expression, found the end of the file"
+    );
+    assert_eq!(check("import ./othr.nix", "1")[0], "type.import: ./othr.nix: there is no DIR/./othr.nix");
+    // Files that import each other.
+    assert_eq!(check("{ a = 1; b = (import ./other.nix).c; }", "{ c = (import ./main.nix).a; }"), [""; 0]);
+    let dir = [("a/main.nix", "(import ../b).c"), ("b/default.nix", "{ c = 1; }")];
+    assert_eq!(files("dir", &dir, None), [""; 0]);
+}
+
+#[test]
+fn types_from_other_files() {
+    let types =
+        "#: type System = \"a\" | \"b\"\n#: type Two = { x : System, y : Input }\n#: type Input = Int\n{ }";
+    let check = |main: &str| files("types", &[("main.nix", main), ("types.nix", types)], None);
+    let import = "#: import System, Two from ./types.nix\n";
+    assert_eq!(check(&format!("{import}#: Two\n{{ x = \"a\"; y = 1; }}")), [""; 0]);
+    let wrong = check(&format!("{import}#: type Input = String\n#: Two\n{{ x = \"a\"; y = \"\"; }}"));
+    assert!(wrong.len() == 1 && wrong[0].contains("expected Input, found \"\""), "{wrong:#?}");
+    let wrong = check("#: import Systen from ./types.nix\n#: Systen\n1");
+    assert_eq!(wrong, ["type.unknown-type: Systen: ./types.nix has no type Systen; did you mean 'System'?"]);
+    // The names in `nixpkgs.types` can be used for other types.
+    good("#: type Meta = Int\n#: type DrvArgs = Int\n#: DrvArgs\n1");
+}
+
+#[test]
+fn paths_and_call_package() {
+    let package = "{ lib, zlib, extra, level ? 1 }: { v = level; }";
+    let check = |main: &str| files("path", &[("main.nix", main), ("p.nix", package)], None);
+    let as_package = |main: &str| files("as", &[("main.nix", main), ("p.nix", package)], Some("Package"));
+    assert!(as_package("import ./p.nix")[0].contains("it needs 'extra', which nixpkgs doesn't have"));
+    assert_eq!(as_package("{ lib, zlib }@args: import ./p.nix (args // { extra = 1; })"), [""; 0]);
+    assert_eq!(check("[ ./p.nix ../. (if builtins.pathExists ./q then ./q else 1) ]"), [""; 0]);
+    assert_eq!(check("[ ./q ]"), ["type.no-file: ./q: there is no ./q"]);
+    let with = |args: &str| {
+        format!("#: {{ pkgs : Nixpkgs }} -> Any\n{{ pkgs }}: (pkgs.callPackage ./p.nix {{ {args} }})")
+    };
+    assert_eq!(check(&(with("extra = 1;") + ".v")), [""; 0]);
+    assert_eq!(check(&(with("extra = 1;") + ".override")), [""; 0]);
+    assert!(check(&with(""))[0].contains("needs 'extra', which nixpkgs doesn't have"));
+    assert!(check(&with("extra = 1; levle = 2;"))[0].contains("doesn't take 'levle'; did you mean 'level'?"));
+}
+
+#[test]
+fn flakes() {
+    let flake = "{
+      inputs.nixpkgs.url = \"nixpkgs\";
+      outputs = { self, nixpkgs, other }: let pkgs = nixpkgs.legacyPackages.x86_64-linux; in {
+        packages.x86_64-linux.default = pkgs.hello;
+        x = nixpkgs.lib.genAttrs [ \"a\" ] (s: nixpkgs.legacyPackages.${s}.zlib);
+      };
+    }";
+    assert_eq!(errors(flake, Some("Flake")), [""; 0]);
+    one(&flake.replace("pkgs.hello", "pkgs.helo"), Some("Flake"), &["type.no-attribute: helo"]);
+    one(&flake.replace("{s}.zlib", "{s}.zlb"), Some("Flake"), &["type.no-attribute: zlb"]);
+    one(&flake.replace("lib.genAttrs", "lib.genAttr"), Some("Flake"), &["type.misspelt: genAttr"]);
 }
