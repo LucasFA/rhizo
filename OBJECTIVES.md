@@ -618,12 +618,12 @@ Open:
       as `pkgsStatic.php`: 10 GB before the error, against 0.5 GB. As in Nix, `//`
       doesn't copy a large set, but puts the changes on top.
     - **Sets inside nixpkgs** agree too: 89,442 attributes of 23 sets, among
-      them all of `python3Packages`, `haskellPackages` and `rPackages`, and all
-      of `pkgsStatic`: 16,282 packages are the same, and the 11,752 others that
-      Nix refuses, rhizo refuses too. Of `pkgsMusl` and the cross-compiled sets
-      only a small part was compared.
+      them all of `python3Packages`, `haskellPackages` and `rPackages`.
+    - **Nixpkgs for other platforms** too. Compared were all of `pkgsStatic`
+      (16,282 packages are the same), `pkgsMusl` (23,425) and
+      `pkgsCross.aarch64-multiplatform` (22,866). What Nix refuses there,
+      rhizo refuses too. Only the nixpkgs manual differs in the last two.
   - Open:
-    - The rest of `pkgsMusl` and `pkgsCross`, compared with Nix.
     - Git LFS and signatures, Mercurial, zip and bzip2; access tokens for
       private repositories; `inputs.self.submodules`.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer
@@ -639,9 +639,9 @@ Open:
     - **Checked against Nix:** the test compares which program runs, its
       arguments, output and exit code with `nix run`, for apps and for
       packages with `mainProgram`, `pname` or only a name.
-    - **Without Nix:** tried where neither `nix` nor `/nix` exists. Evaluating
-      nixpkgs, locking a flake, downloading, and building a package with 64
-      dependencies all work. The settings are then Nix's defaults, and
+    - **Without Nix:** a test runs where neither `nix` nor `/nix` exists, and
+      evaluates nixpkgs, downloads, and builds. By hand, a package with 64
+      dependencies worked there too. The settings are then Nix's defaults, and
       `/bin/sh` in the sandbox is the busybox that rhizo was built with.
   - Done: `rhizo develop`. As in Nix, a build that writes down its environment
     takes the place of the package's own. The test compares all variables,
@@ -649,7 +649,8 @@ Open:
     `mkShell`, structured attributes, a package, and a derivation without
     `stdenv`. Not there: `--phase`, `--redirect`, and `nix print-dev-env`,
     whose paths only exist inside of rhizo's mounts.
-  - Open: a test without `/nix` (it was tried by hand).
+  - Open: what is left to the host's Nix. `rhizo build` still asks it about
+    its settings and store, if there is one.
 
 ## 9. Open questions
 

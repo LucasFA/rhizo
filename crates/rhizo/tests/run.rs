@@ -204,6 +204,71 @@ fn develops_as_nix_does() {
     assert!(other.0 == Some(1) && other.2.contains("not with '/bin/sh'"), "{other:?}");
 }
 
+/// Copies a program with the libraries that it needs, which are in `/nix`, and
+/// makes a script `name` that starts it.
+fn transplant(program: &Path, dir: &Path, name: &str) {
+    let ldd = run(Command::new("ldd").arg(program));
+    assert_eq!(ldd.0, Some(0), "{ldd:?}");
+    let mut loader = None;
+    for file in ldd.1.split_whitespace().filter(|w| w.starts_with('/')).map(Path::new) {
+        let to = dir.join(file.file_name().unwrap());
+        if file.file_name().unwrap().to_string_lossy().starts_with("ld-") {
+            loader = Some(to.clone());
+        }
+        if !to.exists() {
+            fs::copy(file, &to).unwrap();
+        }
+    }
+    let (loader, dir) = (loader.unwrap(), dir.display());
+    fs::copy(program, format!("{dir}/{name}.real")).unwrap();
+    let script =
+        format!("#!/bin/sh\nexec {} --library-path {dir} {dir}/{name}.real \"$@\"\n", loader.display());
+    fs::write(format!("{dir}/{name}"), script).unwrap();
+    fs::set_permissions(format!("{dir}/{name}"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// On a machine that has no `/nix`, not even an empty one.
+#[test]
+fn works_without_nix() {
+    let Some(dir) = setup("without", SHELLS) else { return };
+    let programs = dir.0.join("programs");
+    fs::create_dir(&programs).unwrap();
+    let bwrap = std::env::var_os("RHIZO_BWRAP").map(PathBuf::from).or_else(|| {
+        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("bwrap")).find(|p| p.exists())
+    });
+    let bwrap = bwrap.unwrap();
+    transplant(&bwrap, &programs, "bwrap");
+    transplant(Path::new(RHIZO), &programs, "rhizo");
+
+    let mut command = Command::new(bwrap);
+    for entry in fs::read_dir("/").unwrap() {
+        let path = entry.unwrap().path();
+        match fs::read_link(&path) {
+            Ok(target) => command.arg("--symlink").arg(target).arg(path),
+            Err(_) if path == Path::new("/nix") => &mut command,
+            Err(_) => command.arg("--dev-bind").arg(&path).arg(&path),
+        };
+    }
+    // What the shell for this test sets may point into `/nix`.
+    command.arg("--").args(["/usr/bin/env", "-i", "PATH=/usr/bin:/bin"]);
+    for name in ["HOME", "XDG_CACHE_HOME", "HTTPS_PROXY", "NO_PROXY"] {
+        if let Ok(value) = std::env::var(name) {
+            command.arg(format!("{name}={value}"));
+        }
+    }
+    command.arg(format!("RHIZO_BWRAP={}", programs.join("bwrap").display()));
+    let script = r#"
+        if [ -e /nix ] || command -v nix; then echo "there is a Nix"; exit 1; fi
+        "$1" develop "--store-root=$2" "$3" -- sh -c 'command -v jq; echo "$IN_NIX_SHELL"'
+    "#;
+    command.args(["/bin/sh", "-c", script, "sh"]).arg(programs.join("rhizo")).arg(dir.0.join("root"));
+    let found = run(command.arg(format!("path:{}#structured", dir.0.join("flake").display())));
+    assert_eq!(found.0, Some(0), "{found:?}");
+    let last: Vec<_> = found.1.lines().rev().take(2).collect();
+    assert!(last[0] == "impure" && last[1].ends_with("/bin/jq"), "{found:?}");
+    assert!(last[1].starts_with("/nix/store/"), "{found:?}");
+}
+
 #[test]
 fn runs_what_nix_runs() {
     let Some(dir) = setup("run", FLAKE) else { return };
