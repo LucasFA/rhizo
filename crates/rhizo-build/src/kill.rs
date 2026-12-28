@@ -124,4 +124,50 @@ mod tests {
             }));
         }
     }
+
+    /// Processes whose arguments contain `marker`, unless they are dead.
+    fn alive(marker: &str) -> Vec<String> {
+        let all = fs::read_dir("/proc").unwrap().flatten().map(|e| e.path());
+        let args = |p: std::path::PathBuf| fs::read(p.join("cmdline")).unwrap_or_default();
+        all.map(|p| String::from_utf8_lossy(&args(p)).replace('\0', " "))
+            .filter(|a| a.contains(marker))
+            .collect()
+    }
+
+    /// Wherever bubblewrap is with setting up the sandbox. `scripts/schedules`
+    /// runs this under many thread schedules.
+    #[test]
+    fn kills_a_sandbox_that_is_starting() {
+        let bwrap = std::env::var("RHIZO_BWRAP").unwrap_or("bwrap".into());
+        let marker = format!("rhizo-test-kill-{}", std::process::id());
+        let start = || {
+            let mut cmd = Command::new(&bwrap);
+            cmd.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all"]);
+            cmd.args(["--die-with-parent", "--new-session", "--", "/bin/sh", "-c"]);
+            cmd.args(["echo ready; while :; do sleep 1; done", &marker]);
+            cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        };
+        let Ok(mut child) = start() else { return eprintln!("skipping: bwrap not found") };
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        if line != "ready\n" {
+            return eprintln!("skipping: bwrap can't make a sandbox here");
+        }
+        kill_tree(child.id());
+        child.wait().unwrap();
+        for pause in 0..20 {
+            let mut child = start().unwrap();
+            std::thread::sleep(Duration::from_micros(pause * 250));
+            kill_tree(child.id());
+            child.wait().unwrap();
+        }
+        // The kernel may still be busy ending them.
+        for _ in 0..1000 {
+            if alive(&marker).is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("still running: {:?}", alive(&marker));
+    }
 }
