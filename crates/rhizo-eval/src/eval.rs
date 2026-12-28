@@ -155,8 +155,13 @@ impl Eval {
         let state = t.start();
         let result = match &state {
             State::Code(code, env) => self.eval(code, env),
-            State::Call(f, args) => self.force(f).and_then(|f| self.call(f, args, Pos::NONE)),
-            State::Attr(set, name, pos) => self.attr(set, *name, *pos),
+            State::Call(call) => self.force(&call.0).and_then(|f| self.call(f, &call.1, Pos::NONE)),
+            State::Named(call) => {
+                let (f, name, value) = &**call;
+                let args = [Value::str(name.name()), value.clone()];
+                self.force(f).and_then(|f| self.call(f, &args, Pos::NONE))
+            }
+            State::Attr(attr) => self.attr(&attr.0, attr.1, attr.2),
             State::Same(v) => self.force(v),
             State::Busy => Err(Error::with_code("eval.recursion", "infinite recursion encountered")),
             State::Done(v) => Ok(v.clone()),
@@ -357,7 +362,8 @@ impl Eval {
             let state = match set.attrs.get(i) {
                 Some((_, _, Binding::Inner(code))) => State::Code(code, inner.clone()),
                 Some((name, pos, Binding::From(from))) => {
-                    State::Attr(Value::thunk(State::Code(&set.from[*from], inner.clone())), *name, *pos)
+                    let from = Value::thunk(State::Code(&set.from[*from], inner.clone()));
+                    State::Attr(Box::new((from, *name, *pos)))
                 }
                 _ => State::Same(slot.get().expect("just set").clone()),
             };
@@ -786,7 +792,7 @@ fn inherit(from: &Value, name: Sym, pos: Pos) -> Value {
     {
         return v;
     }
-    Value::thunk(State::Attr(from.clone(), name, pos))
+    Value::thunk(State::Attr(Box::new((from.clone(), name, pos))))
 }
 
 /// As C's `%f`.

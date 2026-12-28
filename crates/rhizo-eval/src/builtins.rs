@@ -197,7 +197,7 @@ static BUILTINS: &[Builtin] = &[
             return Err(Error::new(format!("cannot create list of size {n}")));
         }
         let f = e.force_function(&a[0])?;
-        Ok(Value::list((0..n).map(|i| Value::call(&f, [Value::Int(i)])).collect()))
+        Ok(Value::list((0..n).map(|i| Value::call(&f, Value::Int(i))).collect()))
     }),
     b("__genericClosure", 1, generic_closure),
     b("__getAttr", 2, |e, a, pos| {
@@ -289,14 +289,11 @@ static BUILTINS: &[Builtin] = &[
             return Ok(Value::List(list));
         }
         let f = e.force_function(&a[0])?;
-        Ok(Value::list(list.iter().map(|v| Value::call(&f, [v.clone()])).collect()))
+        Ok(Value::list(list.iter().map(|v| Value::call(&f, v.clone())).collect()))
     }),
     b("__mapAttrs", 2, |e, a, pos| {
         let set = e.force_attrs(&a[1], pos)?;
-        let attr = |x: &Attr| Attr {
-            value: Value::call(&a[0], [Value::str(x.name.name()), x.value.clone()]),
-            ..x.clone()
-        };
+        let attr = |x: &Attr| Attr { value: Value::call_named(&a[0], x.name, x.value.clone()), ..x.clone() };
         Ok(Value::Attrs(Rc::new(Attrs::sorted(set.iter().map(attr).collect()))))
     }),
     b("__match", 2, |e, a, _| {
@@ -552,7 +549,7 @@ static BUILTINS: &[Builtin] = &[
         let attr = |(name, values): (Sym, _)| Attr {
             name,
             pos: Pos::NONE,
-            value: Value::call(&f, [Value::str(name.name()), Value::list(values)]),
+            value: Value::call_named(&f, name, Value::list(values)),
         };
         Ok(Value::attrs(all.into_iter().map(attr).collect()))
     }),
@@ -582,7 +579,7 @@ pub fn globals(options: &Options) -> FxMap<Sym, Value> {
         add(builtin.name, Value::Builtin(builtin));
     }
     let source = Value::str(include_str!("derivation.nix"));
-    add("=derivation", Value::thunk(State::Call(Value::Builtin(&OWN_SOURCE), Rc::new([source]))));
+    add("=derivation", Value::call(&Value::Builtin(&OWN_SOURCE), source));
     add("=true", Value::Bool(true));
     add("=false", Value::Bool(false));
     add("=null", Value::Null);

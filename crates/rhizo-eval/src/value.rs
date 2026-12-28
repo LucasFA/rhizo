@@ -2,7 +2,7 @@
 
 use crate::code::{Code, LambdaCode};
 use crate::{Eval, Pos, R};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
@@ -246,14 +246,17 @@ pub fn frame(env: &Env, up: u32) -> &Frame {
     f
 }
 
-pub struct Thunk(RefCell<State>);
+pub struct Thunk(Cell<State>);
 
+/// There are millions of these, so they are kept small.
 pub enum State {
     Code(&'static Code, Env),
     /// A function and its arguments.
-    Call(Value, Rc<[Value]>),
+    Call(Box<(Value, [Value; 1])>),
+    /// A function, called with a name and a value.
+    Named(Box<(Value, Sym, Value)>),
     /// An attribute of a set.
-    Attr(Value, Sym, Pos),
+    Attr(Box<(Value, Sym, Pos)>),
     /// Another value, maybe not evaluated.
     Same(Value),
     /// Being evaluated. To need it now is infinite recursion.
@@ -263,15 +266,15 @@ pub enum State {
 
 impl Thunk {
     pub fn new(state: State) -> Thunk {
-        Thunk(RefCell::new(state))
+        Thunk(Cell::new(state))
     }
 
     /// Its value, if it is known.
     pub fn done(&self) -> Option<Value> {
-        match &*self.0.borrow() {
-            State::Done(v) => Some(v.clone()),
-            _ => None,
-        }
+        let state = self.0.replace(State::Busy);
+        let value = if let State::Done(v) = &state { Some(v.clone()) } else { None };
+        self.0.set(state);
+        value
     }
 
     pub fn start(&self) -> State {
@@ -279,7 +282,7 @@ impl Thunk {
     }
 
     pub fn finish(&self, state: State) {
-        self.0.replace(state);
+        self.0.set(state);
     }
 }
 
@@ -288,9 +291,14 @@ impl Value {
         Value::Thunk(Rc::new(Thunk::new(state)))
     }
 
-    /// `f args`, when it is needed.
-    pub fn call(f: &Value, args: impl Into<Rc<[Value]>>) -> Value {
-        Value::thunk(State::Call(f.clone(), args.into()))
+    /// `f arg`, when it is needed.
+    pub fn call(f: &Value, arg: Value) -> Value {
+        Value::thunk(State::Call(Box::new((f.clone(), [arg]))))
+    }
+
+    /// `f "name" value`, when it is needed.
+    pub fn call_named(f: &Value, name: Sym, value: Value) -> Value {
+        Value::thunk(State::Named(Box::new((f.clone(), name, value))))
     }
 
     pub fn str(s: impl AsRef<[u8]>) -> Value {
