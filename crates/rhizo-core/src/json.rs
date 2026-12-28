@@ -108,15 +108,35 @@ impl Parser<'_> {
             }
             Some(b'-' | b'0'..=b'9') => {
                 let start = self.pos;
-                while matches!(self.s.get(self.pos), Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')) {
+                self.pos += usize::from(self.s[self.pos] == b'-');
+                // No zeros in front.
+                if self.s.get(self.pos) == Some(&b'0') {
+                    self.pos += 1
+                } else {
+                    self.digits()?
+                }
+                if self.s.get(self.pos) == Some(&b'.') {
                     self.pos += 1;
+                    self.digits()?;
+                }
+                if matches!(self.s.get(self.pos), Some(b'e' | b'E')) {
+                    self.pos += 1;
+                    self.pos += usize::from(matches!(self.s.get(self.pos), Some(b'-' | b'+')));
+                    self.digits()?;
                 }
                 let text = std::str::from_utf8(&self.s[start..self.pos]).expect("ASCII");
-                text.parse::<f64>().map_err(|_| self.err("a number"))?;
                 Ok(Json::Number(text.to_owned()))
             }
             _ => Err(self.err("a value")),
         }
+    }
+
+    fn digits(&mut self) -> Result<(), String> {
+        let start = self.pos;
+        while self.s.get(self.pos).is_some_and(u8::is_ascii_digit) {
+            self.pos += 1;
+        }
+        if self.pos > start { Ok(()) } else { Err(self.err("a digit")) }
     }
 
     fn hex4(&mut self) -> Result<u32, String> {
@@ -167,6 +187,7 @@ impl Parser<'_> {
                     let mut buf = [0u8; 4];
                     out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
                 }
+                0..0x20 => return Err(self.err("an escape for a control character")),
                 c => out.push(c),
             }
         }
@@ -281,7 +302,21 @@ mod tests {
         assert_eq!(v.get("a").and_then(Json::as_str), Some("x\"\\\n\u{e9}\u{1f600}/"));
         assert_eq!(v.dump(), "{\"a\":\"x\\\"\\\\\\n\u{e9}\u{1f600}/\",\"b\":[1,-2.5e3,true,null]}");
         assert_eq!(parse("\"\\u0001\"").unwrap().dump(), "\"\\u0001\"");
-        for bad in ["{\"a\":1,}", "[1] x", "\"\\ud83d\"x", "01x", "\"\\q\"", "[", "nul"] {
+        for bad in [
+            "{\"a\":1,}",
+            "[1] x",
+            "\"\\ud83d\"x",
+            "01x",
+            "\"\\q\"",
+            "[",
+            "nul",
+            "01",
+            "1.",
+            "-",
+            ".5",
+            "1e",
+            "\"a\tb\"",
+        ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

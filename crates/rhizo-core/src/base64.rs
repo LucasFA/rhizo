@@ -47,6 +47,21 @@ pub fn decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Decodes what Nix does: the padding may be missing, and nothing after it
+/// counts.
+pub fn decode_lenient(s: &str) -> Option<Vec<u8>> {
+    let (mut out, mut n, mut bits) = (Vec::new(), 0u32, 0);
+    for c in s.bytes().take_while(|c| *c != b'=').filter(|c| *c != b'\n') {
+        n = n << 6 | ALPHABET.iter().position(|a| *a == c)? as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((n >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +87,8 @@ mod tests {
         for bad in ["Zg=", "Z===", "Zg==Zg==", "Zh==", "Zm9!"] {
             assert_eq!(decode(bad), None, "{bad}");
         }
+        assert_eq!(decode_lenient("Zg").unwrap(), b"f");
+        assert_eq!(decode_lenient("Zh==Zg").unwrap(), b"f");
+        assert_eq!(decode_lenient("Zm9!"), None);
     }
 }

@@ -45,11 +45,16 @@ fn write_str(w: &mut impl Write, s: &[u8]) -> io::Result<()> {
 /// Writes the NAR serialization of `path` (not following a top-level
 /// symlink) to `w`.
 pub fn dump(path: &Path, w: &mut impl Write) -> io::Result<()> {
-    write_str(w, MAGIC.as_bytes())?;
-    dump_node(path, w)
+    dump_some(path, w, &mut |_| true)
 }
 
-fn dump_node(path: &Path, w: &mut impl Write) -> io::Result<()> {
+/// As `dump`, without the files below `path` that `keep` refuses.
+pub fn dump_some(path: &Path, w: &mut impl Write, keep: &mut impl FnMut(&Path) -> bool) -> io::Result<()> {
+    write_str(w, MAGIC.as_bytes())?;
+    dump_node(path, w, keep)
+}
+
+fn dump_node(path: &Path, w: &mut impl Write, keep: &mut impl FnMut(&Path) -> bool) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     let ft = meta.file_type();
     write_str(w, b"(")?;
@@ -78,12 +83,16 @@ fn dump_node(path: &Path, w: &mut impl Write) -> io::Result<()> {
             fs::read_dir(path)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
         names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
         for name in names {
+            let path = path.join(&name);
+            if !keep(&path) {
+                continue;
+            }
             write_str(w, b"entry")?;
             write_str(w, b"(")?;
             write_str(w, b"name")?;
             write_str(w, name.as_bytes())?;
             write_str(w, b"node")?;
-            dump_node(&path.join(&name), w)?;
+            dump_node(&path, w, keep)?;
             write_str(w, b")")?;
         }
     } else {
