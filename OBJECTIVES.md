@@ -166,6 +166,19 @@ candidate and planting mistakes in code that never runs.
   be typed: 77% of the 22,721 `by-name` packages use `finalAttrs`. About 11%
   use `with` on something other than `lib`, which the subset would exclude
   (both counted by a rough text search).
+- **Types are comments** that start with `#:`, on the lines above what they
+  describe, so every file stays plain Nix that CppNix, editors and `nixfmt`
+  accept, and nothing is compiled away:
+
+  ```nix
+  #: { name : String, script : String, doCheck? : Bool } -> Drv
+  mkTool = { name, script, doCheck ? true }: ...
+  ```
+
+  Not inside a line: `nixfmt` turns `/*: Int */` into `# : Int`. A `#:` comment
+  that isn't a type, or describes nothing, is an error, so that a typo cannot
+  switch checking off. `lib` in nixpkgs has 396 `# Type` sections in its
+  documentation to start its signatures from.
 - **Prototype first.** It must catch a misspelt argument, a wrong type, an
   unknown system, and a misspelt package both in code and inside a string,
   and type one real `finalAttrs` package. If that takes much more than about
@@ -279,7 +292,7 @@ Open:
     printed.
   - Done: auditing. `scripts/audit` checks dependencies against RustSec, their
     licences and sources (`deny.toml`, cargo-deny), and the CI workflows
-    (zizmor), and writes a CycloneDX SBOM. CI runs it on every push and once
+    (zizmor), and writes a CycloneDX SBOM. It is no gate: CI runs it on every push and once
     a week, because advisories appear without a change here. The first run
     found RUSTSEC-2026-0344 in `ruzstd`.
 - **M1. Store and derivations (C0, C1).**
@@ -494,8 +507,6 @@ Open:
 
 ## 9. Open questions
 
-- D2: whether types are comments, so that a file stays plain Nix, or new syntax
-  that is compiled away.
 - D7: how a typed language and flakes meet.
 - **Licence.** The repository is public but has none, so nobody else may use
   or change rhizo.
