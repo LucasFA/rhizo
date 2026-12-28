@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use rhizo_core::flake_ref;
 use rhizo_core::json::{self, Json};
-use rhizo_nix::{Diagnostic, Prelude, Probe, Session, Span};
+use rhizo_nix::{Definition, Diagnostic, Prelude, Probe, Session, Span};
 
 use crate::check::{self, STACK};
 use crate::mcp::{object, string};
@@ -109,6 +109,7 @@ impl Server {
                 "initialize" => Some(capabilities()),
                 "shutdown" => Some(Json::Null),
                 "textDocument/hover" => Some(self.hover(params).unwrap_or(Json::Null)),
+                "textDocument/definition" => Some(self.definition(params).unwrap_or(Json::Null)),
                 "textDocument/completion" => Some(self.complete(params).unwrap_or(Json::Null)),
                 _ => None,
             };
@@ -195,6 +196,22 @@ impl Server {
         Some(object([("contents", contents), ("range", range(&text, span))]))
     }
 
+    fn definition(&self, params: &Json) -> Option<Json> {
+        let (uri, text, at) = self.place(params)?;
+        let parsed = rhizo_nix::parse(&text).ok()?;
+        let (uri, range) = match rhizo_nix::definition(&parsed, u32::try_from(at).ok()?)? {
+            Definition::Here(span) => (uri, range(&text, span)),
+            Definition::Path(p) => {
+                let mut file = path(&uri).parent()?.join(&*p).canonicalize().ok()?;
+                if file.is_dir() {
+                    file.push("default.nix");
+                }
+                (format!("file://{}", flake_ref::encode(file.to_str()?, "/")), range("", Span::default()))
+            }
+        };
+        Some(object([("uri", string(&uri)), ("range", range)]))
+    }
+
     fn complete(&mut self, params: &Json) -> Option<Json> {
         let (uri, text, at) = self.place(params)?;
         let (before, after) = text.split_at(at);
@@ -232,8 +249,12 @@ fn capabilities() -> Json {
         ("save", Json::Bool(true)),
     ]);
     let completion = object([("triggerCharacters", Json::Array(vec![string(".")]))]);
-    let all =
-        [("textDocumentSync", sync), ("hoverProvider", Json::Bool(true)), ("completionProvider", completion)];
+    let all = [
+        ("textDocumentSync", sync),
+        ("hoverProvider", Json::Bool(true)),
+        ("definitionProvider", Json::Bool(true)),
+        ("completionProvider", completion),
+    ];
     let about = object([("name", string("rhizo")), ("version", string(env!("CARGO_PKG_VERSION")))]);
     object([("capabilities", object(all)), ("serverInfo", about)])
 }

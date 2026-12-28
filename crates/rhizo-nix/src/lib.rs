@@ -6,12 +6,14 @@ mod check;
 mod lex;
 mod parse;
 mod prelude;
+mod scope;
 mod show;
 pub mod types;
 
 pub use check::{Diagnostic, Probe, Session};
 pub use parse::{File, parse};
 pub use prelude::{Names, Prelude, Shape};
+pub use scope::{Definition, definition};
 pub use show::show;
 
 /// A range of bytes in the source.

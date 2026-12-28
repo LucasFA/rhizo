@@ -126,6 +126,14 @@ fn an_editor() {
     let hover = e.ask("textDocument/hover", &e.at(8)).dump();
     assert!(hover.contains("String") && hover.contains(r#""start":{"character":7,"line":1}"#), "{hover}");
 
+    e.show("didChange", "{ tool }:\n[ ./.. (let a = tool; in a) ]");
+    let found = e.ask("textDocument/definition", &e.at(26)).get("result").unwrap().dump();
+    assert!(found.contains(r#""start":{"character":12,"line":1}"#), "{found}");
+    fs::write(e.dir.join("default.nix"), "").unwrap();
+    fs::create_dir_all(e.dir.join("some dir")).unwrap();
+    let found = e.ask("textDocument/definition", &e.at(4)).get("result").unwrap().dump();
+    assert!(found.contains(&format!("file://{}/default.nix", e.dir.display())), "{found}");
+
     // While something is typed, and the file is not right.
     let errors = e.show("didChange", "{ tool, pythonThings }:\n{ a = pythonThings.\n  b = 1; }");
     assert!(errors.contains(r#""code":"syntax""#), "{errors}");
