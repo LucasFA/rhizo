@@ -1,4 +1,6 @@
-name: Audit
+# Not a gate: nothing waits for this, and an advisory without a fix may leave it
+# red for a while.
+name: audit
 
 on:
   push:

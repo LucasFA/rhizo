@@ -1,5 +1,9 @@
 # rhizo
 
+[![build](https://github.com/LucasFA/rhizo/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/LucasFA/rhizo/actions/workflows/build.yml)
+[![checks](https://github.com/LucasFA/rhizo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LucasFA/rhizo/actions/workflows/ci.yml)
+[![audit](https://github.com/LucasFA/rhizo/actions/workflows/audit.yml/badge.svg?branch=main)](https://github.com/LucasFA/rhizo/actions/workflows/audit.yml)
+
 A typed, agent-first package manager that uses nixpkgs and flakes, and aims to
 replace Nix eventually. It is a research prototype for now. See
 [OBJECTIVES.md](OBJECTIVES.md) for goals, decisions and progress.
