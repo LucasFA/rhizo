@@ -59,6 +59,9 @@ let s = { f = x: x; }; in s == s
 ./foo + "bar/../baz"
 /a + /b
 "a" + ./parity.rs
+{ outPath = "/a"; } + ./parity.rs
+{ __toString = _: "/a"; } + /b
+{ outPath = /a; } + "b"
 toString ./foo
 "${./parity.rs}"
 ./. + "/${"a"}"

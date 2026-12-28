@@ -419,7 +419,7 @@ impl Eval {
     fn concat(&self, parts: &'static [(Code, Pos)], string: bool, pos: Pos, env: &Env) -> R {
         let mut parts = parts.iter();
         let (mut out, mut ctx) = (Vec::new(), None);
-        let mut as_path = false;
+        let (mut as_path, mut copy) = (false, true);
         if !string {
             let (code, at) = parts.next().expect("an addition has two sides");
             let first = self.eval(code, env)?;
@@ -431,16 +431,18 @@ impl Eval {
                     });
                 }
                 Value::Path(p) => {
-                    as_path = true;
+                    (as_path, copy) = (true, false);
                     out.extend(p.as_bytes());
                 }
                 v => {
-                    let how = Coerce { more: false, copy: true };
-                    self.coerce(&v, how, &mut out, &mut ctx).map_err(|e| e.at(*at))?;
+                    // Paths go to the store, but only when added to a string.
+                    copy = matches!(v, Value::Str(_));
+                    self.coerce(&v, Coerce { more: false, copy }, &mut out, &mut ctx)
+                        .map_err(|e| e.at(*at))?;
                 }
             }
         }
-        let how = Coerce { more: false, copy: !as_path };
+        let how = Coerce { more: false, copy };
         for (code, at) in parts {
             let v = self.eval(code, env)?;
             self.coerce(&v, how, &mut out, &mut ctx).map_err(|e| e.at(*at))?;
