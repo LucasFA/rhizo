@@ -116,6 +116,23 @@ fn text<'a>(attrs: &'a Attrs, key: &str) -> Option<&'a str> {
     attrs.get(key).and_then(Json::as_str)
 }
 
+/// What to fetch if `about` a flake there is something that `locked` doesn't
+/// have.
+pub fn again(locked: &Attrs, about: Attrs) -> Option<Attrs> {
+    if about.iter().all(|(key, value)| locked.get(key) == Some(value)) {
+        return None;
+    }
+    let mut attrs = locked.clone();
+    attrs.extend(about);
+    if text(&attrs, "type") == Some("git") {
+        // These are about what was fetched.
+        for key in ["narHash", "lastModified", "revCount", "dirtyRev", "dirtyShortRev"] {
+            attrs.remove(key);
+        }
+    }
+    Some(attrs)
+}
+
 /// The path of a `path:` input in the flake that has it.
 fn relative(attrs: &Attrs) -> Option<&str> {
     text(attrs, "path").filter(|path| text(attrs, "type") == Some("path") && !path.starts_with('/'))
@@ -185,6 +202,40 @@ impl Eval {
         Ok(Relocked { lock, changes, warnings: locker.warnings })
     }
 
+    /// What the flake in the directory `dir` of `source` says about how to get
+    /// it: `inputs.self`.
+    pub fn about_self(&self, source: &Source, dir: &str) -> R<Attrs> {
+        self.add_origin(&source.store_path, &source.path);
+        let flake = self.import(&format!("{}/flake.nix", below(&source.store_path, dir)))?;
+        let Some(about) = self.select_path(&flake, &["inputs", "self"])? else { return Ok(Attrs::new()) };
+        let about = self.fetch_attrs(&about)?;
+        for (key, value) in &about {
+            match key.as_str() {
+                "lfs" if *value != Json::Bool(false) => return Err(Error::unsupported("inputs.self.lfs")),
+                "submodules" | "lfs" => {}
+                _ => return Err(error(format!("inputs.self cannot have '{key}'"))),
+            }
+        }
+        Ok(about)
+    }
+
+    /// Gets a flake again if it wants to have more in its source, such as
+    /// submodules.
+    pub(crate) fn complete(&self, found: Resolved, dir: &str, resolve: Resolve) -> R<Resolved> {
+        let store_path = rhizo_core::flake_lock::store_path(&found.locked)
+            .ok_or_else(|| error("it has no NAR hash"))?
+            .to_string();
+        let source = Source { store_path, path: found.path.clone(), locked: found.locked.clone() };
+        match again(&found.locked, self.about_self(&source, dir)?) {
+            None => Ok(found),
+            Some(attrs) if text(&attrs, "type") != Some("git") => Ok(Resolved { locked: attrs, ..found }),
+            Some(attrs) => {
+                let more = resolve(&attrs).map_err(|e| Error::with_code("eval.fetch", e))?;
+                Ok(Resolved { dir: found.dir, ..more })
+            }
+        }
+    }
+
     /// The inputs that a `flake.nix` has.
     fn inputs_of(&self, place: &Place) -> R<BTreeMap<String, Declared>> {
         let flake = self.import(&format!("{}/flake.nix", place.dir))?;
@@ -214,13 +265,8 @@ impl Eval {
         let mut inputs = BTreeMap::new();
         for a in self.force_attrs(v, Pos::NONE)?.iter() {
             match a.name.name() {
-                // Not an input: how to get this flake itself.
-                "self" if top => {
-                    let about = self.fetch_attrs(&a.value)?;
-                    if about.values().any(|v| *v != Json::Bool(false)) {
-                        return Err(Error::unsupported("inputs.self, for submodules or LFS"));
-                    }
-                }
+                // Not an input, see `about_self`.
+                "self" if top => {}
                 "self" => return Err(error("'self' cannot be an input of an input")),
                 name => drop(inputs.insert(name.to_owned(), self.declared_input(&a.value, place)?)),
             }
@@ -407,7 +453,12 @@ impl Locker<'_> {
             node.locked = Some(reference.clone());
             place
         } else {
-            let found = resolve(&reference).map_err(|e| Error::with_code("eval.fetch", e))?;
+            let mut found = resolve(&reference).map_err(|e| Error::with_code("eval.fetch", e))?;
+            if input.flake {
+                let dir = found.dir.clone();
+                let dir = dir.as_deref().or(text(&reference, "dir")).unwrap_or_default();
+                found = self.eval.complete(found, dir, resolve)?;
+            }
             let store_path = rhizo_core::flake_lock::store_path(&found.locked)
                 .ok_or_else(|| error("it has no NAR hash"))?
                 .to_string();

@@ -611,7 +611,8 @@ Open:
     - **Fetching in programs:** `getFlake`, `fetchTree`, `fetchGit` (which
       leaves out what `.gitattributes` keeps from exports), `fetchTarball` and
       `fetchurl` give what they give in Nix, in pure and impure evaluation, also
-      for repositories with submodules.
+      for repositories with submodules. A flake gets its own with
+      `inputs.self.submodules`.
     - **NixOS:** a system with Plasma, PostgreSQL, nginx and Docker gets the
       same derivation as from Nix, in about the same time (9 seconds).
     - **Memory** is about what Nix needs for firefox (410 MB), and nearly
@@ -628,7 +629,7 @@ Open:
       `pkgsCross.aarch64-multiplatform` (22,866). What Nix refuses there,
       rhizo refuses too. Only the nixpkgs manual differs in the last two.
   - Open:
-    - Git LFS and signatures, Mercurial, `netrc`; `inputs.self.submodules`.
+    - Git LFS and signatures, Mercurial, `netrc`.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer
   needed (S1).
   - Done: `rhizo run` and `rhizo shell`, which also work without Nix.

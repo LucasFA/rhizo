@@ -26,7 +26,7 @@ use value::{Env, Frame, FxMap};
 
 pub use fetch::{Registries, Sources};
 pub use flake::Source;
-pub use lock::{Change, Relocked, Resolve, Resolved, Update, input_path};
+pub use lock::{Change, Relocked, Resolve, Resolved, Update, again, input_path};
 pub use store::{Build, Realised};
 pub use value::{Attr, Attrs, Closure, Ctx, CtxElem, Str, Sym, Value};
 

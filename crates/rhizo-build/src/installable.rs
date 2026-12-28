@@ -102,7 +102,15 @@ pub fn evaluate(
         let (flake, attr) = reference.split_once('#').unwrap_or((reference, ""));
         let path = if attr.is_empty() { Some(Vec::new()) } else { parse_attr(attr) };
         let path = path.ok_or_else(|| BuildError::Usage(format!("{attr:?} is not an attribute path")))?;
-        flakes.push(source::find(flake, &source::directory()?)?);
+        match source::find(flake, &source::directory()?) {
+            Ok(flake) => flakes.push(flake),
+            Err(BuildError::Eval { code: "eval.unsupported", message }) if or_nix => {
+                eprintln!("rhizo: leaving {installable} to nix: {message}");
+                targets.push(Ok(host::resolve(installable)?));
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
         targets.push(Err((flakes.len() - 1, path, outputs, *installable)));
     }
     let options = Options { pure: true, fetch: fetcher(), build, ..Options::default() };

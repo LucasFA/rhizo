@@ -264,3 +264,49 @@ fn new_lock_files_are_known_to_git() {
     assert_eq!(git(&repo, &["status", "--porcelain"]).unwrap(), " A flake.lock\nA  flake.nix\n");
     assert!(!installable::write_lock(&reference, &Update::default(), true).unwrap().changed);
 }
+
+/// An input's own flake says that it comes with submodules.
+#[test]
+fn inputs_with_submodules() {
+    if !have_nix() {
+        return;
+    }
+    let dir = TempDir::new("submodules");
+    let git = |repo: &str, args: &[&str]| {
+        let mut git = Command::new("git");
+        git.args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@localhost",
+            "-c",
+            "protocol.file.allow=always",
+        ]);
+        let out = git.arg("-C").arg(dir.0.join(repo)).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    dir.write("inner/file", "inner");
+    dir.write("with/flake.nix", "{ inputs.self.submodules = true; outputs = _: { }; }");
+    dir.write("without/flake.nix", "{ inputs.self.submodules = false; outputs = _: { }; }");
+    for repo in ["inner", "with", "without"] {
+        git(repo, &["init", "--quiet"]);
+        if repo != "inner" {
+            let url = format!("file://{}", dir.0.join("inner").display());
+            git(repo, &["submodule", "--quiet", "add", &url, "inner"]);
+        }
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "--quiet", "-m", "one"]);
+    }
+    for to in ["ours", "theirs"] {
+        // Not one repository in two ways: Nix mixes up their hashes.
+        let inputs = "a.url = \"git+file://ROOT/with\"; b.url = \"git+file://ROOT/without\";";
+        let inputs = inputs.replace("ROOT", &dir.0.display().to_string());
+        dir.write(&format!("{to}/flake.nix"), &format!("{{ inputs = {{ {inputs} }}; outputs = _: {{ }}; }}"));
+    }
+    let (ours, theirs) = (dir.0.join("ours"), dir.0.join("theirs"));
+    write_lock(&ours, &Update::default(), false).unwrap();
+    nix(&["lock"], &theirs).unwrap();
+    let read = |dir: &Path| fs::read_to_string(dir.join("flake.lock")).unwrap();
+    assert_eq!(read(&ours), read(&theirs));
+    assert!(read(&ours).contains("\"submodules\": true"));
+}

@@ -124,6 +124,56 @@ fn flakes_as_in_nix() {
     assert_eq!(fs::read_dir(dir.0.join("cache/rhizo/sources")).unwrap().count(), 0);
 }
 
+/// A flake can ask for its own submodules, however it is found.
+#[test]
+fn submodules_of_the_flake_itself() {
+    if !Command::new("nix").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return eprintln!("skipping: nix not found");
+    }
+    let dir = std::env::temp_dir().join(format!("rhizo-eval-submodules-{}", std::process::id()));
+    fs::create_dir_all(dir.join("inner")).unwrap();
+    let dir = TempDir(dir.canonicalize().unwrap());
+    let (rhizo, root) = (Rhizo(&dir), dir.0.display());
+    let commit = |repo: &Path| {
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "--quiet", "-m", "one"]);
+    };
+    fs::write(dir.0.join("inner/file"), "inner").unwrap();
+    git(&dir.0.join("inner"), &["init", "--quiet"]);
+    commit(&dir.0.join("inner"));
+    for (name, about) in [("with", "submodules = true;"), ("without", "submodules = false;")] {
+        let repo = dir.0.join(name);
+        fs::create_dir(&repo).unwrap();
+        let flake = r#"{ inputs.self = { ABOUT }; outputs = { self }: {
+          all = [ (builtins.readDir ./inner) (removeAttrs self.sourceInfo [ "outPath" ]) self.outPath ]; }; }"#;
+        fs::write(repo.join("flake.nix"), flake.replace("ABOUT", about)).unwrap();
+        git(&repo, &["init", "--quiet"]);
+        let url = format!("file://{root}/inner");
+        git(&repo, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &url, "inner"]);
+        commit(&repo);
+        let compare = |args: &[&str]| {
+            let (ours, theirs) = (rhizo.eval(&repo, args), nix(&repo, args));
+            assert_eq!(ours.unwrap().dump(), theirs.unwrap().dump(), "{name}: {args:?}");
+        };
+        let url = format!("git+file://{root}/{name}");
+        compare(&[".#all"]);
+        for more in ["", "?submodules=0", "?submodules=1", "?ref=HEAD", "?ref=HEAD&submodules=0"] {
+            compare(&[&format!("{url}{more}#all")]);
+        }
+        // An option and its value are one word for us.
+        let expr = format!("(builtins.getFlake \"{url}?ref=HEAD\").all");
+        let ours = rhizo.eval(&repo, &["--impure", &format!("--expr={expr}")]).unwrap();
+        assert_eq!(ours.dump(), nix(&repo, &["--impure", "--expr", &expr]).unwrap().dump());
+        fs::write(repo.join("inner/file"), "changed").unwrap();
+        compare(&[".#all"]);
+        fs::write(repo.join("flake.nix"), flake.replace("ABOUT", about) + "\n").unwrap();
+        compare(&[".#all"]);
+        fs::write(repo.join("flake.nix"), flake.replace("ABOUT", "other = true;")).unwrap();
+        assert!(nix(&repo, &[".#all"]).is_err());
+        assert_eq!(rhizo.eval(&repo, &[".#all"]).unwrap_err().0, "eval.flake-lock");
+    }
+}
+
 #[test]
 fn files_and_expressions() {
     let dir = std::env::temp_dir().join(format!("rhizo-eval-files-{}", std::process::id()));

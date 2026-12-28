@@ -268,8 +268,38 @@ impl Flake {
     }
 }
 
-/// Finds the flake that a reference (without fragment) means.
+/// Finds the flake that a reference (without fragment) means, with the
+/// submodules if it wants them.
 pub fn find(flake_ref: &str, sources: &Path) -> Result<Flake, BuildError> {
+    let mut flake = find_as_is(flake_ref, sources)?;
+    let text = fs::read_to_string(flake.path.join(&flake.dir).join("flake.nix"))?;
+    if !text.contains("self") {
+        return Ok(flake);
+    }
+    let options = rhizo_eval::Options { pure: true, ..Default::default() };
+    let about = rhizo_eval::run(options, |eval| {
+        let (store_path, path, locked) = (flake.store_path.clone(), flake.path.clone(), flake.locked.clone());
+        let about = eval.about_self(&rhizo_eval::Source { store_path, path, locked }, &flake.dir);
+        about.map_err(|e| BuildError::Eval { code: e.code, message: eval.explain(&e) })
+    })?;
+    let Some(mut attrs) = rhizo_eval::again(&flake.locked, about) else { return Ok(flake) };
+    if attrs.get("type").and_then(Json::as_str) != Some("git") {
+        flake.locked = attrs;
+        return Ok(flake);
+    }
+    // As in Nix, changes in nothing but submodules don't count here: without
+    // them it was the last commit, and so it is now.
+    if flake.here.is_some() && !attrs.contains_key("rev") {
+        attrs.remove("ref");
+        let url = attrs.get("url").and_then(Json::as_str).unwrap_or_default().to_owned();
+        return from_repository(Path::new(url.trim_start_matches("file://")), &attrs, &flake.dir, sources);
+    }
+    let found = resolve::lock(&attrs, Registries::All, sources)?;
+    let store_path = flake_lock::store_path(&found.locked).expect("it is locked").to_string();
+    Ok(Flake { path: found.path, store_path, locked: found.locked, ..flake })
+}
+
+fn find_as_is(flake_ref: &str, sources: &Path) -> Result<Flake, BuildError> {
     let attrs = flake_ref::parse(flake_ref, true).map_err(BuildError::Usage)?;
     let text = |key: &str| attrs.get(key).and_then(Json::as_str);
     let dir = text("dir").unwrap_or_default();

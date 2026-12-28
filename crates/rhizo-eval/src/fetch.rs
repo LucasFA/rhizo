@@ -301,7 +301,8 @@ impl Eval {
         }
         let sources = self.sources(&attrs)?;
         let found = sources.resolve(&attrs, Registries::All).map_err(failed)?;
-        let dir = dir.or(found.dir).unwrap_or_default();
+        let dir = dir.or(found.dir.clone()).unwrap_or_default();
+        let found = self.complete(found, &dir, &|attrs| sources.resolve(attrs, Registries::All))?;
         let store_path = flake_lock::store_path(&found.locked)
             .ok_or_else(|| failed(format!("{reference} has no NAR hash")))?
             .to_string();
