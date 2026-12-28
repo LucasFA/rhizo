@@ -321,9 +321,10 @@ impl Eval {
                 list.push(Attr { name: *name, pos: *pos, value });
             }
             if overrides {
-                let all = Attrs::new(std::mem::take(&mut list));
+                let all = Rc::new(Attrs::new(std::mem::take(&mut list)));
                 let more = all.get(self.names.overrides).expect("it was found");
-                list = all.update(&*self.force_attrs(more, Pos::NONE)?).iter().cloned().collect();
+                let more = self.force_attrs(more, Pos::NONE)?;
+                list = Attrs::update(&all, &more).iter().cloned().collect();
             }
             list.sort_unstable_by_key(|a| a.name);
             inner = Some(frame);
@@ -538,7 +539,7 @@ impl Eval {
                 (Value::Attrs(x), Value::Attrs(y)) => Ok(match (x.is_empty(), y.is_empty()) {
                     (true, _) => b,
                     (_, true) => a,
-                    _ => Value::Attrs(Rc::new(x.update(y))),
+                    _ => Value::Attrs(Rc::new(Attrs::update(x, y))),
                 }),
                 (Value::Attrs(_), v) | (v, _) => Err(self.expected("a set", v)),
             },
