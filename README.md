@@ -19,13 +19,13 @@ replace Nix eventually. It is a research prototype for now. See
   into a store root, checking signatures and NAR hashes.
 - **`rhizo-build`** realises installables: it plans what to substitute,
   import or build, then builds in a bubblewrap sandbox that matches Nix's.
-  Evaluation is still delegated to the host's `nix`.
+  It evaluates with `rhizo-eval`, and leaves what that can't do to `nix`.
 - **`rhizo-nix`** parses Nix (the same syntax trees as `nix-instantiate
   --parse` for every file in nixpkgs) and checks types in it. The checker is
   young: most of nixpkgs has no types yet, and what has none isn't checked.
 - **`rhizo-eval`** evaluates Nix, without `nix`. Every top-level package of
-  nixpkgs gets the same derivation as from Nix. So far only `rhizo eval` uses
-  it, and it cannot build what an evaluation imports, or write a `flake.lock`.
+  nixpkgs gets the same derivation as from Nix. It cannot
+  yet build what an evaluation imports, or write a `flake.lock`.
 
 ```console
 $ rhizo drv check --closure $(nix eval --raw nixpkgs#firefox.drvPath)

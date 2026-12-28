@@ -8,11 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, ExitCode};
 
 use rhizo_build::query::{self, Sources};
-use rhizo_build::{BuildError, host};
+use rhizo_build::{BuildError, installable};
 use rhizo_core::StorePath;
 use rhizo_core::drv_graph::DrvGraph;
 use rhizo_core::graph::{self, Graph};
-use rhizo_core::store::read_drv;
 use rhizo_core::store_root::StoreRoot;
 
 use crate::{Opts, USAGE, cache_and_keys, json_str};
@@ -246,11 +245,9 @@ pub fn rebuilds(o: &Opts) -> Result<ExitCode, String> {
     }
     let json = o.has("--json");
     let result = (|| {
-        let roots = installables
-            .iter()
-            .map(|i| Ok(host::resolve(i)?.drv_path.to_string()))
-            .collect::<Result<Vec<_>, BuildError>>()?;
-        let g = DrvGraph::load(roots, read_drv)?;
+        let instances = installable::instantiate(installables)?;
+        let roots = instances.targets.iter().map(|t| t.drv_path.to_string());
+        let g = DrvGraph::load(roots, |path| instances.derivation(path))?;
         let changed = named(&g, target)?;
         if changed.is_empty() {
             if json {

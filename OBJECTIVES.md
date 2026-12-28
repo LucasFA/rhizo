@@ -557,11 +557,15 @@ Open:
     - **A stale lock is an error.** Nix would lock changed inputs silently.
     - **`rhizo eval`** prints values. For flakes in directories and Git trees,
       also with uncommitted changes, they are what `nix eval` gives.
+    - **`rhizo build`, `closure`, `why`, `diff` and `rebuilds`** use it. A plan
+      lists the sources that the evaluation refers to (`add`), and they go
+      straight to the store root, so the host's store doesn't get them. What
+      needs import from derivation is left to `nix`, with a note.
   - Open:
     - Locking: resolving references that aren't locked (the registry, branches,
       tarballs that redirect) and writing `flake.lock`. Until then the host's
       `nix` resolves them, also for `rhizo eval nixpkgs#hello`.
-    - `rhizo build`, `index` and `check` still evaluate with `nix`.
+    - `rhizo index` and `check` still evaluate with `nix`.
     - Import from derivation, and references of files that `readFile` reads
       from the store.
     - Sets inside nixpkgs, such as `python3Packages`, compared with Nix.

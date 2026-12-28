@@ -13,6 +13,7 @@ use rhizo_cache::keys::PublicKey;
 use rhizo_cache::substitute::{self, Planned};
 use rhizo_cache::{BinaryCache, CacheError};
 use rhizo_core::derivation::{Derivation, DrvError, DrvHasher};
+use rhizo_core::evaluated::{Content, Evaluated};
 use rhizo_core::narinfo::NarInfo;
 use rhizo_core::store::read_drv;
 use rhizo_core::store_root::StoreRoot;
@@ -27,6 +28,8 @@ use crate::{BuildError, host};
 pub enum Step {
     /// Download from the binary cache.
     Substitute(Planned),
+    /// Write what evaluation gave.
+    Add(StorePath, Content),
     /// Copy from the host's `/nix/store` (sources nobody has uploaded).
     Import(NarInfo),
     /// Run the builder.
@@ -59,6 +62,10 @@ impl Plan {
         self.steps.iter().filter_map(|s| if let Step::Import(i) = s { Some(i) } else { None })
     }
 
+    pub fn additions(&self) -> impl Iterator<Item = &StorePath> {
+        self.steps.iter().filter_map(|s| if let Step::Add(path, _) = s { Some(path) } else { None })
+    }
+
     pub fn builds(&self) -> impl Iterator<Item = &BuildStep> {
         self.steps.iter().filter_map(|s| if let Step::Build(b) = s { Some(&**b) } else { None })
     }
@@ -79,6 +86,7 @@ pub struct Planner<'a> {
     sandbox: &'a Sandbox,
     /// Derivations to build even if their outputs could be substituted.
     rebuild: BTreeSet<StorePath>,
+    evaluated: &'a Evaluated,
     hasher: DrvHasher<Loader<'a>>,
     /// Paths that are valid, or will be once the steps so far have run.
     planned: HashSet<StorePath>,
@@ -92,14 +100,20 @@ impl<'a> Planner<'a> {
         keys: &'a [PublicKey],
         store: &'a StoreRoot,
         sandbox: &'a Sandbox,
+        evaluated: &'a Evaluated,
     ) -> Self {
+        let load = |p: &str| match evaluated.drvs.get(p) {
+            Some(drv) => Ok(drv.clone()),
+            None => load_drv(store, p),
+        };
         Self {
             cache,
             keys,
             store,
             sandbox,
             rebuild: BTreeSet::new(),
-            hasher: DrvHasher::new(Box::new(|p: &str| load_drv(store, p))),
+            evaluated,
+            hasher: DrvHasher::new(Box::new(load)),
             planned: HashSet::new(),
             scheduled_builds: HashSet::new(),
             plan: Plan::default(),
@@ -140,6 +154,14 @@ impl<'a> Planner<'a> {
         if self.is_ready(path) {
             return Ok(());
         }
+        if let Some(content) = self.evaluated.content(path) {
+            for r in content.references() {
+                self.need_path(r)?;
+            }
+            self.planned.insert(path.clone());
+            self.plan.steps.push(Step::Add(path.clone(), content));
+            return Ok(());
+        }
         match substitute::plan(self.cache, self.keys, self.store, std::slice::from_ref(path)) {
             Ok(sub) => {
                 self.merge(sub);
@@ -166,7 +188,10 @@ impl<'a> Planner<'a> {
         drv_path: &StorePath,
         wanted: &BTreeSet<String>,
     ) -> Result<BTreeMap<String, StorePath>, BuildError> {
-        let drv = load_drv(self.store, &drv_path.to_string())?;
+        let drv = match self.evaluated.drvs.get(&drv_path.to_string()) {
+            Some(drv) => drv.clone(),
+            None => load_drv(self.store, &drv_path.to_string())?,
+        };
         let name = drv_path.drv_name().expect("a .drv path");
         let all = self.hasher.output_paths(&drv, name)?;
         if let Some(bad) = wanted.iter().find(|o| !all.contains_key(*o)) {
@@ -238,6 +263,7 @@ pub enum Event<'a> {
 enum Work<'a> {
     Download(&'a Planned),
     Install(&'a Planned),
+    Add(&'a StorePath, &'a Content),
     Import(&'a NarInfo),
     Build(&'a BuildStep),
 }
@@ -259,6 +285,9 @@ fn schedule<'a>(plan: &'a Plan, sandbox: &Sandbox) -> (Vec<Task>, Vec<Work<'a>>)
                 jobs.push(Task { after: Vec::new(), kind: DOWNLOAD });
                 work.push(Work::Download(p));
                 (p.info.references.iter().collect(), vec![&p.info.store_path], STORE, Work::Install(p))
+            }
+            Step::Add(path, content) => {
+                (content.references().iter().collect(), vec![path], STORE, Work::Add(path, content))
             }
             Step::Import(i) => (i.references.iter().collect(), vec![&i.store_path], STORE, Work::Import(i)),
             Step::Build(b) => {
@@ -303,6 +332,17 @@ pub fn apply(
     let work = |t: usize| match work[t] {
         Work::Download(p) => Ok(substitute::download(cache, store, p, fetch_event)?),
         Work::Install(p) => Ok(substitute::install(store, p, fetch_event)?),
+        Work::Add(path, content) => {
+            if store.is_valid(path) {
+                return Ok(());
+            }
+            let dest = store.real_path(path);
+            nar::remove_tree(&dest)?;
+            let info = content.write(path, &dest)?;
+            store.register(&info)?;
+            emit(Event::Valid { path, nar_size: info.nar_size });
+            Ok(())
+        }
         Work::Import(info) => {
             let path = &info.store_path;
             if store.is_valid(path) {

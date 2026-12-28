@@ -15,6 +15,7 @@ use rhizo_build::realise::{self, Planner};
 use rhizo_build::sandbox::Sandbox;
 use rhizo_cache::keys::{self, PublicKey};
 use rhizo_cache::{BinaryCache, CACHE_NIXOS_ORG};
+use rhizo_core::evaluated::Evaluated;
 use rhizo_core::store_root::StoreRoot;
 use rhizo_core::{StorePath, hash, json, nar};
 
@@ -67,7 +68,8 @@ fn instantiate(t: &Path, name: &str, expr: &str) -> StorePath {
 }
 
 fn realise(store: &StoreRoot, sb: &Sandbox, cache: &BinaryCache, drv: &StorePath) -> Result<(), BuildError> {
-    let mut planner = Planner::new(cache, &[], store, sb);
+    let evaluated = Evaluated::default();
+    let mut planner = Planner::new(cache, &[], store, sb, &evaluated);
     planner.add_target(&Target { drv_path: drv.clone(), outputs: Default::default() })?;
     realise::apply(cache, store, sb, &planner.finish(), 2, |_| {})
 }
@@ -346,7 +348,8 @@ fn impossible_builds_are_refused_when_planning() {
     ] {
         let drv = instantiate(&t.0, name, &expr(name, extra));
         let cache = empty_cache();
-        let mut planner = Planner::new(&cache, &[], &store, &sb);
+        let evaluated = Evaluated::default();
+        let mut planner = Planner::new(&cache, &[], &store, &sb, &evaluated);
         let e = planner.add_target(&Target { drv_path: drv, outputs: Default::default() }).unwrap_err();
         assert_eq!(e.code(), "build.unsupported", "{name}: {e}");
         assert!(e.to_string().contains(why), "{name}: {e}");
@@ -469,7 +472,8 @@ fn independent_builds_overlap() {
     );
     let store = StoreRoot::new(t.0.join("root"));
     let cache = empty_cache();
-    let mut planner = Planner::new(&cache, &[], &store, &sb);
+    let evaluated = Evaluated::default();
+    let mut planner = Planner::new(&cache, &[], &store, &sb, &evaluated);
     planner.add_target(&Target { drv_path: drv.clone(), outputs: Default::default() }).unwrap();
     let plan = planner.finish();
     let (mut running, mut peak) = (0, 0);
@@ -515,7 +519,8 @@ fn rebuilt_hello_matches_cache_nixos_org() {
     let cache = BinaryCache::new(CACHE_NIXOS_ORG);
     let keys = [PublicKey::parse(keys::CACHE_NIXOS_ORG_KEY).unwrap()];
     let target = host::resolve("nixpkgs#hello").unwrap();
-    let mut planner = Planner::new(&cache, &keys, &store, &sb);
+    let evaluated = Evaluated::default();
+    let mut planner = Planner::new(&cache, &keys, &store, &sb, &evaluated);
     planner.rebuild(target.drv_path.clone());
     planner.add_target(&target).unwrap();
     let plan = planner.finish();

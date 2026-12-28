@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 rhizo-core.workspace = true
 rhizo-cache.workspace = true
+rhizo-eval.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]

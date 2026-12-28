@@ -176,6 +176,10 @@
           "type": "object",
           "properties": {
             "substitute": {"type": "array", "items": {"$ref": "#/$defs/storePath"}},
+            "add": {
+              "description": "Files that the evaluation refers to, copied from where they are.",
+              "type": "array", "items": {"$ref": "#/$defs/storePath"}
+            },
             "import": {
               "description": "Copied from the host's /nix/store.",
               "type": "array", "items": {"$ref": "#/$defs/storePath"}
@@ -188,7 +192,7 @@
               "required": ["tool", "binSh"], "additionalProperties": false
             }
           },
-          "required": ["substitute", "import", "build", "downloadSize", "sandbox"],
+          "required": ["substitute", "add", "import", "build", "downloadSize", "sandbox"],
           "additionalProperties": false
         }
       },

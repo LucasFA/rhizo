@@ -13,11 +13,11 @@ use rhizo_cache::keys::{PublicKey, trusted_signers};
 use rhizo_core::StorePath;
 use rhizo_core::graph::Graph;
 use rhizo_core::narinfo::NarInfo;
-use rhizo_core::store::read_drv;
+
 use rhizo_core::store_root::StoreRoot;
 
 use crate::index::{self, Entry, Index};
-use crate::{BuildError, host};
+use crate::{BuildError, host, installable};
 
 /// Answers for a layer of paths, one per path asked.
 type Fetch<'f> = dyn Fn(&[StorePath]) -> Result<Vec<Option<NarInfo>>, BuildError> + 'f;
@@ -160,8 +160,9 @@ pub fn indexed_roots(dir: &Path, installable: &str) -> Option<Vec<StorePath>> {
 
 /// [`roots`] of a `.drv` path or flake reference, by evaluating it.
 pub fn evaluated_roots(installable: &str) -> Result<Vec<StorePath>, BuildError> {
-    let target = host::resolve(installable)?;
-    let drv = read_drv(&target.drv_path.to_string())?;
+    let instances = installable::instantiate(&[installable])?;
+    let target = &instances.targets[0];
+    let drv = instances.derivation(&target.drv_path.to_string())?;
     let mut out = Vec::new();
     for (name, o) in &drv.outputs {
         if target.outputs.is_empty() || target.outputs.contains(name) {

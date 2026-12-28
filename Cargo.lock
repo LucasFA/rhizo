@@ -293,6 +293,7 @@ version = "0.0.1"
 dependencies = [
  "rhizo-cache",
  "rhizo-core",
+ "rhizo-eval",
  "sha2 0.10.9",
 ]
 

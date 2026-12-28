@@ -69,8 +69,7 @@ commands:
                                       a sandbox. --rebuild builds the targets themselves
                                       and compares their NAR hashes with the cache's.
                                       --jobs is the number of builds at a time (default
-                                      half the CPUs). Evaluation is delegated to the
-                                      host's nix.
+                                      half the CPUs).
   closure [--json] [--sort=added|size|name] [query options] <installable>...
                                       list the runtime closure with each path's size
                                       and the size it adds (what would leave the

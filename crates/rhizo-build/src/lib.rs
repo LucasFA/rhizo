@@ -1,14 +1,15 @@
 //! Realising derivations into a store root: plan what to substitute,
 //! import and build, then do it, building in a bubblewrap sandbox.
 //!
-//! Evaluation is still delegated to the host's Nix ([`host`]); everything
-//! after the `.drv` files exist is rhizo's own.
+//! What rhizo's own evaluator can't do yet is left to the host's Nix
+//! ([`host`]).
 
 pub mod add;
 pub mod attrs_sh;
 mod export_graph;
 pub mod host;
 pub mod index;
+pub mod installable;
 pub mod kill;
 pub mod query;
 pub mod realise;
