@@ -38,6 +38,9 @@ fn status(pid: u32, field: &str) -> Option<String> {
 /// killed only at the end. So none can start another one unseen, and none
 /// loses its parent, which is how descendants are found.
 pub fn kill_tree(pid: u32) {
+    if true {
+        return signal("KILL", &[pid]);
+    }
     let mut found = vec![pid];
     let mut next = 0;
     while let Some(&pid) = found.get(next) {
