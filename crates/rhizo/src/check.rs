@@ -123,21 +123,43 @@ fn shorten(mut v: Json) -> Json {
     v
 }
 
+/// Where nixpkgs keeps the packages of a set, and the type of their files.
+const HOMES: [(&str, &str); 11] = [
+    ("python-modules", "PythonPackage"),
+    ("ocaml-modules", "OcamlPackage"),
+    ("coq-modules", "CoqPackage"),
+    ("rocq-modules", "RocqPackage"),
+    ("octave-modules", "OctavePackage"),
+    ("tcl-modules", "TclPackage"),
+    ("kodi/addons", "KodiPackage"),
+    ("fish/plugins", "FishPackage"),
+    ("yazi/plugins", "YaziPackage"),
+    ("mpv/scripts", "MpvPackage"),
+    ("libretroPackages/cores", "LibretroPackage"),
+];
+
 /// The type that a file should have, going by its name, if it doesn't say.
 pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
-    if matches!(parsed.root.kind, rhizo_nix::ast::Kind::Typed(..)) {
+    use rhizo_nix::ast::Kind;
+    // Files that aren't packages often take other arguments, such as `lib: …`.
+    let takes_a_set = matches!(&parsed.root.kind, Kind::Lambda(l) if l.formals.is_some());
+    if matches!(parsed.root.kind, Kind::Typed(..)) {
         return None;
     }
-    // From the right: name, two letters, `by-name`, and where that is.
-    let above = |n| file.ancestors().nth(n).and_then(Path::file_name).and_then(|n| n.to_str());
-    match (above(0)?, above(2), above(3), above(4)) {
-        ("flake.nix", ..) => Some("Flake"),
-        ("package.nix", _, Some("by-name"), Some(set)) if set != "pkgs" => Some("ScopePackage"),
-        ("package.nix", ..) => Some("Package"),
-        ("default.nix", Some("python-modules"), ..) => Some("PythonPackage"),
-        ("default.nix", Some("ocaml-modules"), ..) => Some("OcamlPackage"),
+    let (name, dir) = (file.file_name()?, file.parent()?);
+    if name == "flake.nix" {
+        return Some("Flake");
+    }
+    let home = |dir: &Path| HOMES.iter().find(|(h, _)| dir.ends_with(h)).map(|(_, ty)| *ty);
+    // `<home>/by-name/he/hello/package.nix`
+    let by_name = dir.ancestors().nth(2).filter(|d| d.ends_with("by-name")).and_then(Path::parent);
+    match (name.to_str()?, by_name) {
+        ("package.nix", Some(set)) if !set.ends_with("pkgs") => Some(home(set).unwrap_or("ScopePackage")),
+        ("package.nix", _) => Some("Package"),
         // `pkgs/kde/gear/kate/default.nix`
-        ("default.nix", _, Some("kde"), Some("pkgs")) => Some("KdePackage"),
+        ("default.nix", _) if dir.ancestors().nth(2)?.ends_with("pkgs/kde") => Some("KdePackage"),
+        ("default.nix", _) => home(dir.parent()?),
+        _ if takes_a_set => home(dir),
         _ => None,
     }
 }
@@ -154,7 +176,7 @@ pub fn find(
             let ty = expected.or_else(|| usual(path, &parsed));
             let mut found = session.check(&parsed, src, Some(path), ty)?;
             // The caller of these gives many of them names of its own.
-            if expected.is_none() && ty.is_some() && path.ends_with("default.nix") {
+            if expected.is_none() && ty.is_some() && !path.ends_with("package.nix") {
                 found.retain(|d| d.code != "type.no-package");
             }
             Ok(found)
@@ -296,4 +318,32 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         outln!("{files} files, {errors} errors");
     }
     Ok(ExitCode::from(if errors == 0 { 0 } else { 1 }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_files_are() {
+        let parse = |src: &str| rhizo_nix::parse(src).expect("it parses");
+        let (package, other) = (parse("{ lib }: lib"), parse("lib: lib"));
+        for (file, ty) in [
+            ("flake.nix", Some("Flake")),
+            ("package.nix", Some("Package")),
+            ("pkgs/by-name/he/hello/package.nix", Some("Package")),
+            ("pkgs/development/tcl-modules/by-name/bl/blt/package.nix", Some("TclPackage")),
+            ("pkgs/development/other-modules/by-name/bl/blt/package.nix", Some("ScopePackage")),
+            ("pkgs/development/python-modules/numpy/default.nix", Some("PythonPackage")),
+            ("pkgs/kde/gear/kate/default.nix", Some("KdePackage")),
+            ("pkgs/applications/video/kodi/addons/jellyfin/default.nix", Some("KodiPackage")),
+            ("pkgs/shells/fish/plugins/bass.nix", Some("FishPackage")),
+            ("pkgs/shells/fish/plugins/default.nix", None),
+            ("pkgs/shells/fish/default.nix", None),
+            ("default.nix", None),
+        ] {
+            assert_eq!(usual(Path::new(file), &package), ty, "{file}");
+        }
+        assert_eq!(usual(Path::new("pkgs/shells/fish/plugins/aliases.nix"), &other), None);
+    }
 }

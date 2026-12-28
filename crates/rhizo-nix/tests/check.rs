@@ -14,8 +14,15 @@ fn set(names: &[(&str, &str)]) -> Shape {
 /// A small nixpkgs.
 fn prelude() -> Prelude {
     let drvs = ["hello", "ripgrep", "zlib", "openssl", "python3"].map(|n| (n, "drv"));
-    let functions =
-        ["fetchurl", "fetchFromGitHub", "runCommand", "writeText", "callPackage", "makeDesktopItem"];
+    let functions = [
+        "fetchurl",
+        "fetchFromGitHub",
+        "runCommand",
+        "writeText",
+        "callPackage",
+        "makeDesktopItem",
+        "buildNimPackage",
+    ];
     let pkgs: Vec<_> = drvs
         .into_iter()
         .chain(functions.map(|n| (n, "lambda")))
@@ -131,6 +138,24 @@ fn fixes() {
     // More than the name is there.
     assert_eq!(fixes("{ zlib }: zlib.\"versoin\""), [None]);
     assert_eq!(fixes("{ zlib }: nothing"), [None]);
+}
+
+/// `buildNimPackage` also takes a function with two arguments.
+#[test]
+fn final_and_previous() {
+    let file = |args: &str| {
+        format!(
+            "{{ buildNimPackage }}: buildNimPackage ({args} {{ pname = \"a\"; version = \"1\"; name = ??; }})"
+        )
+    };
+    let check = |args: &str, name: &str| errors(&file(args).replace("??", name), Some("Package"));
+    for args in ["", "final:", "final: previous:"] {
+        assert_eq!(check(args, "\"a\""), [""; 0], "{args}");
+        assert!(check(args, "1")[0].contains("expected String, found Int"), "{args}");
+    }
+    assert_eq!(check("final:", "final.version"), [""; 0]);
+    assert!(check("final:", "final.vresion")[0].contains("did you mean 'version'?"));
+    assert_eq!(check("final: previous:", "final.version + previous.version"), [""; 0]);
 }
 
 /// Files that `callPackage` of a set in nixpkgs is for.

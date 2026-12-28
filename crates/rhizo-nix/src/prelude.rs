@@ -53,7 +53,7 @@ struct Known {
 
 /// The types of the sets that functions such as `python3.withPackages` give
 /// to their argument.
-const SETS: [(&str, &str); 7] = [
+const SETS: [(&str, &str); 16] = [
     ("PythonPackages", "pkgs.python3Packages"),
     ("HaskellPackages", "pkgs.haskellPackages"),
     ("PerlPackages", "pkgs.perlPackages"),
@@ -61,6 +61,15 @@ const SETS: [(&str, &str); 7] = [
     ("RPackages", "pkgs.rPackages"),
     ("OcamlPackages", "pkgs.ocamlPackages"),
     ("KdePackages", "pkgs.kdePackages"),
+    ("CoqPackages", "pkgs.coqPackages"),
+    ("RocqPackages", "pkgs.rocqPackages"),
+    ("OctavePackages", "pkgs.octavePackages"),
+    ("KodiPackages", "pkgs.kodiPackages"),
+    ("TclPackages", "pkgs.tclPackages"),
+    ("FishPackages", "pkgs.fishPlugins"),
+    ("LibretroPackages", "pkgs.libretro"),
+    ("YaziPackages", "pkgs.yaziPlugins"),
+    ("MpvPackages", "pkgs.mpvScripts"),
 ];
 
 /// The type of what a set's `callPackage` gives to a file is named by this and

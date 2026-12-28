@@ -543,10 +543,15 @@ Open:
       their arguments, 436 are noticed, where it was 11 before; the rest are
       nearly all in names of up to four letters, which are too close to other
       names. The 759 files in `ocaml-modules` and the 432 of KDE have no errors.
+    - **Builders of a few dozen packages each**: Coq, Rocq, Octave, Kodi, Nim,
+      U-Boot, PECL, Tcl, Fish, Libretro, Yazi, mpv and MELPA, and those that
+      people use in their own flakes: `buildVimPlugin`, `mkTmuxPlugin` and
+      `buildVscodeMarketplaceExtension`. Of 1,957 typos planted in the arguments
+      of such calls, 1,613 are noticed, where it was 223 before. The 593 files
+      of these sets have no errors.
     - A file is checked against the nixpkgs in the nearest `flake.lock` above
       it, unless `--nixpkgs` names one.
-  - Open: types for the builders of a few dozen packages each (Coq, Octave,
-    Kodi, Nim, UBoot, …), and for the options of NixOS modules.
+  - Open: types for the options of NixOS modules.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

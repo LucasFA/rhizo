@@ -218,6 +218,58 @@ type HomeAssistantArgs = PythonArgs & {
     owner : String, domain : String, version : String, ignoreVersionRequirement? : [String], ... }
 type AppImageArgs = FhsArgs & {
     contents? : DrvSource, extraPkgs? : Nixpkgs -> [DrvInput], src? : DrvSource, ... }
+type CoqArgs = DrvArgs & {
+    pname : String, version? : Any, fetcher? : Any, owner? : String, domain? : String, repo? : String,
+    defaultVersion? : String | Null, releaseRev? : String -> String, displayVersion? : { ... },
+    release? : { ... : { hash? : String, sha256? : String, rev? : String, tag? : String, ... } },
+    extraBuildInputs? : [DrvInput], extraNativeBuildInputs? : [DrvInput],
+    overrideBuildInputs? : [DrvInput], overrideNativeBuildInputs? : [DrvInput],
+    namePrefix? : [String] | Null, extraInstallFlags? : [String], mlPlugin? : Bool,
+    useMelquiondRemake? : { ... } | Null, dropAttrs? : [String], keepAttrs? : [String],
+    dropDerivationAttrs? : [String], useDune? : Bool, useDuneifVersion? : String -> Bool,
+    opam-name? : String | Null, opam-nameVersion? : String -> (String | Null), ... }
+type RocqArgs = CoqArgs & { useCoq? : Bool, useCoqifVersion? : String -> Bool, setROCQBIN? : Bool, ... }
+type OctaveArgs = DrvArgs & {
+    fullLibName? : String, src : DrvSource, requiredOctavePackages? : [Drv],
+    nativeOctavePkgTestInputs? : [DrvInput], octavePkgTestEnv? : { ... : DrvEnv }, ... }
+type KodiArgs = DrvArgs & { namespace : String, sourceDir? : String, extraRuntimeDependencies? : [Drv], ... }
+type KodiBinaryArgs = KodiArgs & {
+    version : String, extraNativeBuildInputs? : [DrvInput], extraBuildInputs? : [DrvInput],
+    extraCMakeFlags? : [String], extraInstallPhase? : String, ... }
+type NimArgs = DrvArgs & {
+    lockFile? : DrvSource, nimFlags? : [String], nimDefines? : [String], nimRelease? : Bool, ... }
+type UBootArgs = DrvArgs & {
+    defconfig : String, filesToInstall : [String], pythonScriptsToInstall? : { ... : Drv },
+    installDir? : String, extraConfig? : String, extraPatches? : [DrvSource], extraMakeFlags? : [String],
+    extraMeta? : DrvMeta, crossTools? : Bool, stdenv? : Any, ... }
+type PeclArgs = DrvArgs & {
+    pname : String, version : String, hash? : String, sha256? : String, internalDeps? : [Drv],
+    peclDeps? : [Drv], postPhpize? : String, zendExtension? : Bool, ... }
+type TclArgs = DrvArgs & {
+    addTclConfigureFlags? : Bool, tclRequiresCheck? : [String] | String, installCheckTarget? : String, ... }
+type FishPluginArgs = DrvArgs & {
+    src : DrvSource, checkPlugins? : [Drv], checkFunctionDirs? : [String | Path], ... }
+type LibretroArgs = DrvArgs & {
+    core : String, makefile? : String, extraBuildInputs? : [DrvInput], extraNativeBuildInputs? : [DrvInput],
+    libretroCore? : String, normalizeCore? : Bool, includeRetroArch? : Bool, ... }
+type VimPluginArgs = DrvArgs & {
+    src : DrvSource, path? : String, addonInfo? : Any, dependencies? : [Drv], runtimeDeps? : [Drv],
+    nvimSkipModules? : [String] | String, nvimRequireCheck? : [String] | String, ... }
+type TmuxPluginArgs = DrvArgs & {
+    pluginName : String, src : DrvSource, rtpFilePath? : String, namePrefix? : String, path? : String,
+    addonInfo? : Any, ... }
+type VscodeExtensionArgs = DrvArgs & {
+    mktplcRef : {
+        publisher : String, name : String, version : String, arch? : String, sha256? : String, hash? : String },
+    vsix? : DrvSource, ... }
+type YaziPluginArgs = DrvArgs & { pname : String, src : DrvSource, ... }
+type MpvScriptArgs = DrvArgs & {
+    pname : String, scriptPath? : String, extraScriptsToCopy? : [String], runtime-dependencies? : [Drv],
+    passthru? : { scriptName? : String, extraWrapperArgs? : [String | Path | Drv | [Any]], ... }, ... }
+type MelpaArgs = DrvArgs & {
+    pname : String, version : String, ename? : String, commit? : String, files? : String | Null,
+    recipe? : String | Path | Drv, packageRequires? : [DrvInput], propagatedUserEnvPkgs? : [Drv],
+    turnCompilationWarningToError? : Bool, ignoreCompilationError? : Bool, ... }
 
 # The checker treats these two specially: it looks at the file.
 type Import = Any -> Any
@@ -489,6 +541,26 @@ pkgs.flutter*.buildFlutterApplication : Fix FlutterArgs -> Drv
 pkgs.crystal*.buildCrystalPackage : CrystalArgs -> Drv
 pkgs.php*.buildComposerProject2 : Fix ComposerArgs -> Drv
 pkgs.kdePackages.mkKdeDerivation : KdeArgs -> Drv
+pkgs.coqPackages*.mkCoqDerivation : Fix CoqArgs -> Drv
+pkgs.coqPackages*.mkRocqDerivation : Fix RocqArgs -> Drv
+pkgs.rocqPackages*.mkCoqDerivation : Fix CoqArgs -> Drv
+pkgs.rocqPackages*.mkRocqDerivation : Fix RocqArgs -> Drv
+pkgs.octavePackages.buildOctavePackage : OctaveArgs -> Drv
+pkgs.kodiPackages.buildKodiAddon : KodiArgs -> Drv
+pkgs.kodiPackages.buildKodiBinaryAddon : KodiBinaryArgs -> Drv
+# Also `finalAttrs: previousAttrs: { … }`.
+pkgs.buildNimPackage : Fix (NimArgs | (Any -> NimArgs)) -> Drv
+pkgs.buildUBoot : UBootArgs -> Drv
+pkgs.php*.buildPecl : Fix PeclArgs -> Drv
+pkgs.tclPackages*.mkTclDerivation : Fix TclArgs -> Drv
+pkgs.fishPlugins.buildFishPlugin : Fix FishPluginArgs -> Drv
+pkgs.libretro.mkLibretroCore : Fix LibretroArgs -> Drv
+pkgs.vimUtils.buildVimPlugin : VimPluginArgs -> Drv
+pkgs.tmuxPlugins.mkTmuxPlugin : TmuxPluginArgs -> Drv
+pkgs.vscode-utils.buildVscodeMarketplaceExtension : Fix VscodeExtensionArgs -> Drv
+pkgs.yaziPlugins.mkYaziPlugin : Fix YaziPluginArgs -> Drv
+pkgs.mpvScripts.buildLua : Fix MpvScriptArgs -> Drv
+pkgs.emacsPackages.melpaBuild : Fix MelpaArgs -> Drv
 pkgs.buildHomeAssistantComponent : Fix HomeAssistantArgs -> Drv
 pkgs.appimageTools.extract : {
     pname : String, version : String, src : DrvSource, postExtract? : String, ... } -> Drv

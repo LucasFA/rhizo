@@ -1579,7 +1579,11 @@ impl<'a> Checker<'a> {
         self.lazies.push(Lazy::Done(Type::Any));
         let Type::Lazy(i) = arg else { unreachable!() };
         let env = self.lambda_env(l, &arg, env);
-        self.lazies[i] = Lazy::Todo(Todo::Final(t.clone(), &l.body, env.clone()), false);
+        // Some builders also take `finalAttrs: previousAttrs: { … }`.
+        let all = self.expand(t);
+        let sets = all.parts().iter().filter(|t| !matches!(t, Type::Fun(_))).cloned();
+        let base = Rc::new(Type::union(sets));
+        self.lazies[i] = Lazy::Todo(Todo::Final(base, &l.body, env.clone()), false);
         self.check(&l.body, t, &env);
     }
 
