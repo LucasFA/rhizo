@@ -10,11 +10,12 @@
 //! which then are chunks of their own.
 //!
 //! An index file is text: a JSON header line, then one line per attribute,
-//! `attr <tab> outputs to install <tab> out=<base name> <tab> dev=…`. An
-//! attribute that nixpkgs refuses to evaluate (unfree, broken, insecure) is
-//! alone on its line; one whose evaluation failed has `!` and the message.
+//! `attr <tab> about <tab> outputs to install <tab> out=<base name> <tab>
+//! dev=…`, where `about` has the fields of [`About`] with U+001F between them.
+//! An attribute that nixpkgs refuses to evaluate (unfree, broken, insecure)
+//! only has those two; one whose evaluation failed has `!` and the message.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -31,7 +32,7 @@ use crate::host::DEFAULT_OUTPUTS;
 use crate::installable::{self, Pinned};
 
 /// Bumped when the file format or the meaning of an entry changes.
-const FORMAT: u64 = 3;
+const FORMAT: u64 = 4;
 
 /// How many attributes to evaluate at once. More would share more work, but
 /// take more memory.
@@ -46,9 +47,9 @@ const MAX_FAILURES: usize = 100;
 const PACKAGES: &str = "f: s: (f.legacyPackages.${s} or { }) // (f.packages.${s} or { })";
 
 /// What is at an attribute path. For a set of packages, its names. For a
-/// package, the outputs `nix build` would install and every output's path; a
-/// build needs `drvPath`, so a package without one has no usable outputs
-/// either.
+/// package, what [`About`] says, the outputs `nix build` would install and every
+/// output's path; a build needs `drvPath`, so a package without one has no
+/// usable outputs either.
 ///
 /// It enters the sets that Nix enters (`recurseForDerivations = true`). At the
 /// top level, sets marked with an explicit `false` are entered too:
@@ -63,6 +64,9 @@ const AT: &str = r#"defaultOutputs: pkgs: let
     if v.type or null == "derivation" then "drv" else
     if v.recurseForDerivations or false == true then "set" else
     if top && v.recurseForDerivations or null == false && !copy v then "set" else "";
+  about = d: map
+    (v: let r = builtins.tryEval v; in if r.success && builtins.isString r.value then r.value else "")
+    [ (d.pname or d.name) (d.version or "") (d.meta.mainProgram or "") (d.meta.description or "") ];
   package = d: builtins.seq d.drvPath {
     install = defaultOutputs d;
     outputs = builtins.listToAttrs
@@ -71,8 +75,9 @@ const AT: &str = r#"defaultOutputs: pkgs: let
 in path: let
   v = builtins.foldl' (s: n: s.${n}) pkgs path;
   r = builtins.tryEval (kind (builtins.length path == 1) v);
+  p = builtins.tryEval (let p = package v; in builtins.deepSeq p p);
 in if path == [ ] || r.success && r.value == "set" then builtins.attrNames v
-  else if r.success && r.value == "drv" then package v
+  else if r.success && r.value == "drv" then { about = about v; package = if p.success then p.value else null; }
   else false"#;
 
 pub type AttrPath = Vec<String>;
@@ -98,6 +103,39 @@ pub fn show_attr(path: &[String]) -> String {
     names.join(".")
 }
 
+/// What a package says about itself, if it does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct About {
+    /// Without the version.
+    pub name: String,
+    pub version: String,
+    /// The command that `nix run` runs.
+    pub program: String,
+    pub description: String,
+}
+
+impl About {
+    fn from_json(v: &Json) -> Option<About> {
+        let clean = |s: &str| {
+            s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().into()
+        };
+        let mut all = v.as_array()?.iter().map(|v| v.as_str().map(clean));
+        let mut next = || all.next()?;
+        Some(About { name: next()?, version: next()?, program: next()?, description: next()? })
+    }
+
+    fn write(&self, out: &mut String) {
+        let fields = [&*self.name, &self.version, &self.program, &self.description];
+        out.push_str(&fields.join("\x1f"));
+    }
+
+    fn parse(text: &str) -> About {
+        let mut all = text.split('\x1f').map(str::to_owned);
+        let mut next = || all.next().unwrap_or_default();
+        About { name: next(), version: next(), program: next(), description: next() }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Package {
@@ -115,9 +153,6 @@ impl Entry {
     fn from_json(v: &Json) -> Option<Entry> {
         if *v == Json::Null {
             return Some(Entry::Refused);
-        }
-        if let Some(why) = v.as_str() {
-            return Some(Entry::Failed(why.to_owned()));
         }
         let install = v
             .get("install")?
@@ -140,8 +175,10 @@ impl Entry {
         Some(Entry::Package { install, outputs })
     }
 
-    fn write(&self, attr: &str, out: &mut String) {
+    fn write(&self, attr: &str, about: &About, out: &mut String) {
         out.push_str(attr);
+        out.push('\t');
+        about.write(out);
         match self {
             Entry::Refused => {}
             Entry::Failed(why) => {
@@ -159,7 +196,7 @@ impl Entry {
         out.push('\n');
     }
 
-    /// Parses what follows the attribute on its line.
+    /// Parses what follows the attribute and what is said about it.
     fn parse(rest: Option<&str>) -> Option<Entry> {
         let Some(rest) = rest else { return Some(Entry::Refused) };
         if let Some(why) = rest.strip_prefix('!') {
@@ -180,7 +217,7 @@ impl Entry {
 /// What is at an attribute path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
-    Package(Entry),
+    Package(Entry, About),
     /// More names.
     Set(Vec<String>),
     Nothing,
@@ -193,7 +230,11 @@ impl Found {
             Json::Array(names) => {
                 names.iter().map(|n| n.as_str().map(str::to_owned)).collect::<Option<_>>().map(Found::Set)
             }
-            v => Entry::from_json(v).map(Found::Package),
+            Json::Null => Some(Found::Package(Entry::Refused, About::default())),
+            Json::String(why) => Some(Found::Package(Entry::Failed(why.clone()), About::default())),
+            v => {
+                Some(Found::Package(Entry::from_json(v.get("package")?)?, About::from_json(v.get("about")?)?))
+            }
         }
     }
 }
@@ -270,7 +311,7 @@ fn evaluate_all(
     jobs: usize,
     worker: Worker,
     mut on_progress: impl FnMut(Progress),
-) -> Result<BTreeMap<AttrPath, Entry>, BuildError> {
+) -> Result<BTreeMap<AttrPath, (Entry, About)>, BuildError> {
     // Names that `flake#attr` cannot express.
     let usable = |n: &String| !n.is_empty() && !n.contains(|c: char| c == '"' || c.is_control());
     let mut entries = BTreeMap::new();
@@ -302,7 +343,7 @@ fn evaluate_all(
                         );
                         progress.attrs += todo.len() - before;
                     }
-                    Found::Package(entry) => {
+                    Found::Package(entry, about) => {
                         if let Entry::Failed(why) = &entry {
                             failed += 1;
                             if failed > MAX_FAILURES {
@@ -312,7 +353,7 @@ fn evaluate_all(
                                 )));
                             }
                         }
-                        entries.insert(path, entry);
+                        entries.insert(path, (entry, about));
                     }
                 }
             }
@@ -347,8 +388,8 @@ impl Index {
         on_progress: impl FnMut(Progress),
     ) -> Result<Index, BuildError> {
         let mut body = String::new();
-        for (path, entry) in evaluate_all(jobs, worker, on_progress)? {
-            entry.write(&show_attr(&path), &mut body);
+        for (path, (entry, about)) in evaluate_all(jobs, worker, on_progress)? {
+            entry.write(&show_attr(&path), &about, &mut body);
         }
         Ok(Index { url: flake.url(), rev: flake.rev(), system: system.to_owned(), body })
     }
@@ -393,14 +434,49 @@ impl Index {
     /// Every attribute with its entry, sorted as Nix sorts attribute sets.
     pub fn entries(&self) -> impl Iterator<Item = (&str, Entry)> {
         self.body.lines().filter_map(|l| {
-            let (attr, rest) = split_line(l);
+            let (attr, _, rest) = split_line(l);
             Some((attr, Entry::parse(rest)?))
         })
     }
 
+    /// The packages that have all of `words` in what they say about themselves
+    /// or in their attribute, best ones first, each with all attributes that
+    /// are the same package.
+    pub fn search(&self, words: &[&str]) -> Vec<Match> {
+        let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+        let mut found: Vec<Match> = Vec::new();
+        let mut known = HashMap::new();
+        for (attr, text, rest) in self.body.lines().map(split_line) {
+            let lower = |s: &str| s.to_lowercase();
+            let about = About::parse(text);
+            let last = attr.rsplit('.').next().unwrap_or(attr).trim_matches('"');
+            let texts = [last, &about.name, &about.program, &about.description, attr].map(lower);
+            let Some(score) = words.iter().map(|w| score(w, &texts)).sum::<Option<u32>>() else { continue };
+            // Those refused are the same if they say the same.
+            if let Some(i) = known.get(&(text, rest)) {
+                let same: &mut Match = &mut found[*i];
+                same.score = same.score.max(score);
+                same.attrs.push(attr.to_owned());
+                continue;
+            }
+            known.insert((text, rest), found.len());
+            let Some(entry) = Entry::parse(rest) else { continue };
+            found.push(Match { attrs: vec![attr.to_owned()], score, about, entry });
+        }
+        for m in &mut found {
+            m.attrs.sort_by_key(|a| (a.matches('.').count(), a.len()));
+        }
+        // Among equals, packages at the top, and then short names.
+        found.sort_by_cached_key(|m| {
+            let attr = &m.attrs[0];
+            (std::cmp::Reverse(m.score), attr.matches('.').count(), attr.len(), attr.clone())
+        });
+        found
+    }
+
     pub fn get(&self, attr: &[String]) -> Option<Entry> {
         let attr = show_attr(attr);
-        let (_, rest) = self.body.lines().map(split_line).find(|(a, _)| *a == attr)?;
+        let (_, _, rest) = self.body.lines().map(split_line).find(|(a, ..)| *a == attr)?;
         Entry::parse(rest)
     }
 
@@ -408,7 +484,7 @@ impl Index {
     pub fn providers(&self, path: &StorePath) -> Vec<(&str, &str)> {
         let base = path.base_name();
         let mut found = Vec::new();
-        for (attr, rest) in self.body.lines().map(split_line) {
+        for (attr, _, rest) in self.body.lines().map(split_line) {
             for field in rest.into_iter().flat_map(|r| r.split('\t').skip(1)) {
                 if let Some((name, b)) = field.split_once('=') {
                     if b == base {
@@ -422,7 +498,7 @@ impl Index {
 
     pub fn counts(&self) -> Counts {
         let mut c = Counts::default();
-        for (_, rest) in self.body.lines().map(split_line) {
+        for (_, _, rest) in self.body.lines().map(split_line) {
             match rest {
                 None => c.refused += 1,
                 Some(r) if r.starts_with('!') => c.failed += 1,
@@ -433,8 +509,42 @@ impl Index {
     }
 }
 
-fn split_line(l: &str) -> (&str, Option<&str>) {
-    l.split_once('\t').map_or((l, None), |(a, r)| (a, Some(r)))
+/// The attribute, what is said about it, and its [`Entry`].
+fn split_line(l: &str) -> (&str, &str, Option<&str>) {
+    let mut parts = l.splitn(3, '\t');
+    let mut next = || parts.next();
+    (next().unwrap_or_default(), next().unwrap_or_default(), next())
+}
+
+/// A package that was searched for.
+#[derive(Debug)]
+pub struct Match {
+    /// The best one first.
+    pub attrs: Vec<String>,
+    score: u32,
+    pub about: About,
+    pub entry: Entry,
+}
+
+/// How well a word fits: in the name, the package's own name, its main
+/// program, its description, or its whole attribute path.
+fn score(word: &str, [name, package, program, description, attr]: &[String; 5]) -> Option<u32> {
+    let names = [name, package, program];
+    let words =
+        |text: &str, fits: &dyn Fn(&str) -> bool| text.split(|c: char| !c.is_alphanumeric()).any(fits);
+    let whole = |text: &str| words(text, &|w| w == word);
+    // Not in the middle: `rg` is in `large`.
+    let starts = |text: &str| words(text, &|w| w.starts_with(word));
+    Some(match () {
+        _ if names.contains(&&word.to_owned()) => 100,
+        _ if names.iter().any(|n| whole(n)) => 40,
+        _ if names.iter().any(|n| n.starts_with(word)) => 30,
+        _ if names.iter().any(|n| n.contains(word)) => 20,
+        _ if whole(description) => 15,
+        _ if starts(description) => 5,
+        _ if starts(attr) => 1,
+        _ => return None,
+    })
 }
 
 /// Where indexes are kept: `~/.cache/rhizo/index`.
@@ -487,7 +597,9 @@ mod tests {
             },
         ];
         let mut body = String::new();
-        entries.iter().enumerate().for_each(|(i, e)| e.write(&format!("p{i}"), &mut body));
+        let about =
+            About::from_json(&json::parse(r#"["x","1","","An\tx "]"#).unwrap()).expect("four strings");
+        entries.iter().enumerate().for_each(|(i, e)| e.write(&format!("p{i}"), &about, &mut body));
         let index = Index { url: String::new(), rev: None, system: String::new(), body };
         assert_eq!(index.get(&attr("p0")), Some(Entry::Refused));
         assert_eq!(index.get(&attr("p1")), Some(Entry::Failed("no such thing".into())));
@@ -495,5 +607,28 @@ mod tests {
         assert_eq!(index.get(&attr("p")), None);
         assert_eq!(index.providers(&base("x-man")), [("p2", "man")]);
         assert_eq!(index.counts(), Counts { packages: 1, refused: 1, failed: 1 });
+        let found = index.search(&["p2", "AN"]);
+        assert_eq!((found.len(), &*found[0].attrs[0], &*found[0].about.description), (1, "p2", "An x"));
+    }
+
+    #[test]
+    fn best_matches_first() {
+        let line = |attr: &str, about: &str| format!("{attr}\t{}\n", about.replace('|', "\x1f"));
+        let body = [
+            line("ripgrep-all", "ripgrep-all|1|rga|Ripgrep, but also in PDFs"),
+            line("ripgrep", "ripgrep|15|rg|Recursively searches directories for a pattern"),
+            line("python3Packages.numpy", "numpy|2||Scientific tools for Python"),
+            line("python314Packages.numpy", "numpy|2||Scientific tools for Python"),
+            line("vimPlugins.rg", "rg|1||A plugin"),
+            line("big", "big|1||A large program"),
+        ];
+        let index = Index { url: String::new(), rev: None, system: String::new(), body: body.concat() };
+        let search = |words: &[&str]| -> Vec<Vec<String>> {
+            index.search(words).into_iter().map(|m| m.attrs).collect()
+        };
+        assert_eq!(search(&["rg"]), [["ripgrep"], ["vimPlugins.rg"], ["ripgrep-all"]]);
+        assert_eq!(search(&["ripgrep"]), [["ripgrep"], ["ripgrep-all"]]);
+        assert_eq!(search(&["python", "tool"]), [["python3Packages.numpy", "python314Packages.numpy"]]);
+        assert_eq!(search(&["numpy", "pdf"]), [[""; 0]; 0]);
     }
 }

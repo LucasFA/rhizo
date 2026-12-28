@@ -1,4 +1,5 @@
-//! `rhizo index` and `rhizo lookup`: the output-path index of a flake.
+//! `rhizo index`, `rhizo lookup` and `rhizo search`: the index of a flake's
+//! packages.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -139,6 +140,65 @@ pub fn build(o: &Opts) -> Result<ExitCode, String> {
     result.or_else(|e| fail(e, json))
 }
 
+fn load(flake_ref: &str, o: &Opts) -> Result<Index, BuildError> {
+    let (flake, system) = (Pinned::find(flake_ref)?, system(o));
+    Index::load(&index::file(&index::directory()?, &flake, &system))?
+        .ok_or_else(|| BuildError::NoIndex(format!("{} on {system}", flake.url())))
+}
+
+/// `rhizo search [--flake=FLAKE] [--most=N] <word>...`: packages by name,
+/// main program and description.
+pub fn search(o: &Opts) -> Result<ExitCode, String> {
+    let json = o.has("--json");
+    if o.args.iter().all(|w| w.is_empty()) {
+        return Err(format!("search: expected a word\n\n{USAGE}"));
+    }
+    let most = o.count("--most")?.unwrap_or(20);
+    let index = match load(o.value("--flake").unwrap_or("nixpkgs"), o) {
+        Ok(index) => index,
+        Err(e) => return fail(e, json),
+    };
+    let found = index.search(&o.args);
+    for m in found.iter().take(most) {
+        let (attr, about) = (&m.attrs[0], &m.about);
+        let status = match m.entry {
+            Entry::Package { .. } => "ok",
+            Entry::Refused => "refused",
+            Entry::Failed(_) => "failed",
+        };
+        if json {
+            let also: Vec<String> = m.attrs[1..].iter().map(|a| json_str(a)).collect();
+            outln!(
+                r#"{{"attr":{},"also":[{}],"name":{},"version":{},"program":{},"description":{},"status":"{status}"}}"#,
+                json_str(attr),
+                also.join(","),
+                json_str(&about.name),
+                json_str(&about.version),
+                json_str(&about.program),
+                json_str(&about.description)
+            );
+            continue;
+        }
+        let version = if about.version.is_empty() { "" } else { " " }.to_owned() + &about.version;
+        let program = match &*about.program {
+            "" => String::new(),
+            p => format!("  runs {p}"),
+        };
+        let refused = if status == "ok" { "" } else { "  (refused: unfree, broken, …)" };
+        outln!("{attr}{version}{program}{refused}");
+        if !about.description.is_empty() {
+            outln!("  {}", about.description);
+        }
+    }
+    let shown = found.len().min(most);
+    if json {
+        outln!(r#"{{"summary":{{"found":{},"shown":{shown}}}}}"#, found.len());
+    } else if shown < found.len() {
+        outln!("{shown} of {} packages; --most=N shows more", found.len());
+    }
+    Ok(ExitCode::from(if found.is_empty() { 1 } else { 0 }))
+}
+
 /// `rhizo lookup <flake> <attr|store path>...`: attributes to store paths and
 /// back, from the index alone.
 pub fn lookup(o: &Opts) -> Result<ExitCode, String> {
@@ -150,9 +210,7 @@ pub fn lookup(o: &Opts) -> Result<ExitCode, String> {
         return Err(format!("lookup: expected an attribute or a store path\n\n{USAGE}"));
     }
     let result = (|| {
-        let (flake, system) = (Pinned::find(flake_ref)?, system(o));
-        let index = Index::load(&index::file(&index::directory()?, &flake, &system))?
-            .ok_or_else(|| BuildError::NoIndex(format!("{} on {system}", flake.url())))?;
+        let index = load(flake_ref, o)?;
         let mut all = true;
         for q in queries {
             all &= if q.starts_with('/') { providers(&index, q, json)? } else { outputs(&index, q, json)? };

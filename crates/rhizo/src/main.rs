@@ -94,11 +94,18 @@ commands:
   index [--json] [--refresh] [--system=SYSTEM] [--jobs=N] [<flake>]
                                       evaluate every package of a flake (default
                                       nixpkgs) once and keep its output paths, so that
-                                      lookup, closure, why and diff need no evaluation
+                                      lookup, search, closure, why and diff need no
+                                      evaluation
   lookup [--json] [--system=SYSTEM] <flake> <attr-or-store-path>...
                                       print the output paths of attributes, or the
                                       attributes a store path comes from, using only
                                       the index; exit 1 if any has no answer
+  search [--json] [--flake=FLAKE] [--system=SYSTEM] [--most=N] <word>...
+                                      find the packages (default: of nixpkgs) that have
+                                      all words in their name, main program or
+                                      description, best ones first, using only the index;
+                                      exit 1 if there are none. --most is how many to
+                                      print (default 20)
   check [--json] [--fix] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...
                                       check the types in the `#:` comments of Nix files,
                                       and names, against a nixpkgs (default: the one in
@@ -299,6 +306,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         ["clean", rest @ ..] => clean::run(&Opts::parse(rest, &["--json", "--dry-run", "--older-than="])?),
         ["index-worker"] => index::worker(),
         ["lsp", rest @ ..] => lsp::run(&Opts::parse(rest, &["--nixpkgs=", "--stdio"])?),
+        ["search", rest @ ..] => {
+            index::search(&Opts::parse(rest, &["--json", "--flake=", "--system=", "--most="])?)
+        }
         ["lookup", rest @ ..] => index::lookup(&Opts::parse(rest, &["--json", "--system="])?),
         ["closure", rest @ ..] => query::closure(&Opts::parse(rest, query::OPTIONS)?),
         ["why", rest @ ..] => query::why(&Opts::parse(rest, query::OPTIONS)?),

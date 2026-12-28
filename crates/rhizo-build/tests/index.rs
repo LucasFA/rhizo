@@ -171,13 +171,15 @@ fn nixpkgs_sample_matches_nix() {
         for (attr, entry) in names.iter().zip(&entries) {
             let url = &url;
             s.spawn(move || match entry {
-                Found::Package(Entry::Package { outputs, .. }) => {
+                Found::Package(Entry::Package { outputs, .. }, about) => {
+                    assert!(!about.description.is_empty(), "{attr}");
                     for (o, p) in outputs {
                         assert_eq!(nix_out_path(url, attr, o), Some(p.to_string()), "{attr}^{o}");
                     }
                 }
                 other => {
-                    assert_eq!((*attr, other), ("vscode", &Found::Package(Entry::Refused)));
+                    let Found::Package(Entry::Refused, about) = other else { panic!("{attr}: {other:?}") };
+                    assert_eq!((*attr, &*about.name, &*about.program), ("vscode", "vscode", "code"));
                     assert_eq!(nix_out_path(url, attr, "out"), None);
                 }
             });

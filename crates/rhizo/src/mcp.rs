@@ -80,9 +80,21 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "search",
+        read_only: true,
+        help: "Find packages by words in their name, main program and description: \"what provides `rg`\". \
+               Instant, but needs `index` to have run once for the flake (error `index.missing`).",
+        params: &[
+            param("words", Args, true, "A package must have all of them"),
+            param("flake", Text, false, "Default `nixpkgs`"),
+            SYSTEM,
+            param("most", Count, false, "How many packages; default 20"),
+        ],
+    },
+    Tool {
         name: "index",
         read_only: false,
-        help: "Evaluate all packages of a flake once, for `lookup`. Minutes for nixpkgs, and nothing if it \
+        help: "Evaluate all packages of a flake once, for `lookup` and `search`. Minutes for nixpkgs, and nothing if it \
                was done before. Only writes to rhizo's cache directory.",
         params: &[
             param("flake", Arg, false, "Default `nixpkgs`"),

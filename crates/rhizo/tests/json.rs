@@ -232,6 +232,9 @@ fn every_kind_of_line_matches_the_schema() {
     let found = c.check("lookup", &[&flake, "app"], 0);
     let path = found[0].get("outputs").and_then(|o| o.get("out")?.as_str()).unwrap();
     c.check("lookup", &[&flake, "refused", "aborts", "nosuch", path], 1);
+    let found = c.check("search", &[&format!("--flake={flake}"), "--most=1", "app"], 0);
+    assert_eq!(found[0].get("attr").and_then(Json::as_str), Some("app"));
+    c.check("search", &[&format!("--flake={flake}"), "nosuch"], 1);
 
     c.write(
         "names/flake.nix",

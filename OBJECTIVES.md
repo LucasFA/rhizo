@@ -464,6 +464,11 @@ Open:
       flake, and a sample of nixpkgs.
     - **Not needed after all:** `packages.json.br` and `store-paths.xz` don't
       map attributes to paths.
+    - **`rhizo search <word>...`** (G7) finds packages by name, main program
+      and description in 0.2 s: `rhizo search rg` has ripgrep first. For that,
+      the index also has what each package says about itself (28 MB in all,
+      and 13 minutes to build next to other work). The output paths came out
+      the same as before for all 170,614 attributes.
   - Done: `rhizo rebuilds <installable>... <path-or-name>` (G7), "what
     rebuilds if Y changes", over the derivation graph
     (`rhizo-core::drv_graph`).

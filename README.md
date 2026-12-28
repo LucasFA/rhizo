@@ -82,7 +82,7 @@ $ rhizo rebuilds nixpkgs#git zlib | sed -n 5,7p
 ```
 
 `rhizo index` evaluates every package of a flake once (nixpkgs takes about 5
-minutes) and keeps the output paths. After that, lookups evaluate nothing, and neither do
+minutes) and keeps the output paths. After that, lookups and searches evaluate nothing, and neither do
 `closure`, `why` and `diff`:
 
 ```console
@@ -97,6 +97,13 @@ vscode  refused by the flake (unfree, broken, insecure, …)
 $ rhizo lookup nixpkgs /nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3
 /nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3  hello^out
 /nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3  tests.config.allowPkgsInPermittedInsecurePackages^out
+
+$ rhizo search --most=2 json processor
+cq 2026.01.09-17.19  runs cq
+  Clojure Query: A Command-line Data Processor for JSON, YAML, EDN, XML and more
+jq 1.8.2  runs jq
+  Lightweight and flexible command-line JSON processor
+2 of 6 packages; --most=N shows more
 ```
 
 `rhizo check` finds mistakes in Nix files without evaluating them, also in
