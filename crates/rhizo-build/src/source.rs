@@ -352,6 +352,13 @@ pub struct Flake {
     _copy: Option<Scratch>,
 }
 
+impl Flake {
+    /// One that was found before, by another process.
+    pub(crate) fn known(path: PathBuf, store_path: String, locked: Attrs, dir: String) -> Flake {
+        Flake { path, store_path, locked, dir, here: None, _copy: None }
+    }
+}
+
 /// Finds the flake that a reference (without fragment) means.
 pub fn find(flake_ref: &str, sources: &Path) -> Result<Flake, BuildError> {
     let attrs = flake_ref::parse(flake_ref, true).map_err(BuildError::Usage)?;

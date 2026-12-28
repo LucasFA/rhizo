@@ -284,6 +284,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         ["index", rest @ ..] => {
             index::build(&Opts::parse(rest, &["--json", "--refresh", "--system=", "--jobs="])?)
         }
+        ["index-worker"] => index::worker(),
         ["lookup", rest @ ..] => index::lookup(&Opts::parse(rest, &["--json", "--system="])?),
         ["closure", rest @ ..] => query::closure(&Opts::parse(rest, query::OPTIONS)?),
         ["why", rest @ ..] => query::why(&Opts::parse(rest, query::OPTIONS)?),

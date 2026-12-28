@@ -3,36 +3,38 @@
 //! evaluation that builds it, attributes map to store paths, and store paths
 //! back to attributes, without evaluating anything (objectives D3, G7).
 //!
-//! Evaluation is delegated ([`host`]). A single `nix` process evaluating all
-//! of nixpkgs needs more than 15 GiB, so the attributes are listed first and
-//! then evaluated in chunks by a few processes.
+//! Evaluating all of nixpkgs at once takes more memory than most computers
+//! have, and an evaluator frees little of it while it runs. So it is done in
+//! chunks of attributes, each by a [`Worker`] that should be a process of its
+//! own. A set of packages, such as `python3Packages`, answers with its names,
+//! which then are chunks of their own.
 //!
 //! An index file is text: a JSON header line, then one line per attribute,
 //! `attr <tab> outputs to install <tab> out=<base name> <tab> dev=…`. An
 //! attribute that nixpkgs refuses to evaluate (unfree, broken, insecure) is
 //! alone on its line; one whose evaluation failed has `!` and the message.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, mpsc};
+use std::sync::mpsc;
 
 use rhizo_core::StorePath;
 use rhizo_core::json::{self, Json};
+use rhizo_eval::{Error, Options, Value};
 
 use crate::BuildError;
-use crate::host::{self, DEFAULT_OUTPUTS, Eval, LockedFlake};
+use crate::host::DEFAULT_OUTPUTS;
+use crate::installable::{self, Pinned};
 
 /// Bumped when the file format or the meaning of an entry changes.
 const FORMAT: u64 = 3;
 
-/// Limits for one evaluation. The byte limit is for the attribute names,
-/// which are passed in one argument, and Linux allows 128 KiB for that.
-const CHUNK_ATTRS: usize = 2000;
-const CHUNK_BYTES: usize = 64 * 1024;
+/// How many attributes to evaluate at once. More would share more work, but
+/// take more memory.
+const CHUNK: usize = 1000;
 
 /// More attributes than this failing outright (not merely refusing) means
 /// that something else is wrong, such as a full disk.
@@ -42,39 +44,35 @@ const MAX_FAILURES: usize = 100;
 /// `flake#attr` is looked up in. `packages` comes before `legacyPackages`.
 const PACKAGES: &str = "f: s: (f.legacyPackages.${s} or { }) // (f.packages.${s} or { })";
 
-/// Attribute paths of derivations, entering the sets Nix enters
-/// (`recurseForDerivations = true`). At the top level, sets marked with an
-/// explicit `false` are entered too: `python3Packages` is marked so only
-/// because `python314Packages` is the same set. Copies of the whole package
-/// set (`pkgsStatic`, `buildPackages`) are not: they have most of its names.
-/// Attributes that throw are left out: they are removed packages and platform
-/// restrictions, with nothing to look up.
-const LIST: &str = r#"pkgs: let
+/// What is at an attribute path. For a set of packages, its names. For a
+/// package, the outputs `nix build` would install and every output's path; a
+/// build needs `drvPath`, so a package without one has no usable outputs
+/// either.
+///
+/// It enters the sets that Nix enters (`recurseForDerivations = true`). At the
+/// top level, sets marked with an explicit `false` are entered too:
+/// `python3Packages` is marked so only because `python314Packages` is the same
+/// set. Copies of the whole package set (`pkgsStatic`, `buildPackages`) are
+/// not: they have most of its names. Attributes that throw are left out: they
+/// are removed packages and platform restrictions, with nothing to look up.
+const AT: &str = r#"defaultOutputs: pkgs: let
   names = s: builtins.length (builtins.attrNames s);
   copy = v: 2 * names (builtins.intersectAttrs v pkgs) > names pkgs;
   kind = top: v: if !builtins.isAttrs v then "" else
     if v.type or null == "derivation" then "drv" else
     if v.recurseForDerivations or false == true then "set" else
     if top && v.recurseForDerivations or null == false && !copy v then "set" else "";
-  go = prefix: set: builtins.concatMap (n: let
-      path = prefix ++ [ n ];
-      r = builtins.tryEval (kind (prefix == [ ]) set.${n});
-    in if !r.success || r.value == "" then [ ] else if r.value == "drv" then [ path ] else go path set.${n})
-    (builtins.attrNames set);
-in go [ ] pkgs"#;
-
-/// For each attribute path, the outputs `nix build` would install and every
-/// output's path, or null if evaluating them throws. A build needs `drvPath`,
-/// so a package without one has no usable outputs either.
-const OUTPUTS: &str = r#"defaultOutputs: pkgs: map (path: let
-    d = builtins.foldl' (s: n: s.${n}) pkgs path;
-    v = {
-      install = defaultOutputs d;
-      outputs = builtins.listToAttrs
-        (map (o: { name = o; value = d.${o}.outPath; }) (d.outputs or [ "out" ]));
-    };
-    r = builtins.tryEval (builtins.deepSeq [ d.drvPath v ] v);
-  in if r.success then r.value else null)"#;
+  package = d: builtins.seq d.drvPath {
+    install = defaultOutputs d;
+    outputs = builtins.listToAttrs
+      (map (o: { name = o; value = d.${o}.outPath; }) (d.outputs or [ "out" ]));
+  };
+in path: let
+  v = builtins.foldl' (s: n: s.${n}) pkgs path;
+  r = builtins.tryEval (kind (builtins.length path == 1) v);
+in if path == [ ] || r.success && r.value == "set" then builtins.attrNames v
+  else if r.success && r.value == "drv" then package v
+  else false"#;
 
 pub type AttrPath = Vec<String>;
 
@@ -99,10 +97,6 @@ pub fn show_attr(path: &[String]) -> String {
     names.join(".")
 }
 
-fn nix_string(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$"))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Package {
@@ -120,6 +114,9 @@ impl Entry {
     fn from_json(v: &Json) -> Option<Entry> {
         if *v == Json::Null {
             return Some(Entry::Refused);
+        }
+        if let Some(why) = v.as_str() {
+            return Some(Entry::Failed(why.to_owned()));
         }
         let install = v
             .get("install")?
@@ -179,116 +176,148 @@ impl Entry {
     }
 }
 
-pub enum Event {
-    /// The attributes are listed; evaluating them comes next.
-    Listed {
-        attrs: usize,
-    },
-    Evaluated {
-        done: usize,
-        attrs: usize,
-    },
+/// What is at an attribute path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Package(Entry),
+    /// More names.
+    Set(Vec<String>),
+    Nothing,
 }
 
-/// One process per CPU, as far as memory goes: a chunk of nixpkgs takes up
-/// to 1.5 GiB.
+impl Found {
+    fn from_json(v: &Json) -> Option<Found> {
+        match v {
+            Json::Bool(false) => Some(Found::Nothing),
+            Json::Array(names) => {
+                names.iter().map(|n| n.as_str().map(str::to_owned)).collect::<Option<_>>().map(Found::Set)
+            }
+            v => Entry::from_json(v).map(Found::Package),
+        }
+    }
+}
+
+/// Progress: of `attrs` attributes, `done` are evaluated. Sets of packages
+/// have more, which are counted when they are found.
+pub struct Progress {
+    pub done: usize,
+    pub attrs: usize,
+}
+
+/// One worker per CPU, as far as memory goes: a chunk of nixpkgs takes up to
+/// 2 GiB.
 pub fn default_jobs() -> usize {
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     let available_kib = fs::read_to_string("/proc/meminfo").ok().and_then(|m| {
         let line = m.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
         line.trim().strip_suffix(" kB")?.parse::<usize>().ok()
     });
-    available_kib.map_or(1, |k| cpus.min(k / (2 * 1024 * 1024))).max(1)
+    available_kib.map_or(1, |k| cpus.min(k / (5 << 19))).max(1)
 }
 
-fn on_packages(flake: &LockedFlake, system: &str, function: &str) -> String {
-    let (url, system) = (nix_string(&flake.url), nix_string(system));
-    format!("({function}) (({PACKAGES}) (builtins.getFlake {url}) {system})")
+/// Something to evaluate about the packages of a flake.
+#[derive(Debug, Clone, Copy)]
+pub enum Ask<'a> {
+    /// What a function, given as text, makes of all of them.
+    Apply(&'a str),
+    /// What is at each of these.
+    At(&'a [AttrPath]),
 }
 
-fn list(flake: &LockedFlake, system: &str) -> Result<Vec<AttrPath>, BuildError> {
-    let answer = match host::eval(&on_packages(flake, system, LIST))? {
-        Eval::Value(v) => v,
-        Eval::Failed(why) => return Err(BuildError::Host(format!("listing {}: {why}", flake.url))),
-    };
-    let paths: Option<Vec<AttrPath>> = answer.as_array().and_then(|v| {
-        v.iter().map(|p| p.as_array()?.iter().map(|n| n.as_str().map(str::to_owned)).collect()).collect()
-    });
-    let mut paths = paths.ok_or_else(|| BuildError::Host("nix eval: unexpected attribute list".into()))?;
+/// Has [`answer`] answer, in another process.
+pub type Worker<'a> = &'a (dyn Fn(Ask) -> Result<Json, BuildError> + Sync);
+
+/// Evaluates in this process. The memory for it stays in use.
+pub fn answer(flake: &Pinned, system: &str, ask: Ask) -> Result<Json, BuildError> {
+    let options = Options { pure: true, fetch: installable::fetcher(), ..Options::default() };
+    rhizo_eval::run(options, |eval| {
+        let call = |f: &str, v: &Value| eval.call_with(&eval.eval_str(&format!("({f})"), "/")?, v);
+        let failed = |e: Box<Error>| BuildError::Eval { code: e.code, message: eval.explain(&e) };
+        let json = |v: &Value| json::parse(&eval.to_json_text(v)?).map_err(Error::new);
+        let packages = flake.value(eval).and_then(|flake| {
+            let packages = call(PACKAGES, &flake)?;
+            eval.call_with(&packages, &Value::str(system))
+        });
+        let packages = packages.map_err(failed)?;
+        let attrs = match ask {
+            Ask::Apply(function) => return call(function, &packages).and_then(|v| json(&v)).map_err(failed),
+            Ask::At(attrs) => attrs,
+        };
+        let at = call(&format!("({AT}) {DEFAULT_OUTPUTS}"), &packages).map_err(failed)?;
+        let entry = |path: &AttrPath| {
+            let path = path.iter().map(Value::str).collect();
+            match eval.call_with(&at, &Value::list(path)).and_then(|v| json(&v)) {
+                Ok(v) => v,
+                Err(e) if matches!(e.code, "eval.throw" | "eval.assert") => Json::Null,
+                Err(e) => Json::String(e.message),
+            }
+        };
+        Ok(Json::Array(attrs.iter().map(entry).collect()))
+    })
+}
+
+/// What is at each of `attrs`.
+pub fn evaluate(worker: Worker, attrs: &[AttrPath]) -> Result<Vec<Found>, BuildError> {
+    let answer = worker(Ask::At(attrs))?;
+    let found: Option<Vec<Found>> = answer.as_array().and_then(|v| v.iter().map(Found::from_json).collect());
+    let found = found.filter(|found| found.len() == attrs.len());
+    found.ok_or_else(|| BuildError::Host("unexpected answer for a chunk".into()))
+}
+
+/// Everything below the empty path, with `jobs` workers at a time.
+fn evaluate_all(
+    jobs: usize,
+    worker: Worker,
+    mut on_progress: impl FnMut(Progress),
+) -> Result<BTreeMap<AttrPath, Entry>, BuildError> {
     // Names that `flake#attr` cannot express.
-    paths.retain(|p| p.iter().all(|n| !n.is_empty() && !n.contains(|c: char| c == '"' || c.is_control())));
-    Ok(paths)
-}
-
-/// Evaluates `attrs` in one process. If something in there fails outright,
-/// which `tryEval` doesn't catch, halves the chunk until it is found.
-pub fn evaluate(flake: &LockedFlake, system: &str, attrs: &[AttrPath]) -> Result<Vec<Entry>, BuildError> {
-    let mut entries = Vec::new();
-    evaluate_into(flake, system, attrs, &AtomicUsize::new(0), &mut entries)?;
-    Ok(entries)
-}
-
-fn evaluate_into(
-    flake: &LockedFlake,
-    system: &str,
-    attrs: &[AttrPath],
-    failures: &AtomicUsize,
-    entries: &mut Vec<Entry>,
-) -> Result<(), BuildError> {
-    if attrs.is_empty() {
-        return Ok(());
-    }
-    let mut expr = on_packages(flake, system, &format!("({OUTPUTS}) {DEFAULT_OUTPUTS}"));
-    expr.push_str(" [");
-    for a in attrs {
-        expr.push_str(" [");
-        a.iter().for_each(|n| expr.push_str(&nix_string(n)));
-        expr.push(']');
-    }
-    expr.push_str(" ]");
-    match host::eval(&expr)? {
-        Eval::Value(v) => {
-            let got: Option<Vec<Entry>> = v.as_array().and_then(|v| v.iter().map(Entry::from_json).collect());
-            match got {
-                Some(got) if got.len() == attrs.len() => entries.extend(got),
-                _ => return Err(BuildError::Host("nix eval: unexpected answer for a chunk".into())),
+    let usable = |n: &String| !n.is_empty() && !n.contains(|c: char| c == '"' || c.is_control());
+    let mut entries = BTreeMap::new();
+    // Neighbours stay together: they share most of their evaluation.
+    let mut todo = VecDeque::from([AttrPath::new()]);
+    let (mut running, mut failed, mut progress) = (0, 0, Progress { done: 0, attrs: 0 });
+    std::thread::scope(|s| {
+        let (tx, rx) = mpsc::channel();
+        loop {
+            while running < jobs.max(1) && !todo.is_empty() {
+                let chunk: Vec<AttrPath> = todo.drain(..CHUNK.min(todo.len())).collect();
+                let tx = tx.clone();
+                s.spawn(move || tx.send(evaluate(worker, &chunk).map(|found| (chunk, found))));
+                running += 1;
             }
-        }
-        Eval::Failed(why) if attrs.len() == 1 => {
-            if failures.fetch_add(1, Ordering::Relaxed) >= MAX_FAILURES {
-                return Err(BuildError::Host(format!(
-                    "more than {MAX_FAILURES} attributes fail to evaluate; the last is {}: {why}",
-                    show_attr(&attrs[0])
-                )));
+            if running == 0 {
+                return Ok(entries);
             }
-            entries.push(Entry::Failed(why));
+            let (chunk, found) = rx.recv().expect("this thread has a sender too")?;
+            running -= 1;
+            for (path, found) in chunk.into_iter().zip(found) {
+                progress.done += usize::from(!path.is_empty());
+                match found {
+                    Found::Nothing => {}
+                    Found::Set(names) => {
+                        let before = todo.len();
+                        todo.extend(
+                            names.into_iter().filter(usable).map(|n| [path.as_slice(), &[n]].concat()),
+                        );
+                        progress.attrs += todo.len() - before;
+                    }
+                    Found::Package(entry) => {
+                        if let Entry::Failed(why) = &entry {
+                            failed += 1;
+                            if failed > MAX_FAILURES {
+                                let attr = show_attr(&path);
+                                return Err(BuildError::Host(format!(
+                                    "more than {MAX_FAILURES} attributes fail to evaluate; one is {attr}: {why}"
+                                )));
+                            }
+                        }
+                        entries.insert(path, entry);
+                    }
+                }
+            }
+            on_progress(Progress { ..progress });
         }
-        Eval::Failed(_) => {
-            let (a, b) = attrs.split_at(attrs.len() / 2);
-            evaluate_into(flake, system, a, failures, entries)?;
-            evaluate_into(flake, system, b, failures, entries)?;
-        }
-    }
-    Ok(())
-}
-
-/// Consecutive runs of `attrs`: neighbours share most of their evaluation.
-fn chunks(attrs: &[AttrPath]) -> Vec<&[AttrPath]> {
-    let mut chunks = Vec::new();
-    let (mut start, mut bytes) = (0, 0);
-    for (i, a) in attrs.iter().enumerate() {
-        // Quotes, brackets and spaces, and room for escapes.
-        let len = a.iter().map(|n| nix_string(n).len()).sum::<usize>() + 3;
-        if i > start && (i - start == CHUNK_ATTRS || bytes + len > CHUNK_BYTES) {
-            chunks.push(&attrs[start..i]);
-            (start, bytes) = (i, 0);
-        }
-        bytes += len;
-    }
-    if start < attrs.len() {
-        chunks.push(&attrs[start..]);
-    }
-    chunks
+    })
 }
 
 pub struct Index {
@@ -308,57 +337,19 @@ pub struct Counts {
 }
 
 impl Index {
-    /// Lists and evaluates every package of `flake`, `jobs` chunks at a time.
+    /// Evaluates every package of `flake`, with `jobs` workers at a time.
     pub fn build(
-        flake: &LockedFlake,
+        flake: &Pinned,
         system: &str,
         jobs: usize,
-        mut on_event: impl FnMut(Event),
+        worker: Worker,
+        on_progress: impl FnMut(Progress),
     ) -> Result<Index, BuildError> {
-        let attrs = list(flake, system)?;
-        on_event(Event::Listed { attrs: attrs.len() });
-        let chunks = chunks(&attrs);
-        let (next, failures, stop) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
-        let results: Mutex<BTreeMap<usize, Vec<Entry>>> = Mutex::default();
-        let (tx, rx) = mpsc::channel::<Result<usize, BuildError>>();
-        std::thread::scope(|s| {
-            for _ in 0..jobs.max(1).min(chunks.len()) {
-                let tx = tx.clone();
-                s.spawn(|| {
-                    let tx = tx;
-                    while !stop.load(Ordering::Relaxed) {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(chunk) = chunks.get(i) else { break };
-                        let mut entries = Vec::with_capacity(chunk.len());
-                        let r = evaluate_into(flake, system, chunk, &failures, &mut entries);
-                        results.lock().expect("no panics while locked").insert(i, entries);
-                        let _ = tx.send(r.map(|()| chunk.len()));
-                    }
-                });
-            }
-            drop(tx);
-            let mut done = 0;
-            let mut first_error = None;
-            for r in rx {
-                match r {
-                    Ok(n) => {
-                        done += n;
-                        on_event(Event::Evaluated { done, attrs: attrs.len() });
-                    }
-                    Err(e) => {
-                        stop.store(true, Ordering::Relaxed);
-                        first_error.get_or_insert(e);
-                    }
-                }
-            }
-            first_error.map_or(Ok(()), Err)
-        })?;
         let mut body = String::new();
-        let results = results.into_inner().expect("no panics while locked");
-        for (a, e) in attrs.iter().zip(results.into_values().flatten()) {
-            e.write(&show_attr(a), &mut body);
+        for (path, entry) in evaluate_all(jobs, worker, on_progress)? {
+            entry.write(&show_attr(&path), &mut body);
         }
-        Ok(Index { url: flake.url.clone(), rev: flake.rev.clone(), system: system.to_owned(), body })
+        Ok(Index { url: flake.url(), rev: flake.rev(), system: system.to_owned(), body })
     }
 
     /// Writes the index in one step, so that readers never see half of it.
@@ -449,10 +440,9 @@ pub fn directory() -> Result<PathBuf, BuildError> {
     crate::cache_dir("index")
 }
 
-/// The index file for a flake in `dir`. The fingerprint is Nix's own
-/// evaluation cache key: it covers the source tree and all locked inputs.
-pub fn file(dir: &Path, flake: &LockedFlake, system: &str) -> PathBuf {
-    dir.join(format!("{}-{system}.tsv", flake.fingerprint))
+/// The index file for a flake in `dir`.
+pub fn file(dir: &Path, flake: &Pinned, system: &str) -> PathBuf {
+    dir.join(format!("{}-{system}.tsv", flake.fingerprint()))
 }
 
 #[cfg(test)]
@@ -473,19 +463,6 @@ mod tests {
         for bad in ["", "a.", ".a", "a..b", "a.\"b"] {
             assert_eq!(parse_attr(bad), None, "{bad}");
         }
-        assert_eq!(nix_string(r#"a"${b}\"#), r#""a\"\${b}\\""#);
-    }
-
-    #[test]
-    fn chunks_cover_everything_within_limits() {
-        let long = "x".repeat(CHUNK_BYTES / 4);
-        let mut attrs: Vec<AttrPath> = (0..CHUNK_ATTRS * 2 + 1).map(|i| vec![format!("a{i}")]).collect();
-        attrs.extend((0..10).map(|_| vec![long.clone()]));
-        let c = chunks(&attrs);
-        assert_eq!(c.concat(), attrs);
-        assert!(c.len() > 4 && c.iter().all(|c| !c.is_empty() && c.len() <= CHUNK_ATTRS));
-        assert!(c.iter().all(|c| c.iter().map(|a| a[0].len()).sum::<usize>() <= CHUNK_BYTES));
-        assert!(chunks(&[]).is_empty());
     }
 
     #[test]

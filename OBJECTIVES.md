@@ -434,22 +434,22 @@ Open:
       plans: planning firefox (311 paths) went from 30 s to 6 s.
   - Done: the output-path index (D3), `rhizo index` and `rhizo lookup`
     (`rhizo-build::index`).
-    - **One evaluation per locked flake,** delegated to `nix eval` and cached
-      under Nix's flake fingerprint in `~/.cache/rhizo/index`. It uses the
+    - **One evaluation per locked flake,** cached in `~/.cache/rhizo/index`
+      under a hash of the flake and all that its inputs are. It uses the
       flake's own `packages` and `legacyPackages`, so an entry is what
       `nixpkgs#attr` means.
     - **Which sets are entered:** those Nix enters (`recurseForDerivations`),
       and at the top level also those marked explicitly not to be, such as
       `python3Packages`, `rPackages` and `emacsPackages`. Copies of the whole
       package set (`pkgsStatic`, `buildPackages`) are left out.
-    - **In chunks:** a single `nix-env -qaP --out-path` over nixpkgs was
-      killed for lack of memory on a 16 GB machine. Listing the attributes
-      first (4.5 GiB) and evaluating 2,000 at a time (up to 1.5 GiB each)
-      takes under 4 minutes with 4 processes, and the file is 18 MB.
+    - **In chunks:** a single process needs more than 16 GB for nixpkgs. So
+      processes evaluate 1,000 attributes each (up to 2 GiB), and answer with
+      a package's outputs or with the names in a set of packages, which become
+      chunks of their own. It takes 5 minutes with 4 processes, and the file
+      is 18 MB. (With `nix`, before M6, it took 4.)
     - **Entries** are a package's outputs, or "refused" (unfree, broken,
       insecure: whatever makes `drvPath` throw), or "failed" with the error,
-      for what Nix code cannot catch. Failures are isolated by halving the
-      chunk.
+      for what Nix code cannot catch.
     - **Lookups** go from attribute to store paths and back in about 0.1 s.
     - **Closure queries use it** when the flake has an index, and evaluate
       otherwise: `rhizo closure nixpkgs#firefox` takes 4 s instead of 20 s.
@@ -573,13 +573,16 @@ Open:
       and takes 0.4 seconds once nixpkgs is there. GitHub's branches come from
       Git, not from its API, which refuses after 60 questions an hour.
       SourceHut is untested: its archives answered 502 on 2026-12-28.
+    - **`rhizo index` and `check`** use it. The index of nixpkgs has the same
+      output paths as the one that `nix` evaluated, for all 170,613 attributes.
+    - **Memory** is about 1.2 times what Nix needs for firefox. Unlike Nix we
+      collect no garbage: values that refer to each other stay until the end.
     - **Sets inside nixpkgs** agree too: 89,442 attributes of 23 sets, among
       them all of `python3Packages`, `haskellPackages` and `rPackages`. Of
       `pkgsMusl` and the cross-compiled sets only a small part was compared,
       and nothing of `pkgsStatic`: an error that Nix cannot catch ends each
       run of 500 names.
   - Open:
-    - `rhizo index` and `check` still evaluate with `nix`.
     - Import from derivation, and references of files that `readFile` reads
       from the store.
     - The rest of `pkgsStatic`, `pkgsMusl` and `pkgsCross`, compared with Nix.

@@ -17,7 +17,8 @@ use rhizo_core::narinfo::NarInfo;
 use rhizo_core::store_root::StoreRoot;
 
 use crate::index::{self, Entry, Index};
-use crate::{BuildError, host, installable};
+use crate::installable::{self, Pinned};
+use crate::{BuildError, host};
 
 /// Answers for a layer of paths, one per path asked.
 type Fetch<'f> = dyn Fn(&[StorePath]) -> Result<Vec<Option<NarInfo>>, BuildError> + 'f;
@@ -145,8 +146,8 @@ pub fn indexed_roots(dir: &Path, installable: &str) -> Option<Vec<StorePath>> {
     let attr = index::parse_attr(attr)?;
     // Without any index, don't spend time on resolving the flake.
     let _any = std::fs::read_dir(dir).ok()?.next()?;
-    let (flake, system) = (host::lock_flake(flake_ref).ok()?, host::system().ok()?);
-    let index = Index::load(&index::file(dir, &flake, &system)).ok()??;
+    let flake = Pinned::find(flake_ref).ok()?;
+    let index = Index::load(&index::file(dir, &flake, &installable::system())).ok()??;
     let Entry::Package { install, outputs } = index.get(&attr)? else { return None };
     match wanted {
         Some("*") => Some(outputs.into_values().collect()),

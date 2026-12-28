@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rhizo_build::BuildError;
-use rhizo_build::host::{self, Eval};
-use rhizo_build::index;
+use rhizo_build::index::{self, Ask};
+use rhizo_build::installable::{self, Pinned};
 use rhizo_core::json::{self, Json};
 use rhizo_nix::{Names, Prelude, Session, Shape, position};
 
@@ -56,22 +56,14 @@ fn shape(v: &Json) -> Shape {
 
 /// Evaluated once for each version of a flake, which takes about 15 seconds.
 fn names(flake_ref: &str) -> Result<Names, BuildError> {
-    let (flake, system) = (host::lock_flake(flake_ref)?, host::system()?);
-    let file = index::directory()?.join(format!("{}-{system}.names{FORMAT}.json", flake.fingerprint));
+    let (flake, system) = (Pinned::find(flake_ref)?, installable::system());
+    let file = index::directory()?.join(format!("{}-{system}.names{FORMAT}.json", flake.fingerprint()));
     let cached = fs::read_to_string(&file).ok().and_then(|s| json::parse(&s).ok());
     let v = match cached {
         Some(v) => v,
         None => {
             eprintln!("rhizo: listing what {flake_ref} has (once for each version)");
-            let expr = format!(
-                "({NAMES}) (builtins.getFlake {}).legacyPackages.{}",
-                json_str(&flake.url),
-                json_str(&system)
-            );
-            let v = match host::eval(&expr)? {
-                Eval::Value(v) => shorten(v),
-                Eval::Failed(e) => return Err(BuildError::Host(format!("{flake_ref}: {e}"))),
-            };
+            let v = shorten(crate::index::ask(&flake, &system, Ask::Apply(NAMES))?);
             fs::create_dir_all(index::directory()?)?;
             let tmp = file.with_extension(format!("tmp{}", std::process::id()));
             fs::write(&tmp, v.dump())?;

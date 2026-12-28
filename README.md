@@ -81,7 +81,7 @@ $ rhizo rebuilds nixpkgs#git zlib | sed -n 5,7p
    2  glibc-2.44  (uses python-3.14.6)
 ```
 
-`rhizo index` evaluates every package of a flake once (nixpkgs takes about 4
+`rhizo index` evaluates every package of a flake once (nixpkgs takes about 5
 minutes) and keeps the output paths. After that, lookups evaluate nothing, and neither do
 `closure`, `why` and `diff`:
 

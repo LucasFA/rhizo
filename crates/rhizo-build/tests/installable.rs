@@ -8,7 +8,7 @@ fn nixpkgs_installables_as_in_nix() {
     if std::env::var("RHIZO_PARITY_NIXPKGS").as_deref() == Ok("0") {
         return eprintln!("skipping: RHIZO_PARITY_NIXPKGS=0");
     }
-    if let Err(e) = host::lock_flake("nixpkgs") {
+    if let Err(e) = host::flake_source("nixpkgs") {
         return eprintln!("skipping: cannot resolve nixpkgs: {e}");
     }
     let installables = [

@@ -76,29 +76,6 @@ pub fn resolve(installable: &str) -> Result<Target, BuildError> {
     Ok(Target { drv_path, outputs })
 }
 
-/// A flake reference resolved to one exact source.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LockedFlake {
-    /// The locked reference, which always means the same source.
-    pub url: String,
-    /// Nix's evaluation cache key for the flake: a hash over its source and
-    /// all its locked inputs.
-    pub fingerprint: String,
-    /// The Git revision, for sources that have one.
-    pub rev: Option<String>,
-}
-
-/// Resolves a flake reference (`nixpkgs`, `github:…`, a directory).
-pub fn lock_flake(flake_ref: &str) -> Result<LockedFlake, BuildError> {
-    let out = run("nix", &["flake", "metadata", "--json", "--", flake_ref])?;
-    let json = json::parse(&out).map_err(|e| BuildError::Host(format!("nix flake metadata: {e}")))?;
-    let field = |k: &str| json.get(k).and_then(Json::as_str).map(str::to_owned);
-    match (field("url"), field("fingerprint")) {
-        (Some(url), Some(fingerprint)) => Ok(LockedFlake { url, fingerprint, rev: field("revision") }),
-        _ => Err(BuildError::Host(format!("{flake_ref} cannot be locked (uncommitted changes?)"))),
-    }
-}
-
 /// Gets the source of a flake, and gives its store path and locked reference.
 pub fn flake_source(flake_ref: &str) -> Result<(String, Attrs), BuildError> {
     let out = run("nix", &["flake", "metadata", "--json", "--", flake_ref])?;
@@ -108,43 +85,6 @@ pub fn flake_source(flake_ref: &str) -> Result<(String, Attrs), BuildError> {
         (Some(path), Some(locked)) => Ok((path.to_owned(), locked.clone())),
         _ => Err(BuildError::Host(format!("nix flake metadata says nothing of the source of {flake_ref}"))),
     }
-}
-
-/// The system Nix builds for by default, such as `x86_64-linux`.
-pub fn system() -> Result<String, BuildError> {
-    run("nix", &["config", "show", "system"])
-}
-
-/// What evaluating an expression came to.
-pub enum Eval {
-    Value(Json),
-    /// Nix reported an evaluation error; this is its message.
-    Failed(String),
-}
-
-/// Evaluates an expression to JSON in pure mode, without writing `.drv`
-/// files and without building anything (no import from derivation). It is an
-/// error, not [`Eval::Failed`], if `nix` cannot run or is killed.
-pub fn eval(expr: &str) -> Result<Eval, BuildError> {
-    let out = Command::new("nix")
-        .args(["eval", "--json", "--read-only", "--option", "allow-import-from-derivation", "false"])
-        .args(["--expr", expr])
-        .output()
-        .map_err(|e| BuildError::Host(format!("cannot run nix: {e}")))?;
-    if out.status.code().is_none() {
-        return Err(BuildError::Host(format!(
-            "nix eval was killed ({}); if memory ran out, run fewer jobs",
-            out.status
-        )));
-    }
-    if !out.status.success() {
-        // The stack trace comes first, and the actual error last.
-        let err = String::from_utf8_lossy(&out.stderr);
-        let why = err.rfind("error: ").map_or(&*err, |i| &err[i + "error: ".len()..]);
-        return Ok(Eval::Failed(why.trim().to_owned()));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    json::parse(&text).map(Eval::Value).map_err(|e| BuildError::Host(format!("nix eval: {e}")))
 }
 
 /// What the host's Nix is configured to build, and how.

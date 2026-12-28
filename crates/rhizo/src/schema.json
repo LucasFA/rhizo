@@ -38,7 +38,7 @@
     "diff": {"oneOf": [{"$ref": "#/$defs/diffName"}, {"$ref": "#/$defs/diffSummary"}, {"$ref": "#/$defs/error"}]},
     "index": {
       "oneOf": [
-        {"$ref": "#/$defs/indexListed"}, {"$ref": "#/$defs/indexEvaluated"}, {"$ref": "#/$defs/index"},
+        {"$ref": "#/$defs/indexEvaluated"}, {"$ref": "#/$defs/index"},
         {"$ref": "#/$defs/error"}
       ]
     },
@@ -368,11 +368,6 @@
       "type": "object",
       "properties": {"target": {"type": "string"}, "found": {"const": false}},
       "required": ["target", "found"], "additionalProperties": false
-    },
-    "indexListed": {
-      "type": "object",
-      "properties": {"event": {"const": "listed"}, "attrs": {"type": "integer"}},
-      "required": ["event", "attrs"], "additionalProperties": false
     },
     "indexEvaluated": {
       "type": "object",

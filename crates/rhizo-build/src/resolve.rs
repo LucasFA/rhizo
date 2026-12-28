@@ -334,7 +334,7 @@ fn config_dirs() -> (PathBuf, Option<PathBuf>) {
 }
 
 /// A setting from Nix's configuration files, unless none has it.
-fn setting(name: &str) -> Option<String> {
+pub(crate) fn setting(name: &str) -> Option<String> {
     let (system, user) = config_dirs();
     let mut value = None;
     read_settings(&system.join("nix.conf"), name, &mut value);

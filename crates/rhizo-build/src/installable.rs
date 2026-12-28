@@ -1,15 +1,16 @@
 //! Installables: attributes of flakes (`nixpkgs#hello^out,man`) and `.drv`
 //! files, evaluated by rhizo itself.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use rhizo_core::evaluated::Evaluated;
 use rhizo_core::flake_lock::{self, LockFile};
-use rhizo_core::flake_ref::Attrs;
+use rhizo_core::flake_ref::{self, Attrs};
+use rhizo_core::json::Json;
 use rhizo_core::store::read_drv;
-use rhizo_core::{Derivation, DrvError, StorePath};
+use rhizo_core::{Derivation, DrvError, StorePath, hash, nixbase32};
 use rhizo_eval::{Change, Error, Eval, Options, Relocked, Resolved, Source, Update, Value};
 
 use crate::host::{self, Target};
@@ -18,6 +19,12 @@ use crate::resolve::{self, Registries};
 use crate::{BuildError, source};
 
 const STORE_DIR: &str = "/nix/store/";
+
+/// The system that packages are for unless another is named, such as
+/// `x86_64-linux`: this one, or what Nix is configured to build for.
+pub fn system() -> String {
+    resolve::setting("system").unwrap_or_else(|| Options::default().system)
+}
 
 /// Gets the sources that a lock file names.
 pub fn fetcher() -> Option<rhizo_eval::Fetch> {
@@ -63,7 +70,7 @@ pub fn instantiate(installables: &[&str]) -> Result<Instances, BuildError> {
         targets.push(Err((flakes.len() - 1, path, outputs, *installable)));
     }
     let options = Options { pure: true, fetch: fetcher(), ..Options::default() };
-    let system = options.system.clone();
+    let system = system();
     let (targets, evaluated) = rhizo_eval::run(options, |eval| {
         let resolve = |target| {
             let (flake, path, outputs, installable): (usize, Vec<String>, Option<&str>, &str) = match target {
@@ -132,18 +139,95 @@ fn lock_text(flake: &source::Flake) -> Result<Option<String>, Box<Error>> {
 
 /// The outputs, inputs and so on of a flake.
 pub fn flake_value(eval: &Eval, flake: &source::Flake) -> Result<Value, Box<Error>> {
+    eval.flake(&source_of(flake), &flake.dir, effective_lock(eval, flake)?.as_deref())
+}
+
+/// The lock file that a flake has. If that is not up to date, and nobody here
+/// can change it for good, one that is.
+fn effective_lock(eval: &Eval, flake: &source::Flake) -> Result<Option<String>, Box<Error>> {
     let text = lock_text(flake)?;
+    if flake.here.is_some() {
+        return Ok(text);
+    }
     match eval.flake(&source_of(flake), &flake.dir, text.as_deref()) {
-        // Nobody here can lock it for good.
-        Err(e) if e.code == "eval.flake-lock" && flake.here.is_none() => {
+        Err(e) if e.code == "eval.flake-lock" => {
             eprintln!(
                 "rhizo: using inputs as they are now, because {}",
                 e.message.replace("; `rhizo flake lock` updates it", "")
             );
-            let lock = relock(eval, flake, &Update::default())?.lock.show();
-            eval.flake(&source_of(flake), &flake.dir, Some(&lock))
+            Ok(Some(relock(eval, flake, &Update::default())?.lock.show()))
         }
-        result => result,
+        // Other mistakes in it are better explained later.
+        _ => Ok(text),
+    }
+}
+
+/// A flake together with what its inputs are, so that evaluating it again
+/// gives the same.
+pub struct Pinned {
+    flake: source::Flake,
+    lock: Option<String>,
+}
+
+impl Pinned {
+    pub fn find(reference: &str) -> Result<Pinned, BuildError> {
+        let flake = source::find(reference, &source::directory()?)?;
+        let options = Options { pure: true, fetch: fetcher(), ..Options::default() };
+        let lock = rhizo_eval::run(options, |eval| {
+            effective_lock(eval, &flake)
+                .map_err(|e| BuildError::Eval { code: e.code, message: eval.explain(&e) })
+        })?;
+        Ok(Pinned { flake, lock })
+    }
+
+    pub fn value(&self, eval: &Eval) -> Result<Value, Box<Error>> {
+        eval.flake(&source_of(&self.flake), &self.flake.dir, self.lock.as_deref())
+    }
+
+    /// Its locked reference.
+    pub fn url(&self) -> String {
+        let mut attrs = self.flake.locked.clone();
+        if !self.flake.dir.is_empty() {
+            attrs.insert("dir".into(), Json::String(self.flake.dir.clone()));
+        }
+        flake_ref::to_url(&attrs).unwrap_or_else(|| Json::Object(attrs).dump())
+    }
+
+    pub fn rev(&self) -> Option<String> {
+        self.flake.locked.get("rev").and_then(Json::as_str).map(str::to_owned)
+    }
+
+    /// Two flakes with the same one evaluate to the same.
+    pub fn fingerprint(&self) -> String {
+        // Where the source comes from has no influence, but a program can see
+        // the rest.
+        let mut json = self.to_json();
+        if let Json::Object(all) = &mut json {
+            all.remove("path");
+            if let Some(Json::Object(locked)) = all.get_mut("locked") {
+                locked.retain(|key, _| !matches!(key.as_str(), "url" | "path" | "owner" | "repo" | "type"));
+            }
+        }
+        nixbase32::encode(&hash::sha256(json.dump()))
+    }
+
+    /// For another process, while this one has it.
+    pub fn to_json(&self) -> Json {
+        let text = |s: &str| Json::String(s.to_owned());
+        Json::Object(BTreeMap::from([
+            ("path".to_owned(), text(&self.flake.path.to_string_lossy())),
+            ("storePath".to_owned(), text(&self.flake.store_path)),
+            ("locked".to_owned(), Json::Object(self.flake.locked.clone())),
+            ("dir".to_owned(), text(&self.flake.dir)),
+            ("lock".to_owned(), self.lock.as_deref().map_or(Json::Null, text)),
+        ]))
+    }
+
+    pub fn from_json(json: &Json) -> Option<Pinned> {
+        let text = |key: &str| json.get(key)?.as_str().map(str::to_owned);
+        let locked = json.get("locked")?.as_object()?.clone();
+        let flake = source::Flake::known(text("path")?.into(), text("storePath")?, locked, text("dir")?);
+        Some(Pinned { flake, lock: text("lock") })
     }
 }
 

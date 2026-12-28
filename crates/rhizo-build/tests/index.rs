@@ -6,8 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use rhizo_build::index::{self, Entry, Index};
-use rhizo_build::{host, query};
+use rhizo_build::index::{self, Ask, Entry, Found, Index};
+use rhizo_build::installable::{self, Pinned};
+use rhizo_build::query;
 
 fn have_nix() -> bool {
     let ok = Command::new("nix").arg("--version").output().is_ok_and(|o| o.status.success());
@@ -83,22 +84,23 @@ fn small_flake_matches_nix() {
     if !have_nix() {
         return;
     }
-    let system = host::system().unwrap();
+    let system = installable::system();
     let t = TempDir::new("small");
     // Apart, because whatever is in a `path:` flake's directory is part of it.
     let (src, dir) = (t.0.join("src"), t.0.join("cache"));
     fs::create_dir(&src).unwrap();
     fs::write(src.join("flake.nix"), FLAKE.replace("SYSTEM", &system)).unwrap();
     let flake_ref = format!("path:{}", src.display());
-    let flake = host::lock_flake(&flake_ref).unwrap();
-    let built = Index::build(&flake, &system, 2, |_| {}).unwrap();
+    let flake = Pinned::find(&flake_ref).unwrap();
+    let worker = |ask: Ask| index::answer(&flake, &system, ask);
+    let built = Index::build(&flake, &system, 2, &worker, |_| {}).unwrap();
 
     // It survives being saved.
     let file = index::file(&dir, &flake, &system);
     assert!(Index::load(&file).unwrap().is_none());
     built.save(&file).unwrap();
     let index = Index::load(&file).unwrap().unwrap();
-    assert_eq!((&index.url, &index.system), (&flake.url, &system));
+    assert_eq!((&index.url, &index.system), (&flake.url(), &system));
 
     let attrs: Vec<String> = index.entries().map(|(a, _)| a.to_owned()).collect();
     let want = [
@@ -156,25 +158,26 @@ fn nixpkgs_sample_matches_nix() {
     if !have_nix() {
         return;
     }
-    let system = host::system().unwrap();
-    let flake = match host::lock_flake("nixpkgs") {
+    let system = installable::system();
+    let flake = match Pinned::find("nixpkgs") {
         Ok(f) => f,
         Err(e) => return eprintln!("skipping: cannot resolve nixpkgs: {e}"),
     };
     let names = ["hello", "git", "openssl", "python3Packages.numpy", "linuxPackages.kernel", "vscode"];
     let attrs: Vec<_> = names.iter().map(|n| index::parse_attr(n).unwrap()).collect();
-    let entries = index::evaluate(&flake, &system, &attrs).unwrap();
+    let entries = index::evaluate(&|ask: Ask| index::answer(&flake, &system, ask), &attrs).unwrap();
+    let url = flake.url();
     std::thread::scope(|s| {
         for (attr, entry) in names.iter().zip(&entries) {
-            let url = &flake.url;
+            let url = &url;
             s.spawn(move || match entry {
-                Entry::Package { outputs, .. } => {
+                Found::Package(Entry::Package { outputs, .. }) => {
                     for (o, p) in outputs {
                         assert_eq!(nix_out_path(url, attr, o), Some(p.to_string()), "{attr}^{o}");
                     }
                 }
                 other => {
-                    assert_eq!((*attr, other), ("vscode", &Entry::Refused));
+                    assert_eq!((*attr, other), ("vscode", &Found::Package(Entry::Refused)));
                     assert_eq!(nix_out_path(url, attr, "out"), None);
                 }
             });
