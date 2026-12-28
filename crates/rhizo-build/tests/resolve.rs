@@ -43,24 +43,20 @@ fn is_old_nix() -> bool {
 
 /// The locked reference from Nix, or `None` if it refuses.
 fn from_nix(reference: &str) -> Option<Attrs> {
-    // It sometimes hangs in a download, for longer than its own time limits.
-    let nix = || {
-        Command::new("timeout")
-            .args(["60", "nix", "--extra-experimental-features", "nix-command flakes", "flake", "metadata"])
-            .args(["--json", "--refresh", "--no-write-lock-file", "--", reference])
-            .output()
-            .unwrap()
-    };
-    let mut out = nix();
-    for _ in 0..2 {
-        if out.status.code() == Some(124) {
-            eprintln!("nix hangs at {reference}, trying again");
-            out = nix();
-        }
+    // If a server refuses for now, Nix waits for as long as that says.
+    let out = Command::new("timeout")
+        .args(["60", "nix", "--extra-experimental-features", "nix-command flakes", "flake", "prefetch"])
+        .args(["--json", "--refresh", "--", reference])
+        .output()
+        .unwrap();
+    assert_ne!(out.status.code(), Some(124), "nix hangs at {reference}");
+    if !out.status.success() {
+        return None;
     }
     let json = json::parse(std::str::from_utf8(&out.stdout).unwrap()).ok()?;
     let mut locked = json.get("locked")?.as_object()?.clone();
     locked.remove("__final");
+    locked.insert("narHash".into(), json.get("hash")?.clone());
     Some(locked)
 }
 
@@ -155,6 +151,14 @@ fn local_repositories_as_in_nix() {
 }
 
 #[test]
+#[ignore = "gitlab.com refuses many who ask, for an hour"]
+fn asks_gitlab_as_nix_does() {
+    if have_nix() {
+        compare(&["gitlab:rycee/nmd".to_owned()], &TempDir::new("gitlab").0);
+    }
+}
+
+#[test]
 fn downloads_as_in_nix() {
     if std::env::var("RHIZO_NETWORK").as_deref() == Ok("0") {
         return eprintln!("skipping: RHIZO_NETWORK=0");
@@ -164,12 +168,13 @@ fn downloads_as_in_nix() {
     }
     let dir = TempDir::new("network");
     // Nix asks GitHub's API about branches, which soon has enough of that.
+    // gitlab.com may tell an address to come back in an hour, and Nix waits.
     let references = [
         "github:numtide/flake-utils/11707dc2f618dd54ca8739b309ec4fc024de578b",
         "git+https://github.com/numtide/flake-utils",
         "git+https://github.com/numtide/flake-utils?ref=refs/tags/v1.0.0",
         "https://github.com/numtide/flake-utils/archive/refs/tags/v1.0.0.tar.gz",
-        "gitlab:rycee/nmd",
+        "gitlab:debian/alabaster?host=salsa.debian.org",
     ];
     compare(&references.map(str::to_owned), &dir.0);
 
