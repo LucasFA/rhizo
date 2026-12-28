@@ -43,11 +43,21 @@ fn is_old_nix() -> bool {
 
 /// The locked reference from Nix, or `None` if it refuses.
 fn from_nix(reference: &str) -> Option<Attrs> {
-    let out = Command::new("nix")
-        .args(["--extra-experimental-features", "nix-command flakes", "flake", "metadata", "--json"])
-        .args(["--refresh", "--no-write-lock-file", "--", reference])
-        .output()
-        .unwrap();
+    // It sometimes hangs in a download, for longer than its own time limits.
+    let nix = || {
+        Command::new("timeout")
+            .args(["60", "nix", "--extra-experimental-features", "nix-command flakes", "flake", "metadata"])
+            .args(["--json", "--refresh", "--no-write-lock-file", "--", reference])
+            .output()
+            .unwrap()
+    };
+    let mut out = nix();
+    for _ in 0..2 {
+        if out.status.code() == Some(124) {
+            eprintln!("nix hangs at {reference}, trying again");
+            out = nix();
+        }
+    }
     let json = json::parse(std::str::from_utf8(&out.stdout).unwrap()).ok()?;
     let mut locked = json.get("locked")?.as_object()?.clone();
     locked.remove("__final");
