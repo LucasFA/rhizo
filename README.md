@@ -45,7 +45,9 @@ Hello, world!
 ```
 
 `rhizo substitute` downloads store paths without building, and `--dry-run`
-(on `build` and `substitute`) prints the plan without doing anything.
+(on `build` and `substitute`) prints the plan without doing anything. The plan
+has an ID, and with `--plan=ID` rhizo does exactly that plan. If anything in it
+has changed since, it does nothing and says so.
 
 Closure queries need nothing installed; they read narinfos from the host
 store or the cache:

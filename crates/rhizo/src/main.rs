@@ -33,6 +33,7 @@ mod follows;
 mod index;
 mod lsp;
 mod mcp;
+mod plan;
 mod query;
 mod run;
 mod sbom;
@@ -80,7 +81,9 @@ commands:
                                       download <path>s and their closures from a binary
                                       cache (default https://cache.nixos.org) into
                                       DIR/nix/store, checking signatures and NAR hashes;
-                                      --dry-run prints the plan without fetching
+                                      --dry-run prints the plan and its ID without
+                                      fetching. --plan=ID does nothing unless the plan is
+                                      still that one, here and for build.
   build --store-root=DIR [--dry-run] [--json] [--rebuild] [--jobs=N] [--cache=URL] [--trusted-key=...]... <installable>...
                                       realise installables (`nixpkgs#hello`, a flake
                                       reference, or `/nix/store/…drv^out`) in DIR:
@@ -310,6 +313,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
                 &[
                     "--json",
                     "--dry-run",
+                    "--plan=",
                     "--rebuild",
                     "--jobs=",
                     "--store-root=",
@@ -355,8 +359,10 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         ["rebuilds", rest @ ..] => query::rebuilds(&Opts::parse(rest, &["--json"])?),
         ["diff", rest @ ..] => query::diff(&Opts::parse(rest, query::OPTIONS)?),
         ["substitute", rest @ ..] => {
-            let o =
-                Opts::parse(rest, &["--json", "--dry-run", "--store-root=", "--cache=", "--trusted-key="])?;
+            let o = Opts::parse(
+                rest,
+                &["--json", "--dry-run", "--plan=", "--store-root=", "--cache=", "--trusted-key="],
+            )?;
             substitute(&o)
         }
         _ => Err(format!("unknown command\n\n{USAGE}")),
@@ -438,6 +444,11 @@ fn substitute(o: &Opts) -> Result<ExitCode, String> {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
+    let steps = plan
+        .fetch
+        .iter()
+        .map(|p| format!("substitute {} {}", p.info.store_path, nixbase32::encode(&p.info.nar_hash)));
+    let id = plan::id(root, steps.collect());
     let mib = |n: u64| n as f64 / (1024.0 * 1024.0);
     if json {
         let fetch: Vec<String> = plan
@@ -456,7 +467,7 @@ fn substitute(o: &Opts) -> Result<ExitCode, String> {
             .collect();
         let present: Vec<String> = plan.present.iter().map(|p| json_str(&p.to_string())).collect();
         outln!(
-            r#"{{"plan":{{"fetch":[{}],"present":[{}],"downloadSize":{},"narSize":{}}}}}"#,
+            r#"{{"plan":{{"id":"{id}","fetch":[{}],"present":[{}],"downloadSize":{},"narSize":{}}}}}"#,
             fetch.join(","),
             present.join(","),
             plan.download_size().map_or("null".into(), |n| n.to_string()),
@@ -473,6 +484,10 @@ fn substitute(o: &Opts) -> Result<ExitCode, String> {
         for p in &plan.fetch {
             outln!("  {}", p.info.store_path);
         }
+        outln!("  apply exactly this with --plan={id}");
+    }
+    if !plan::is_approved(o, &id) {
+        return Ok(ExitCode::from(1));
     }
     if o.has("--dry-run") {
         return Ok(ExitCode::SUCCESS);

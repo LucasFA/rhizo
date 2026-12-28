@@ -561,6 +561,11 @@ Open:
     they are named after, and package URLs (`pkg:nix/nixpkgs/<attribute>`) if
     the index of that nixpkgs is there. For `git`: 84 packages besides itself,
     all with a source, 82 with a package URL, valid against the schema.
+  - Done: plans have an ID (G3), a hash of what is copied, built and wanted,
+    with which hashes and in which store root. `build` and `substitute` with
+    `--plan=ID` do that or nothing (`plan.changed`), so what somebody approved
+    is what happens. Until the ID is found to match, not even evaluation
+    writes to the store root: what it has to build goes to rhizo's cache.
   - Later: what a package brings along in its sources (the vendored crates of
     Rust programs, Go and npm modules); licences, which only `meta` has; and
     `rhizo audit`, which looks packages up in a vulnerability database.

@@ -6,10 +6,11 @@ use rhizo_build::add;
 use rhizo_build::realise::{self, Event, Plan, Planner};
 use rhizo_build::sandbox::Sandbox;
 use rhizo_build::{BuildError, host, import, installable};
+use rhizo_core::narinfo::NarInfo;
 use rhizo_core::nixbase32;
 use rhizo_core::store_root::StoreRoot;
 
-use crate::{Opts, USAGE, cache_and_keys, json_str};
+use crate::{Opts, USAGE, cache_and_keys, json_str, plan};
 
 pub fn run(o: &Opts) -> Result<ExitCode, String> {
     let json = o.has("--json");
@@ -36,8 +37,9 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     // Plan.
     let planned = (|| {
         let sandbox = Sandbox::detect(host::settings()?)?;
-        // A dry run changes nothing in the store root.
-        let import_root = (!o.has("--dry-run")).then(|| root.into());
+        // A dry run changes nothing in the store root, and neither does a plan
+        // that turns out not to be the approved one.
+        let import_root = (!o.has("--dry-run") && o.value("--plan").is_none()).then(|| root.into());
         let (import_cache, import_keys) = cache_and_keys(o).map_err(BuildError::Usage)?;
         let importer = import::builder(import_cache, import_keys, import_root);
         let instances = installable::instantiate(&o.args, importer)?;
@@ -58,7 +60,11 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
-    print_plan(&plan, &sandbox, json);
+    let id = plan::id(root, steps(&plan, &sandbox));
+    print_plan(&plan, &id, &sandbox, json);
+    if !plan::is_approved(o, &id) {
+        return Ok(ExitCode::from(1));
+    }
     if o.has("--dry-run") {
         return Ok(ExitCode::SUCCESS);
     }
@@ -105,7 +111,22 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     Ok(if differs { ExitCode::from(1) } else { ExitCode::SUCCESS })
 }
 
-fn print_plan(plan: &Plan, sandbox: &Sandbox, json: bool) {
+/// All that a plan does, for its ID.
+fn steps(plan: &Plan, sandbox: &Sandbox) -> Vec<String> {
+    let copy = |kind: &str, info: &NarInfo| {
+        format!("{kind} {} {}", info.store_path, nixbase32::encode(&info.nar_hash))
+    };
+    let mut all: Vec<String> = plan.substitutions().map(|p| copy("substitute", &p.info)).collect();
+    all.extend(plan.imports().map(|i| copy("import", i)));
+    all.extend(plan.additions().map(|p| format!("add {p}")));
+    all.extend(plan.builds().map(|b| format!("build {} with {:?}", b.drv_path, sandbox.shell)));
+    for (drv, outputs) in &plan.targets {
+        all.extend(outputs.values().map(|path| format!("want {path} of {drv}")));
+    }
+    all
+}
+
+fn print_plan(plan: &Plan, id: &str, sandbox: &Sandbox, json: bool) {
     let subs: Vec<_> = plan.substitutions().collect();
     let imports: Vec<_> = plan.imports().collect();
     let builds: Vec<_> = plan.builds().collect();
@@ -114,7 +135,7 @@ fn print_plan(plan: &Plan, sandbox: &Sandbox, json: bool) {
         let list = |v: Vec<String>| v.join(",");
         let shell = sandbox.shell.as_ref().map_or("null".into(), |(p, sub)| json_str(&format!("{p}/{sub}")));
         outln!(
-            r#"{{"plan":{{"substitute":[{}],"add":[{}],"import":[{}],"build":[{}],"downloadSize":{},"sandbox":{{"tool":{},"binSh":{shell}}}}}}}"#,
+            r#"{{"plan":{{"id":"{id}","substitute":[{}],"add":[{}],"import":[{}],"build":[{}],"downloadSize":{},"sandbox":{{"tool":{},"binSh":{shell}}}}}}}"#,
             list(subs.iter().map(|p| json_str(&p.info.store_path.to_string())).collect()),
             list(plan.additions().map(|p| json_str(&p.to_string())).collect()),
             list(imports.iter().map(|i| json_str(&i.store_path.to_string())).collect()),
@@ -141,6 +162,7 @@ fn print_plan(plan: &Plan, sandbox: &Sandbox, json: bool) {
             outln!("  sandbox: {}, /bin/sh = {p}/{sub}", sandbox.bwrap_version);
         }
     }
+    outln!("  apply exactly this with --plan={id}");
 }
 
 fn print_event(ev: &Event, json: bool) {

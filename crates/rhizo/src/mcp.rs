@@ -56,6 +56,12 @@ const CACHE: Param = param("cache", Text, false, "The binary cache's URL; defaul
 const KEY: Param = param("trusted-key", Text, false, "NAME:KEY of the public key to trust for that cache");
 const SYSTEM: Param =
     param("system", Text, false, "Such as `x86_64-linux`; default is the machine's own system");
+const PLAN: Param = param(
+    "plan",
+    Text,
+    false,
+    "The `id` of the plan from a dry run: do exactly that, or nothing if the plan has changed",
+);
 const DRY_RUN: Param = param("dry-run", Flag, false, "Only return the plan, changing nothing");
 
 struct Tool {
@@ -249,6 +255,7 @@ const TOOLS: &[Tool] = &[
             param("installables", Args, true, INSTALLABLE),
             INTO,
             DRY_RUN,
+            PLAN,
             param("rebuild", Flag, false, "Build the packages even if cached, and compare with the cache"),
             param("jobs", Count, false, "Builds at a time"),
             CACHE,
@@ -259,7 +266,7 @@ const TOOLS: &[Tool] = &[
         name: "substitute",
         read_only: false,
         help: "Download store paths and their closures into a store root. Use dry-run first to see the plan.",
-        params: &[param("paths", Args, true, "Store paths"), INTO, DRY_RUN, CACHE, KEY],
+        params: &[param("paths", Args, true, "Store paths"), INTO, DRY_RUN, PLAN, CACHE, KEY],
     },
     Tool {
         name: "drv_add",

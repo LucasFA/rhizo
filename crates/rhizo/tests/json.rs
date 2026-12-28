@@ -250,7 +250,20 @@ fn every_kind_of_line_matches_the_schema() {
 
     let root = format!("--store-root={}", c.dir.join("root").display());
     let nowhere = "--cache=file:///nonexistent-rhizo-test-cache";
-    c.check("build", &[&root, nowhere, "--dry-run", app], 0);
+    let id = |lines: &[Json]| lines[0].get("plan").and_then(|p| p.get("id")?.as_str().map(str::to_owned));
+    let plan = id(&c.check("build", &[&root, nowhere, "--dry-run", app], 0)).unwrap();
+    let approved = format!("--plan={plan}");
+    // Not for more, not elsewhere, and nothing is done.
+    let elsewhere = format!("{root}2");
+    for args in [&[&root, app, before][..], &[&elsewhere, app]] {
+        let found = c.check("build", &[&[nowhere, &approved], args].concat(), 1);
+        assert_eq!(code(&found), "plan.changed", "{found:?}");
+        assert_ne!(id(&found), Some(plan.clone()));
+    }
+    assert!(!c.dir.join("root").exists() && !c.dir.join("root2").exists());
+    c.check("build", &[&root, nowhere, &approved, app], 0);
+    // It is done, so there is something else to do now: nothing.
+    assert_eq!(code(&c.check("build", &[&root, nowhere, &approved, app], 1)), "plan.changed");
     c.check("build", &[&root, nowhere, app, before], 0);
     assert_eq!(code(&c.check("build", &[&root, nowhere, &format!("{flake}#fails")], 1)), "build.failed");
     c.check("closure", &[&root, "--offline", app], 0);

@@ -143,6 +143,10 @@
       },
       "required": ["drv", "outputs"], "additionalProperties": false
     },
+    "planId": {
+      "description": "Names what the plan does and where. With --plan=ID, nothing else is done.",
+      "type": "string"
+    },
     "substitutePlan": {
       "description": "What will be done; the only line with --dry-run.",
       "type": "object",
@@ -150,6 +154,7 @@
         "plan": {
           "type": "object",
           "properties": {
+            "id": {"$ref": "#/$defs/planId"},
             "fetch": {
               "description": "Each path after the paths it refers to.",
               "type": "array",
@@ -167,7 +172,7 @@
             "present": {"type": "array", "items": {"$ref": "#/$defs/storePath"}},
             "downloadSize": {"type": ["integer", "null"]}, "narSize": {"type": "integer"}
           },
-          "required": ["fetch", "present", "downloadSize", "narSize"],
+          "required": ["id", "fetch", "present", "downloadSize", "narSize"],
           "additionalProperties": false
         }
       },
@@ -190,6 +195,7 @@
         "plan": {
           "type": "object",
           "properties": {
+            "id": {"$ref": "#/$defs/planId"},
             "substitute": {"type": "array", "items": {"$ref": "#/$defs/storePath"}},
             "add": {
               "description": "Files that the evaluation refers to, copied from where they are.",
@@ -207,7 +213,7 @@
               "required": ["tool", "binSh"], "additionalProperties": false
             }
           },
-          "required": ["substitute", "add", "import", "build", "downloadSize", "sandbox"],
+          "required": ["id", "substitute", "add", "import", "build", "downloadSize", "sandbox"],
           "additionalProperties": false
         }
       },
