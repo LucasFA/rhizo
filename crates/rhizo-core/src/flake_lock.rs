@@ -240,9 +240,14 @@ impl LockFile {
 /// Where a locked input is in the store: its NAR hash added as a source
 /// named `source`, as Nix's fetchers do.
 pub fn store_path(locked: &BTreeMap<String, Json>) -> Option<StorePath> {
+    store_path_named("source", locked)
+}
+
+/// The same for a source that has another name.
+pub fn store_path_named(name: &str, locked: &BTreeMap<String, Json>) -> Option<StorePath> {
     let nar_hash = locked.get("narHash")?.as_str()?;
     let digest: [u8; 32] = base64::decode_lenient(nar_hash.strip_prefix("sha256-")?)?.try_into().ok()?;
-    store_path::make_fixed_output("source", IngestionMethod::Recursive, "sha256", &digest).ok()
+    store_path::make_fixed_output(name, IngestionMethod::Recursive, "sha256", &digest).ok()
 }
 
 /// `YYYY-MM-DD` for a Unix time, in UTC.

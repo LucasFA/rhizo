@@ -170,6 +170,11 @@ impl Eval {
         self.store.origins.borrow_mut().insert(object.into(), real);
     }
 
+    /// Says what a store path has to have in it.
+    pub fn add_file(&self, object: &str, content: Content) {
+        self.store.files.borrow_mut().insert(object.into(), content);
+    }
+
     pub fn has_origin(&self, object: &str) -> bool {
         self.store.origins.borrow().contains_key(object)
     }

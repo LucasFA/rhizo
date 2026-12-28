@@ -8,6 +8,7 @@ mod builtins;
 mod code;
 mod convert;
 mod eval;
+mod fetch;
 mod flake;
 mod lock;
 mod print;
@@ -20,9 +21,11 @@ use code::{Code, Compiler, Scope, canonical};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use value::{Env, Frame, FxMap};
 
-pub use flake::{Fetch, Source};
+pub use fetch::{Registries, Sources};
+pub use flake::Source;
 pub use lock::{Change, Relocked, Resolve, Resolved, Update, input_path};
 pub use store::{Build, Realised};
 pub use value::{Attr, Attrs, Closure, Ctx, CtxElem, Str, Sym, Value};
@@ -93,7 +96,7 @@ pub struct Options {
     /// As Nix's `--pure-eval`: no environment, time or system.
     pub pure: bool,
     /// Gets sources that aren't in the store. Without it, that is an error.
-    pub fetch: Option<Fetch>,
+    pub fetch: Option<Arc<dyn Sources>>,
     /// Builds what is imported from derivations. Without it, only what was
     /// built before can be.
     pub build: Option<Build>,

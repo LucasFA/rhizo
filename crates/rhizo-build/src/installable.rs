@@ -11,7 +11,7 @@ use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use rhizo_core::store::read_drv;
 use rhizo_core::{Derivation, DrvError, StorePath, hash, nixbase32};
-use rhizo_eval::{Change, Error, Eval, Options, Relocked, Resolved, Source, Update, Value};
+use rhizo_eval::{Change, Error, Eval, Options, Relocked, Resolved, Source, Sources, Update, Value};
 
 use crate::host::{self, Target};
 use crate::index::parse_attr;
@@ -27,10 +27,26 @@ pub fn system() -> String {
 }
 
 /// Gets the sources that a lock file names.
-pub fn fetcher() -> Option<rhizo_eval::Fetch> {
-    Some(Arc::new(|locked| {
+pub fn fetcher() -> Option<Arc<dyn Sources>> {
+    Some(Arc::new(Kept))
+}
+
+struct Kept;
+
+impl Sources for Kept {
+    fn fetch(&self, locked: &Attrs) -> Result<PathBuf, String> {
         source::directory().and_then(|dir| source::fetch(locked, &dir)).map_err(|e| e.to_string())
-    }))
+    }
+
+    fn resolve(&self, reference: &Attrs, registries: Registries) -> Result<Resolved, String> {
+        let found = source::directory().and_then(|dir| resolve::lock(reference, registries, &dir));
+        let found = found.map_err(|e| e.to_string())?;
+        Ok(Resolved { locked: found.locked, path: found.path, dir: found.dir })
+    }
+
+    fn file(&self, url: &str, sha256: Option<&[u8]>) -> Result<PathBuf, String> {
+        source::directory().and_then(|dir| resolve::file(url, sha256, &dir)).map_err(|e| e.to_string())
+    }
 }
 
 /// Installables that were evaluated, and all that Nix would have written to
@@ -236,11 +252,7 @@ impl Pinned {
 pub fn relock(eval: &Eval, flake: &source::Flake, update: &Update) -> Result<Relocked, Box<Error>> {
     let bad_lock = |e: flake_lock::LockError| Error::with_code("eval.flake-lock", e.to_string());
     let old = lock_text(flake)?.map(|text| LockFile::parse(&text)).transpose().map_err(bad_lock)?;
-    let resolve = |attrs: &Attrs| {
-        let found = source::directory().and_then(|dir| resolve::lock(attrs, Registries::Global, &dir));
-        let found = found.map_err(|e| e.to_string())?;
-        Ok(Resolved { locked: found.locked, path: found.path, dir: found.dir })
-    };
+    let resolve = |attrs: &Attrs| Kept.resolve(attrs, Registries::Global);
     eval.lock(&source_of(flake), &flake.dir, old.as_ref(), update, Some(&resolve))
 }
 

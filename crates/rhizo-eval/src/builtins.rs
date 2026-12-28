@@ -133,11 +133,11 @@ static BUILTINS: &[Builtin] = &[
         let error = || format!("'builtins.elemAt' called with index {n} on a list of size {}", list.len());
         e.force(v.ok_or_else(|| Error::new(error()))?)
     }),
-    b("=fetchGit", 1, unsupported),
+    b("=fetchGit", 1, |e, a, _| e.fetch_tree(&a[0], true)),
     b("=fetchMercurial", 1, unsupported),
-    b("=fetchTarball", 1, |e, a, _| fetch(e, &a[0], true)),
-    b("=fetchTree", 1, fetch_tree),
-    b("__fetchurl", 1, |e, a, _| fetch(e, &a[0], false)),
+    b("=fetchTarball", 1, |e, a, _| e.fetch_url(&a[0], true)),
+    b("=fetchTree", 1, |e, a, _| e.fetch_tree(&a[0], false)),
+    b("__fetchurl", 1, |e, a, _| e.fetch_url(&a[0], false)),
     b("__filter", 2, |e, a, pos| {
         let list = e.force_list(&a[1])?;
         if list.is_empty() {
@@ -210,7 +210,7 @@ static BUILTINS: &[Builtin] = &[
         let value = if e.options.pure { None } else { std::env::var(name).ok() };
         Ok(Value::str(value.unwrap_or_default()))
     }),
-    b("__getFlake", 1, unsupported),
+    b("__getFlake", 1, |e, a, _| e.get_flake(&a[0])),
     b("__groupBy", 2, |e, a, pos| {
         let f = e.force_function(&a[0])?;
         let mut groups: BTreeMap<Sym, Vec<Value>> = BTreeMap::new();
@@ -557,8 +557,8 @@ static BUILTINS: &[Builtin] = &[
     }),
 ];
 
-/// `builtins.fetchTree`
-pub static FETCH_TREE: Builtin = b("=fetchTree", 1, fetch_tree);
+/// What gets the inputs of a flake.
+pub static FETCH_LOCKED: Builtin = b("fetchLocked", 1, |e, a, _| e.fetch_locked(&a[0]));
 
 /// Evaluates one of the files that belong to the evaluator.
 static OWN_SOURCE: Builtin = b("own source", 1, |e, a, _| e.eval_str(&e.force_plain(&a[0])?, "/"));
@@ -606,12 +606,8 @@ pub fn globals(options: &Options) -> FxMap<Sym, Value> {
     globals
 }
 
-fn fetch_tree(e: &Eval, a: Args, _: Pos) -> R {
-    e.fetch_tree(&a[0])
-}
-
 fn unsupported(_: &Eval, _: Args, _: Pos) -> R {
-    Err(Error::unsupported("to fetch, or to read flakes, during evaluation"))
+    Err(Error::unsupported("to fetch with Mercurial"))
 }
 
 /// The string for `v`, which may be a path or a set with `outPath`.
@@ -670,21 +666,6 @@ fn digest(algo: &str, data: &[u8]) -> R {
     let mut hasher = Hasher::new(algo).ok_or_else(unknown)?;
     hasher.write_all(data).expect("hashing cannot fail");
     Ok(Value::str(hash::hex(&hasher.finish())))
-}
-
-/// `fetchurl` and `fetchTarball`. Nothing is downloaded: with a hash, the
-/// path is known, and what it has is read if it is there.
-fn fetch(e: &Eval, arg: &Value, unpack: bool) -> R {
-    let Value::Attrs(set) = e.force(arg)? else {
-        return Err(Error::unsupported("to fetch without a hash"));
-    };
-    let get = |name: &str| set.get(Sym::new(name)).map(|v| e.force_plain(v)).transpose();
-    let url = get("url")?.ok_or_else(|| missing(Sym::new("url"), &set))?;
-    let sha256 = get("sha256")?.ok_or_else(|| Error::unsupported("to fetch without a hash"))?;
-    let base = if unpack { "source" } else { url.rsplit('/').next().expect("the last part") };
-    let name = get("name")?.unwrap_or_else(|| base.to_owned());
-    let hash = store::parse_hash(&sha256, Some("sha256"))?.1;
-    store::fixed(&name, unpack, &hash)
 }
 
 fn groups(groups: Vec<Option<&[u8]>>) -> Value {

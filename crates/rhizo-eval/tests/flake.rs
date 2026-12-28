@@ -42,6 +42,14 @@ fn nix(args: &[&str]) -> Result<String, String> {
 }
 
 /// Only what the test itself wrote.
+struct Local;
+
+impl rhizo_eval::Sources for Local {
+    fn fetch(&self, locked: &Attrs) -> Result<PathBuf, String> {
+        fetch(locked)
+    }
+}
+
 fn fetch(locked: &Attrs) -> Result<PathBuf, String> {
     let path = PathBuf::from(locked["path"].as_str().unwrap());
     let hash = format!("sha256-{}", rhizo_core::base64::encode(&nar::hash_path(&path).unwrap().0));
@@ -55,7 +63,7 @@ fn ours(dir: &Path, locked: Attrs, sub: &str, attr: &str) -> Result<String, Stri
         locked,
     };
     let lock = std::fs::read_to_string(dir.join(sub).join("flake.lock")).ok();
-    let options = Options { pure: true, fetch: Some(Arc::new(fetch)), ..Options::default() };
+    let options = Options { pure: true, fetch: Some(Arc::new(Local)), ..Options::default() };
     run(options, |eval| {
         let v = eval.flake(&source, sub, lock.as_deref());
         let v = v.and_then(|flake| {

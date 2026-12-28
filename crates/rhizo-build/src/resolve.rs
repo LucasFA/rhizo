@@ -12,6 +12,7 @@ use rhizo_cache::Client;
 use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::{self, Json};
 use rhizo_core::{hash, nixbase32};
+pub use rhizo_eval::Registries;
 
 use crate::{BuildError, source};
 
@@ -37,15 +38,6 @@ fn show(attrs: &Attrs) -> String {
 
 fn set(attrs: &mut Attrs, key: &str, value: impl Into<String>) {
     attrs.insert(key.to_owned(), Json::String(value.into()));
-}
-
-/// Which registries count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Registries {
-    All,
-    /// Not those of the user and the system. A lock file must not depend on
-    /// who makes it.
-    Global,
 }
 
 /// Finds out what `attrs` means, and gets it into `dir` (see
@@ -262,6 +254,25 @@ fn registries(which: Registries, dir: &Path) -> Result<Vec<Entry>, BuildError> {
         read(&file);
     }
     Ok(entries)
+}
+
+/// A file, from `dir` if it is new enough or has the wanted hash.
+pub fn file(url: &str, sha256: Option<&[u8]>, dir: &Path) -> Result<PathBuf, BuildError> {
+    let kept = dir.join(format!("file-{}", nixbase32::encode(&hash::sha256(url))));
+    let is_wanted = match sha256 {
+        Some(wanted) => fs::read(&kept).is_ok_and(|text| hash::sha256(text)[..] == *wanted),
+        None => is_fresh(&kept),
+    };
+    if is_wanted {
+        return Ok(kept);
+    }
+    let missing = || BuildError::Host(format!("there is no {url}"));
+    let mut body = Client::default().get(url)?.ok_or_else(missing)?;
+    let new = kept.with_extension(format!("tmp-{}", std::process::id()));
+    fs::create_dir_all(dir)?;
+    std::io::copy(&mut body, &mut fs::File::create(&new)?)?;
+    fs::rename(&new, &kept)?;
+    Ok(kept)
 }
 
 fn download(url: &str, file: &Path) -> Result<(), BuildError> {

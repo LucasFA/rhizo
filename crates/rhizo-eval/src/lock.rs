@@ -388,7 +388,7 @@ impl Locker<'_> {
                 let place = match at {
                     Some(place) => place,
                     None => {
-                        let source = self.eval.fetch_tree(&source_of(locked))?;
+                        let source = self.eval.fetch_locked(&source_of(locked))?;
                         self.flake_in(&source, text(locked, "dir").unwrap_or_default(), path)?
                     }
                 };
