@@ -119,7 +119,7 @@ type PythonArgs = DrvArgs & {
     dependencies? : [DrvInput], optional-dependencies? : { ... }, disabled? : Bool,
     pythonImportsCheck? : [String], pythonRelaxDeps? : Bool | [String],
     pythonRemoveDeps? : Bool | [String], disabledTests? : [String], disabledTestPaths? : [String],
-    enabledTestPaths? : [String], pytestFlags? : [String], makeWrapperArgs? : [String] | String,
+    enabledTestPaths? : [String], pytestFlags? : [String], makeWrapperArgs? : DrvFlags,
     dontWrapPythonPrograms? : Bool, catchConflicts? : Bool, permitUserSite? : Bool,
     passthru? : {
         optional-dependencies? : { ... }, dependencies? : [DrvInput], build-system? : [DrvInput], ... }, ... }
@@ -348,6 +348,11 @@ pkgs.buildGo126Module : Fix GoArgs -> Drv
 pkgs.buildGo127Module : Fix GoArgs -> Drv
 pkgs.rustPlatform.buildRustPackage : Fix RustArgs -> Drv
 pkgs.buildNpmPackage : Fix NpmArgs -> Drv
+pkgs.python3.withPackages : (PythonPackages -> [Drv]) -> Drv
+pkgs.python3.pkgs : PythonPackages
+pkgs.perl.withPackages : (PerlPackages -> [Drv]) -> Drv
+pkgs.haskellPackages.ghcWithPackages : (HaskellPackages -> [Drv]) -> Drv
+pkgs.haskellPackages.ghcWithHoogle : (HaskellPackages -> [Drv]) -> Drv
 pkgs.python3Packages.buildPythonApplication : Fix PythonArgs -> Drv
 pkgs.python3Packages.buildPythonPackage : Fix PythonArgs -> Drv
 pkgs.symlinkJoin : Fix SymlinkJoinArgs -> Drv

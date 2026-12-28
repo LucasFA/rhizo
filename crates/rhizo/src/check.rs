@@ -24,15 +24,19 @@ const NAMES: &str = r#"pkgs: let
   # The version of Ruby is a set.
   package = v: if !builtins.isString (v.version or "") then "any" else
     map (n: if builtins.elem n (v.outputs or [ ]) then "^${n}" else n) (builtins.attrNames (removeAttrs v common));
-  shape = depth: v: let
+  shape = inner: depth: v: let
     kind = try (if v.type or null == "derivation" then let p = package v; in builtins.deepSeq p p
       else builtins.typeOf v);
-  in if kind != "set" then kind else if depth == 0 then "any" else builtins.mapAttrs (_: shape (depth - 1)) v;
-  inside = depth: builtins.mapAttrs (_: shape depth);
-in { inherit common; pkgs = inside 0 pkgs; lib = inside 1 pkgs.lib; stdenv = inside 1 pkgs.stdenv; }"#;
+  in if kind != "set" then kind else if depth == 0 then inner v else builtins.mapAttrs (_: shape inner (depth - 1)) v;
+  # Not of functions, nor of nixpkgs for other platforms.
+  names = v: if v ? __functor || v ? fetchurl && v ? hello then "any" else
+    { "" = builtins.concatStringsSep "\n" (builtins.attrNames v); };
+  inside = inner: depth: builtins.mapAttrs (_: shape inner depth);
+  any = _: "any";
+in { inherit common; pkgs = inside names 0 pkgs // { config = "any"; }; lib = inside any 1 pkgs.lib; stdenv = inside any 1 pkgs.stdenv; }"#;
 
 /// Changes when [`NAMES`] does.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 /// A type checker needs more stack than a thread has, but only for files that
 /// are nested deeply. What isn't used costs nothing.
@@ -49,6 +53,7 @@ fn strings(v: &Json) -> Vec<String> {
 fn shape(v: &Json) -> Shape {
     match v {
         Json::Array(_) => Shape::Package(strings(v)),
+        Json::Object(o) if o.contains_key("") => Shape::Names(o[""].as_str().unwrap_or_default().into()),
         Json::Object(o) => Shape::Set(o.iter().map(|(n, v)| (n.clone(), shape(v))).collect()),
         v => Shape::Kind(v.as_str().unwrap_or("any").to_owned()),
     }

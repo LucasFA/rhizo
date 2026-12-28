@@ -516,7 +516,13 @@ impl<'a> Checker<'a> {
             match &t {
                 Type::Named(n) => match self.aliases.get(n).cloned() {
                     Some(next) => t = self.resolve(&next),
-                    None => return t,
+                    None => {
+                        if let Some(set) = self.packages.get(n) {
+                            return set.clone();
+                        }
+                        let Some(set) = self.prelude.set(n) else { return t };
+                        return self.packages.entry(n.clone()).or_insert(Type::record(set)).clone();
+                    }
                 },
                 Type::Package(n) => {
                     let new = || Type::record(self.prelude.package(n));

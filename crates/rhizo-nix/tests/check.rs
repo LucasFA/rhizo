@@ -5,6 +5,7 @@ use rhizo_nix::{Names, Prelude, Session, Shape, parse};
 fn set(names: &[(&str, &str)]) -> Shape {
     let shape = |k: &str| match k {
         "drv" => Shape::Package(vec!["^dev".into(), "tests".into()]),
+        "names" => Shape::Names("numpy\nrequests\nbuildPythonPackage\npython".into()),
         k => Shape::Kind(k.to_owned()),
     };
     Shape::Set(names.iter().map(|(n, k)| ((*n).to_owned(), shape(k))).collect())
@@ -12,9 +13,13 @@ fn set(names: &[(&str, &str)]) -> Shape {
 
 /// A small nixpkgs.
 fn prelude() -> Prelude {
-    let drvs = ["hello", "ripgrep", "zlib", "openssl"].map(|n| (n, "drv"));
+    let drvs = ["hello", "ripgrep", "zlib", "openssl", "python3"].map(|n| (n, "drv"));
     let functions = ["fetchurl", "fetchFromGitHub", "runCommand", "writeText", "callPackage"];
-    let pkgs: Vec<_> = drvs.into_iter().chain(functions.map(|n| (n, "lambda"))).collect();
+    let pkgs: Vec<_> = drvs
+        .into_iter()
+        .chain(functions.map(|n| (n, "lambda")))
+        .chain([("python3Packages", "names")])
+        .collect();
     let mut lib =
         match set(&["optional", "optionals", "optionalString", "concatStringsSep", "genAttrs"]
             .map(|n| (n, "lambda")))
@@ -76,6 +81,24 @@ mkTool {
   deps = [ pkgs.ripgrep ];
 }
 "#;
+
+#[test]
+fn sets_of_packages() {
+    let file = |body: &str| format!("#: {{ pkgs : Nixpkgs }} -> Any\n{{ pkgs }}: {body}");
+    let missing = "pkgs.python3Packages has no attribute 'numpi'; did you mean 'numpy'?";
+    good(&file("pkgs.python3Packages.numpy.version"));
+    bad(&file("pkgs.python3Packages.numpi"), &["type.no-attribute", missing]);
+    bad(&file("pkgs.python3.pkgs.numpi"), &["type.no-attribute", "has no attribute 'numpi'"]);
+    good(&file("pkgs.python3.withPackages (ps: [ ps.numpy ps.requests ])"));
+    bad(&file("pkgs.python3.withPackages (ps: [ ps.numpi ])"), &["type.no-attribute", "numpi"]);
+    let list = "{ python3Packages }: with python3Packages; [ numpy requests ]";
+    assert_eq!(errors(list, Some("Package")), [""; 0]);
+    let argument = "{ python3 }: python3.withPackages (ps: with ps; [ numpy reqests ])";
+    one(argument, Some("Package"), &["type.undefined", "requests"]);
+    bad("#: PythonPackages -> Any\nps: ps.numpi", &["type.no-attribute", "numpi"]);
+    good(&file("pkgs.python3Packages ? numpi"));
+    bad(&file("pkgs.python3Packages.buildPythonPackage { pname = 1; }"), &["type.mismatch", "String"]);
+}
 
 #[test]
 fn a_typed_file() {

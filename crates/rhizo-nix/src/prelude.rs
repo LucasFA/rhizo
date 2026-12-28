@@ -7,6 +7,7 @@ use crate::Span;
 use crate::ast::Name;
 use crate::types::{Field, Record, Type, parse_comment};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// What kind of value something is, and for a set also what is in it.
 #[derive(Debug, Clone)]
@@ -17,6 +18,8 @@ pub enum Shape {
     /// A package's attributes, without those that all packages may have.
     /// Outputs start with `^`.
     Package(Vec<String>),
+    /// The names in a set, one per line, where nobody looked at the values.
+    Names(Arc<str>),
     Set(BTreeMap<String, Shape>),
 }
 
@@ -38,9 +41,30 @@ struct Package {
     typed: Record,
 }
 
+/// What is known about packages and sets of them. A set such as
+/// `python3Packages` has so many names that its type is only made when a file
+/// uses it.
+#[derive(Debug, Clone, Default)]
+struct Known {
+    packages: BTreeMap<Name, Package>,
+    /// By the name of their type, `pkgs.python3Packages`.
+    sets: BTreeMap<Name, (Arc<str>, Record)>,
+}
+
+/// The types of the sets that functions such as `python3.withPackages` give
+/// to their argument.
+const SETS: [(&str, &str); 6] = [
+    ("PythonPackages", "pkgs.python3Packages"),
+    ("HaskellPackages", "pkgs.haskellPackages"),
+    ("PerlPackages", "pkgs.perlPackages"),
+    ("EmacsPackages", "pkgs.emacsPackages"),
+    ("RPackages", "pkgs.rPackages"),
+    ("OcamlPackages", "pkgs.ocamlPackages"),
+];
+
 #[derive(Debug, Clone)]
 pub struct Prelude {
-    packages: BTreeMap<Name, Package>,
+    known: Known,
     common: Vec<Name>,
     pub(crate) globals: BTreeMap<Name, Type>,
     pub(crate) aliases: BTreeMap<Name, Type>,
@@ -80,6 +104,7 @@ impl Shape {
         match self {
             Shape::Set(attrs) => Type::record(Record { fields: fields(attrs), rest: None }),
             Shape::Package(_) => Type::Package(name.into()),
+            Shape::Names(_) => Type::Named(format!("pkgs.{name}").into()),
             Shape::Kind(kind) => match kind.as_str() {
                 "bool" => Type::Bool,
                 "int" => Type::Int,
@@ -103,7 +128,7 @@ fn settle(ty: &Type, aliases: &BTreeMap<Name, Type>) -> Type {
 }
 
 /// Gives the attribute at `path` a type.
-fn set(record: &mut Record, packages: &mut BTreeMap<Name, Package>, path: &[&str], ty: Type) {
+fn set(record: &mut Record, known: &mut Known, path: &[&str], ty: Type) {
     let [name, rest @ ..] = path else { return };
     let field = record.fields.entry((*name).into()).or_insert(Field::required(Type::Never));
     if rest.is_empty() {
@@ -113,14 +138,20 @@ fn set(record: &mut Record, packages: &mut BTreeMap<Name, Package>, path: &[&str
     let mut inner = match &field.ty {
         Type::Record(r) => (**r).clone(),
         Type::Package(p) => {
-            let mut package = packages.remove(p).unwrap_or_default();
-            set(&mut package.typed, packages, rest, ty);
-            packages.insert(p.clone(), package);
+            let mut package = known.packages.remove(p).unwrap_or_default();
+            set(&mut package.typed, known, rest, ty);
+            known.packages.insert(p.clone(), package);
+            return;
+        }
+        Type::Named(n) if known.sets.contains_key(n) => {
+            let (names, mut typed) = known.sets.remove(n).expect("it is there");
+            set(&mut typed, known, rest, ty);
+            known.sets.insert(n.clone(), (names, typed));
             return;
         }
         _ => Record { rest: Some(Type::Any), ..Record::default() },
     };
-    set(&mut inner, packages, rest, ty);
+    set(&mut inner, known, rest, ty);
     field.ty = Type::record(inner);
 }
 
@@ -148,7 +179,7 @@ impl Prelude {
         for name in &self.common {
             r.fields.entry(name.clone()).or_insert_with(|| any.clone());
         }
-        let Some(package) = self.packages.get(name) else { return r };
+        let Some(package) = self.known.packages.get(name) else { return r };
         for name in &package.own {
             match name.strip_prefix('^') {
                 Some(output) => r.fields.insert(output.into(), Field::required(Type::Named("Drv".into()))),
@@ -159,18 +190,34 @@ impl Prelude {
         r
     }
 
+    /// The type of a set in nixpkgs, by the name of the type.
+    pub(crate) fn set(&self, name: &Name) -> Option<Record> {
+        let (names, typed) = self.known.sets.get(name)?;
+        let any = Field::required(Type::Any);
+        let mut fields: BTreeMap<Name, Field> = names.lines().map(|n| (n.into(), any.clone())).collect();
+        fields.extend(typed.fields.clone());
+        Some(Record { fields, rest: None })
+    }
+
     /// Without the names in nixpkgs, only what `nixpkgs.types` has is checked.
     pub fn new(names: Option<&Names>) -> Prelude {
         let open = |shape: Option<&Shape>| match shape {
             Some(Shape::Set(attrs)) => Record { fields: fields(attrs), rest: None },
             _ => Record { fields: BTreeMap::new(), rest: Some(Type::Any) },
         };
-        let mut packages = BTreeMap::new();
+        let mut known = Known::default();
         if let Some(Names { pkgs: Shape::Set(pkgs), .. }) = names {
             for (name, shape) in pkgs {
-                if let Shape::Package(own) = shape {
-                    let package = Package { own: own.clone(), typed: Record::default() };
-                    packages.insert(name.as_str().into(), package);
+                match shape {
+                    Shape::Package(own) => {
+                        let package = Package { own: own.clone(), typed: Record::default() };
+                        known.packages.insert(name.as_str().into(), package);
+                    }
+                    Shape::Names(names) => {
+                        let set = (names.clone(), Record::default());
+                        known.sets.insert(format!("pkgs.{name}").into(), set);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -180,7 +227,12 @@ impl Prelude {
             ("pkgs", open(names.map(|n| &n.pkgs))),
         ]);
         roots.insert("builtins", Record::default());
-        let mut aliases = BTreeMap::new();
+        let mut aliases: BTreeMap<Name, Type> = BTreeMap::new();
+        for (name, set) in SETS {
+            let is_known = known.sets.contains_key(set);
+            let ty = if is_known { Type::Named(set.into()) } else { Type::any_record() };
+            aliases.insert(name.into(), ty);
+        }
         // Types with `&` of a type that isn't there yet, such as `Lib`.
         let mut later = Vec::new();
 
@@ -215,7 +267,7 @@ impl Prelude {
             let root = roots.get_mut(path[0]).expect("a known root");
             // Something that this nixpkgs doesn't have stays an error.
             if root.rest.is_some() || path[0] == "builtins" || root.fields.contains_key(path[1]) {
-                set(root, &mut packages, &path[1..], ty);
+                set(root, &mut known, &path[1..], ty);
             }
         }
 
@@ -252,6 +304,6 @@ impl Prelude {
             aliases.insert(name, ty);
         }
         let common = names.iter().flat_map(|n| &n.common).map(|n| n.as_str().into()).collect();
-        Prelude { packages, common, globals, aliases }
+        Prelude { known, common, globals, aliases }
     }
 }

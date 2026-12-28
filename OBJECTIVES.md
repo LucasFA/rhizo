@@ -493,7 +493,9 @@ Open:
     - `nixpkgs.types` types all builtins (a test compares their names with
       Nix's) and the parts of `lib`, `stdenv` and nixpkgs used most. All other
       names, those of each package's attributes included, come from the nixpkgs
-      that is checked against, evaluated once.
+      that is checked against, evaluated once. That goes for sets such as
+      `python3Packages` too (260,000 names), also as the argument of
+      `python3.withPackages`. What the packages in them have is not known.
     - `import ./x.nix` and `callPackage ./x.nix { … }` have the type that the
       file declares, or else the one that the checker finds, and paths that lead
       nowhere are errors. Named types belong to their file, and others take them
@@ -503,15 +505,14 @@ Open:
       missing, and may use `with` only on `lib`.
     - `A & B` extends a set type, which is how the builders' arguments
       (`buildGoModule`, `buildRustPackage`, …) are described.
-    - **False alarms:** all 22,721 `by-name` packages take 13 seconds, and 38
+    - **False alarms:** all 22,721 `by-name` packages take 15 seconds, and 47
       get errors. Those looked at are mistakes in branches that nobody takes
       (`pass` still wants `tomb`, which is `pass-tomb` now), typos that Nix
       ignores (`cmakeFlag`, `subPackage`, `postFixUp`, and `ldFlags` for
       `ldflags` in five packages), or values that work but have another type
       than the rest of nixpkgs uses.
-    - **What it catches:** of 3,000 mistakes planted in those packages, 2,916.
-  - Open: types for more builders; the names in sets such as
-    `python3Packages`; a language server.
+    - **What it catches:** of 3,250 mistakes planted in those packages, 3,216.
+  - Open: types for more builders; a language server.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines
