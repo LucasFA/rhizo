@@ -19,6 +19,8 @@ pub enum Content {
     File { text: Vec<u8>, recursive: bool },
     /// From `builtins.toFile`, or a derivation.
     Text { text: Vec<u8>, references: BTreeSet<StorePath> },
+    /// A path in another store, with what it refers to besides itself.
+    Stored { from: PathBuf, info: Box<NarInfo>, references: BTreeSet<StorePath> },
 }
 
 /// By store path.
@@ -44,7 +46,7 @@ impl Content {
     pub fn references(&self) -> &BTreeSet<StorePath> {
         static NONE: BTreeSet<StorePath> = BTreeSet::new();
         match self {
-            Content::Text { references, .. } => references,
+            Content::Text { references, .. } | Content::Stored { references, .. } => references,
             _ => &NONE,
         }
     }
@@ -59,17 +61,17 @@ impl Content {
             let made = store_path::make_fixed_output(path.name(), method, "sha256", hash);
             (made, format!("fixed:{r}sha256:{}", nixbase32::encode(hash)))
         };
+        let changed = || {
+            nar::remove_tree(dest)?;
+            Err(io::Error::other(format!("the files for {path} have changed since evaluation")))
+        };
         let (made, ca, (nar_hash, nar_size)) = match self {
+            Content::Stored { from, info, .. } => {
+                let copied = copy(from, &None, dest)? == (info.nar_hash, info.nar_size);
+                return if copied { Ok(NarInfo::clone(info)) } else { changed() };
+            }
             Content::Copy { from, only } => {
-                let (reader, mut writer) = io::pipe()?;
-                let restored = std::thread::scope(|s| {
-                    let dump = s.spawn(move || {
-                        let mut keep = |p: &Path| only.as_ref().is_none_or(|only| only.contains(p));
-                        nar::dump_some(from, &mut writer, &mut keep)
-                    });
-                    let restored = nar::restore(io::BufReader::new(reader), dest);
-                    dump.join().expect("no panic").and(restored)
-                })?;
+                let restored = copy(from, only, dest)?;
                 let (made, ca) = fixed(true, &restored.0);
                 (made, ca, restored)
             }
@@ -87,8 +89,7 @@ impl Content {
             }
         };
         if made.as_ref().ok() != Some(path) {
-            nar::remove_tree(dest)?;
-            return Err(io::Error::other(format!("the files for {path} have changed since evaluation")));
+            return changed();
         }
         Ok(NarInfo {
             store_path: path.clone(),
@@ -104,4 +105,17 @@ impl Content {
             ca: Some(ca),
         })
     }
+}
+
+/// Gives the hash and size of the NAR.
+fn copy(from: &Path, only: &Option<HashSet<PathBuf>>, dest: &Path) -> io::Result<([u8; 32], u64)> {
+    let (reader, mut writer) = io::pipe()?;
+    std::thread::scope(|s| {
+        let dump = s.spawn(move || {
+            let mut keep = |p: &Path| only.as_ref().is_none_or(|only| only.contains(p));
+            nar::dump_some(from, &mut writer, &mut keep)
+        });
+        let restored = nar::restore(io::BufReader::new(reader), dest);
+        dump.join().expect("no panic").and(restored)
+    })
 }

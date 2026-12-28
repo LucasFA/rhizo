@@ -7,19 +7,32 @@ use rhizo_core::derivation::Output;
 use rhizo_core::evaluated::{Content, Evaluated};
 use rhizo_core::hash::{self, Hasher};
 use rhizo_core::json::Json;
+use rhizo_core::narinfo::NarInfo;
 use rhizo_core::store_path::{self, IngestionMethod, StorePath};
 use rhizo_core::{Derivation, DrvError, DrvHasher, base64, drv_json, nar, nixbase32, store};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const STORE_DIR: &str = "/nix/store";
 
 /// The files that `<nix/…>` finds.
 const OWN_FILES: &str = "/__corepkgs__";
+
+/// A path in a store, which perhaps isn't at the place that its name says.
+pub struct Realised {
+    pub real: PathBuf,
+    pub info: NarInfo,
+}
+
+/// Builds an output of a derivation that was evaluated, unless there is one
+/// already, and gives it with everything it refers to.
+pub type Build = Arc<dyn Fn(&Evaluated, &str, &str) -> Result<Vec<Realised>, Box<Error>> + Send + Sync>;
 
 type Load = fn(&str) -> Result<Derivation, DrvError>;
 
@@ -35,6 +48,8 @@ pub struct Store {
     origins: RefCell<HashMap<Rc<str>, String>>,
     /// Files that Nix would have copied to the store.
     files: RefCell<HashMap<String, Content>>,
+    /// What was built, or is needed by that.
+    built: RefCell<HashMap<Rc<str>, NarInfo>>,
 }
 
 impl Default for Store {
@@ -46,6 +61,7 @@ impl Default for Store {
             added: RefCell::default(),
             origins: RefCell::default(),
             files: RefCell::default(),
+            built: RefCell::default(),
         }
     }
 }
@@ -59,6 +75,14 @@ fn at_path(path: &str) -> impl Fn(std::io::Error) -> Box<Error> + '_ {
         std::io::ErrorKind::NotFound => Error::new(format!("path '{path}' does not exist")),
         _ => Error::new(format!("cannot read {path}: {e}")),
     }
+}
+
+const MAX_LINKS: usize = 1024;
+
+/// What a link at `path` leads to.
+fn link_target(path: &str, to: &Path) -> String {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    crate::absolute(&to.to_string_lossy(), if dir.is_empty() { "/" } else { dir })
 }
 
 /// The store path that `path` is, or is in.
@@ -83,6 +107,7 @@ impl Eval {
     /// is still where it came from. Pure evaluation sees only what was added
     /// to the store, or came there as an input.
     pub fn real(&self, path: &str) -> R<String> {
+        let path = &*self.follow(path)?;
         let object = store_object(path);
         if let Some(object) = object
             && let Some(origin) = self.store.origins.borrow().get(object)
@@ -94,6 +119,49 @@ impl Eval {
             return Err(Error::with_code("eval.impure", message));
         }
         Ok(path.to_owned())
+    }
+
+    /// [`Eval::real`], and if that is a link, what it leads to.
+    pub fn target(&self, path: &str) -> R<String> {
+        self.real(&self.resolve(path)?)
+    }
+
+    /// What a path leads to, if it is a link in something that was built.
+    fn resolve(&self, path: &str) -> R<String> {
+        let mut path = path.to_owned();
+        for _ in 0..MAX_LINKS {
+            path = self.follow(&path)?.into_owned();
+            match fs::read_link(self.real(&path)?) {
+                Ok(to) if self.is_built(&path) => path = link_target(&path, &to),
+                _ => return Ok(path),
+            }
+        }
+        Err(Error::new(format!("too many symbolic links at '{path}'")))
+    }
+
+    fn is_built(&self, path: &str) -> bool {
+        store_object(path).is_some_and(|object| self.store.built.borrow().contains_key(object))
+    }
+
+    /// The path without links in the directories above it. Only of what was
+    /// built: links there lead to other store paths, which the system would
+    /// look for in the wrong place.
+    fn follow<'p>(&self, path: &'p str) -> R<Cow<'p, str>> {
+        let mut path = Cow::Borrowed(path);
+        for _ in 0..MAX_LINKS {
+            let Some(object) = store_object(&path).filter(|_| self.is_built(&path)) else { return Ok(path) };
+            let origin = self.store.origins.borrow()[object].clone();
+            let mut above = path.match_indices('/').map(|(i, _)| i).filter(|i| *i >= object.len());
+            let link = above.find_map(|i| {
+                let to = fs::read_link(format!("{origin}{}", &path[object.len()..i])).ok()?;
+                Some(link_target(&path[..i], &to) + &path[i..])
+            });
+            match link {
+                Some(to) => path = Cow::Owned(to),
+                None => return Ok(path),
+            }
+        }
+        Err(Error::new(format!("too many symbolic links at '{path}'")))
     }
 
     /// Says where a store path really is.
@@ -118,7 +186,7 @@ impl Eval {
         if path.strip_prefix(OWN_FILES) == Some("/fetchurl.nix") {
             return Ok(include_bytes!("fetchurl.nix").to_vec());
         }
-        fs::read(self.real(path)?).map_err(at_path(path))
+        fs::read(self.target(path)?).map_err(at_path(path))
     }
 
     /// The file that `import` reads. A link is followed, since paths in the
@@ -128,13 +196,10 @@ impl Eval {
         if self.is_text(&path) || path.starts_with(OWN_FILES) {
             return Ok(path);
         }
-        for _ in 0..1024 {
+        for _ in 0..MAX_LINKS {
             let real = self.real(&path)?;
             match fs::read_link(&real) {
-                Ok(to) => {
-                    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-                    path = crate::absolute(&to.to_string_lossy(), if dir.is_empty() { "/" } else { dir });
-                }
+                Ok(to) => path = link_target(&path, &to),
                 Err(_) if fs::metadata(&real).map_err(at_path(&path))?.is_dir() => {
                     return Ok(format!("{}/default.nix", path.trim_end_matches('/')));
                 }
@@ -144,15 +209,52 @@ impl Eval {
         Err(Error::new(format!("too many symbolic links at '{path}'")))
     }
 
-    /// A path to read from. What it needs in the store must be there, since
-    /// nothing is built here.
+    /// What a file refers to in the store, for a string with its contents.
+    pub fn references(&self, path: &str, text: &[u8]) -> R<Ctx> {
+        let path = &*self.resolve(path)?;
+        let refers = |object: &str| {
+            let hash = &object.as_bytes()[STORE_DIR.len() + 1..][..32];
+            text.windows(hash.len()).any(|w| w == hash)
+        };
+        let mut found = BTreeSet::new();
+        if let Some(known) = self.store.texts.borrow().get(path) {
+            found.extend(known.ctx.iter().flat_map(|c| c.iter()).cloned());
+        } else if let Some(info) = store_object(path).and_then(|o| self.store.built.borrow().get(o).cloned())
+        {
+            found.extend(info.references.iter().map(|r| CtxElem::Opaque(r.to_string().into())));
+        }
+        found.retain(|elem| matches!(elem, CtxElem::Opaque(object) if refers(object)));
+        Ok((!found.is_empty()).then(|| Rc::new(found)))
+    }
+
+    /// Has an output of a derivation built, unless nobody can.
+    fn realise(&self, drv: &str, output: &str) -> R<()> {
+        let Some(build) = &self.options.build else { return Ok(()) };
+        for Realised { real, info } in build(&self.evaluated_for(drv), drv, output)? {
+            let object: Rc<str> = info.store_path.to_string().into();
+            self.add_origin(&object, &real);
+            self.store.built.borrow_mut().insert(object, info);
+        }
+        Ok(())
+    }
+
+    /// A path to read from. What it needs in the store must be there, or is
+    /// built now.
     pub fn readable(&self, v: &Value) -> R<String> {
         let mut ctx = None;
         let path = self.to_path(v, &mut ctx)?;
         for elem in ctx.iter().flat_map(|c| c.iter()) {
             let (CtxElem::Opaque(object) | CtxElem::Deep(object) | CtxElem::Built(object, _)) = elem;
             let is_built = matches!(elem, CtxElem::Built(..));
-            let object = if is_built { store_object(&path).unwrap_or(object) } else { object };
+            let mut object = object.clone();
+            if let CtxElem::Built(drv, output) = elem {
+                object =
+                    self.output_path(drv, output).or(store_object(&path).map(Rc::from)).unwrap_or(object);
+                if !self.has_origin(&object) {
+                    self.realise(drv, output)?;
+                }
+            }
+            let object = &*object;
             if !self.has_origin(object) && Path::new(object).exists() {
                 self.add_origin(object, Path::new(object));
             }
@@ -512,14 +614,47 @@ impl Eval {
         Ok(())
     }
 
+    fn output_path(&self, drv: &str, output: &str) -> Option<Rc<str>> {
+        let path = self.store.drvs.borrow().get(drv)?.outputs.get(output)?.path.clone();
+        (!path.is_empty()).then(|| path.into())
+    }
+
     /// All derivations and files so far that Nix would have written to the
     /// store.
     pub fn evaluated(&self) -> Evaluated {
+        let drvs =
+            self.store.drvs.borrow().iter().map(|(path, drv)| (path.to_string(), drv.clone())).collect();
+        Evaluated { drvs, files: self.files() }
+    }
+
+    /// The same, but of the derivations only those needed to build `drv`.
+    fn evaluated_for(&self, drv: &str) -> Evaluated {
+        let all = self.store.drvs.borrow();
+        let (mut drvs, mut todo) = (HashMap::new(), vec![drv.to_owned()]);
+        while let Some(path) = todo.pop() {
+            if let Some(drv) = all.get(&*path)
+                && !drvs.contains_key(&path)
+            {
+                todo.extend(drv.input_drvs.keys().chain(&drv.input_srcs).cloned());
+                drvs.insert(path, drv.clone());
+            }
+        }
+        Evaluated { drvs, files: self.files() }
+    }
+
+    fn files(&self) -> HashMap<String, Content> {
         let mut files = self.store.files.borrow().clone();
         for (object, real) in self.store.origins.borrow().iter().filter(|(object, real)| ***object != **real)
         {
-            let copy = || Content::Copy { from: real.into(), only: None };
-            files.entry(object.to_string()).or_insert_with(copy);
+            let content = match self.store.built.borrow().get(object) {
+                None => Content::Copy { from: real.into(), only: None },
+                Some(info) => {
+                    let others = info.references.iter().filter(|r| **r != info.store_path);
+                    let (from, references) = (real.into(), others.cloned().collect());
+                    Content::Stored { from, info: Box::new(info.clone()), references }
+                }
+            };
+            files.entry(object.to_string()).or_insert(content);
         }
         for (object, text) in self.store.texts.borrow().iter() {
             let paths = text.ctx.iter().flat_map(|c| c.iter()).filter_map(|elem| match elem {
@@ -529,9 +664,7 @@ impl Eval {
             let content = Content::Text { text: text.s.to_vec(), references: paths.collect() };
             files.insert(object.to_string(), content);
         }
-        let drvs =
-            self.store.drvs.borrow().iter().map(|(path, drv)| (path.to_string(), drv.clone())).collect();
-        Evaluated { drvs, files }
+        files
     }
 }
 

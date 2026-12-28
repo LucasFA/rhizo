@@ -351,7 +351,8 @@ static BUILTINS: &[Builtin] = &[
         let v = e.force(&a[0])?;
         let is_dir = matches!(&v, Value::Str(s) if s.s.ends_with(b"/") || s.s.ends_with(b"/."));
         let path = e.readable(&v)?;
-        let Ok(real) = e.real(&path) else { return Ok(Value::Bool(false)) };
+        let found = if is_dir { e.target(&path) } else { e.real(&path) };
+        let Ok(real) = found else { return Ok(Value::Bool(false)) };
         let exists = if is_dir {
             std::fs::metadata(real).is_ok_and(|m| m.is_dir())
         } else {
@@ -364,7 +365,7 @@ static BUILTINS: &[Builtin] = &[
         let path = e.readable(&a[0])?;
         let failed = |error| Error::new(format!("cannot read directory {path}: {error}"));
         let mut out = Vec::new();
-        for entry in std::fs::read_dir(e.real(&path)?).map_err(failed)? {
+        for entry in std::fs::read_dir(e.target(&path)?).map_err(failed)? {
             let entry = entry.map_err(failed)?;
             out.push(Attr {
                 name: Sym::new(&entry.file_name().to_string_lossy()),
@@ -381,7 +382,8 @@ static BUILTINS: &[Builtin] = &[
             let message = format!("the contents of the file '{path}' cannot be represented as a Nix string");
             return Err(Error::new(message));
         }
-        Ok(Value::str(text))
+        let ctx = e.references(&path, &text)?;
+        Ok(Value::string(text, ctx))
     }),
     b("__readFileType", 1, |e, a, _| {
         let path = e.readable(&a[0])?;

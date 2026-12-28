@@ -24,6 +24,7 @@ use value::{Env, Frame, FxMap};
 
 pub use flake::{Fetch, Source};
 pub use lock::{Change, Relocked, Resolve, Resolved, Update, input_path};
+pub use store::{Build, Realised};
 pub use value::{Attr, Attrs, Closure, Ctx, CtxElem, Str, Sym, Value};
 
 pub type R<T = Value> = Result<T, Box<Error>>;
@@ -93,6 +94,9 @@ pub struct Options {
     pub pure: bool,
     /// Gets sources that aren't in the store. Without it, that is an error.
     pub fetch: Option<Fetch>,
+    /// Builds what is imported from derivations. Without it, only what was
+    /// built before can be.
+    pub build: Option<Build>,
 }
 
 impl Default for Options {
@@ -108,6 +112,7 @@ impl Default for Options {
             nix_path: path.split(':').filter(|e| !e.is_empty()).map(entry).collect(),
             pure: false,
             fetch: None,
+            build: None,
         }
     }
 }
