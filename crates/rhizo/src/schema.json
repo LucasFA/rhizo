@@ -48,6 +48,7 @@
         {"$ref": "#/$defs/lookupPath"}, {"$ref": "#/$defs/error"}
       ]
     },
+    "check": {"oneOf": [{"$ref": "#/$defs/diagnostic"}, {"$ref": "#/$defs/checkSummary"}, {"$ref": "#/$defs/error"}]},
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
     }
@@ -417,6 +418,29 @@
         }
       },
       "required": ["path", "attrs"], "additionalProperties": false
+    },
+    "diagnostic": {
+      "description": "Something wrong in a Nix file. Lines and columns start at 1; columns count characters, and the end is after the last one.",
+      "type": "object",
+      "properties": {
+        "file": {"type": "string"}, "line": {"type": "integer"}, "column": {"type": "integer"},
+        "endLine": {"type": "integer"}, "endColumn": {"type": "integer"},
+        "code": {"description": "Stable, such as `type.mismatch` or `syntax`.", "type": "string"},
+        "message": {"type": "string"}
+      },
+      "required": ["file", "line", "column", "endLine", "endColumn", "code", "message"],
+      "additionalProperties": false
+    },
+    "checkSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {"files": {"type": "integer"}, "errors": {"type": "integer"}},
+          "required": ["files", "errors"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
     },
     "flakeInput": {
       "type": "object",

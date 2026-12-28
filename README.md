@@ -20,6 +20,9 @@ replace Nix eventually. It is a research prototype for now. See
 - **`rhizo-build`** realises installables: it plans what to substitute,
   import or build, then builds in a bubblewrap sandbox that matches Nix's.
   Evaluation is still delegated to the host's `nix`.
+- **`rhizo-nix`** parses Nix (the same syntax trees as `nix-instantiate
+  --parse` for every file in nixpkgs) and checks types in it. The checker is
+  young: most of nixpkgs has no types yet, and what has none isn't checked.
 
 ```console
 $ rhizo drv check --closure $(nix eval --raw nixpkgs#firefox.drvPath)
@@ -92,6 +95,38 @@ $ rhizo lookup nixpkgs /nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3
 /nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3  hello^out
 /nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3  tests.config.allowPkgsInPermittedInsecurePackages^out
 ```
+
+`rhizo check` finds mistakes in Nix files without evaluating them, also in
+branches that are never taken. Types are comments, so the files stay plain Nix:
+
+```console
+$ cat tool.nix
+#: type System = "x86_64-linux" | "aarch64-linux"
+#: { pkgs : Nixpkgs, system : System } -> Drv
+{ pkgs, system }:
+let
+  #: { name : String, script : String, deps? : [Drv] } -> Drv
+  mkTool = { name, script, deps ? [ ] }:
+    pkgs.runCommand name { nativeBuildInputs = deps; } script;
+in
+mkTool {
+  name = "greeting-${system}";
+  script = "${pkgs.helo}/bin/hello > $out";
+  dpes = [ pkgs.ripgrep ];
+}
+
+$ rhizo check tool.nix
+tool.nix:11:20: Nixpkgs has no attribute 'helo'; did you mean 'halo'? [type.no-attribute]
+    script = "${pkgs.helo}/bin/hello > $out";
+                     ^^^^
+tool.nix:12:3: attribute 'dpes' is not expected; did you mean 'deps'? [type.unexpected]
+    dpes = [ pkgs.ripgrep ];
+    ^^^^
+1 files, 2 errors
+```
+
+Files without types are checked too, for names and for what is wrong whatever
+the values are. `--as=Package` checks a file as `callPackage` would call it.
 
 `rhizo flake inputs` reads a `flake.lock` (no evaluation, no fetching),
 resolves `follows`, and flags sources locked at more than one version:

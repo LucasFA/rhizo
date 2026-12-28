@@ -25,6 +25,7 @@ macro_rules! outln {
 }
 
 mod build;
+mod check;
 mod flake;
 mod index;
 mod mcp;
@@ -96,6 +97,11 @@ commands:
                                       print the output paths of attributes, or the
                                       attributes a store path comes from, using only
                                       the index; exit 1 if any has no answer
+  check [--json] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...
+                                      check the types in the `#:` comments of Nix files,
+                                      and names, against a nixpkgs (default nixpkgs);
+                                      --as is the type of the files, such as Package for
+                                      what callPackage takes; exit 1 if anything is wrong
   flake inputs [--json] [<dir>|<flake.lock>]
                                       list a flake's locked inputs from its flake.lock
                                       (default ./flake.lock): what each resolves to,
@@ -252,6 +258,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             )?;
             build::run(&o)
         }
+        ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--nixpkgs=", "--as="])?),
         ["flake", "inputs", rest @ ..] => flake::inputs(&Opts::parse(rest, &["--json"])?),
         ["index", rest @ ..] => {
             index::build(&Opts::parse(rest, &["--json", "--refresh", "--system=", "--jobs="])?)

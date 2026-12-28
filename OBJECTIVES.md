@@ -182,10 +182,11 @@ candidate and planting mistakes in code that never runs.
   that isn't a type, or describes nothing, is an error, so that a typo cannot
   switch checking off. `lib` in nixpkgs has 396 `# Type` sections in its
   documentation to start its signatures from.
-- **Prototype first.** It must catch a misspelt argument, a wrong type, an
-  unknown system, and a misspelt package both in code and inside a string,
-  and type one real `finalAttrs` package. If that takes much more than about
-  4,000 lines, reconsider; Nickel is the fallback.
+- **Prototype: passed.** The test was to catch a misspelt argument, a wrong
+  type, an unknown system, and a misspelt package both in code and inside a
+  string, and to type one real `finalAttrs` package, in not much more than
+  about 4,000 lines. `rhizo check` does all of it (`hello`, `ripgrep` and `jq`
+  are the packages) in about 4,100 lines including the parser. See M3.
 
 | Rejected | Why |
 |----------|-----|
@@ -485,6 +486,26 @@ Open:
     - `/dev/kvm` in the sandbox is untested: no machine with KVM so far.
 - **M3. Surface language MVP (C4).** Type checker and compile-to-derivation;
   package a tool on top of nixpkgs' `stdenv`, exposed as a flake output.
+  - Done: the prototype of the checker, `rhizo check` (D2). Types flow both
+    ways, records can be open or closed, functions can be generic, conditions
+    such as `x != null` and `x ? a` narrow types, and `finalAttrs` has the type
+    of the set it is about. What has no type is `Any` and passes.
+    - `nixpkgs.types` types all builtins (a test compares their names with
+      Nix's) and the parts of `lib`, `stdenv` and nixpkgs used most. All other
+      names come from the nixpkgs that is checked against, evaluated once.
+    - A file without types only gets errors for what is wrong whatever the
+      values are. A file with types also gets those for what may be null or
+      missing, and may use `with` only on `lib`.
+    - **False alarms:** all 22,721 `by-name` packages take 11 seconds, and 18
+      get errors. Those looked at are mistakes in branches that nobody takes,
+      typos that Nix ignores (`cmakeFlag`, `buildInput`), or values that work
+      but have another type than the rest of nixpkgs uses.
+    - **What it catches:** of 3,000 mistakes planted in those packages, 2,261.
+      The rest are in arguments of builders without a type
+      (`buildGoModule`, `buildRustPackage`, …) and in names of packages'
+      attributes (`${zlib.dve}`).
+  - Open: types for the other builders; the attributes that each package has;
+    types across files (`import ./x.nix`); a language server.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

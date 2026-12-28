@@ -139,6 +139,18 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "check",
+        read_only: true,
+        help: "Find mistakes in Nix files without evaluating them: misspelt names, attributes and packages, \
+               and values that don't fit the types in `#:` comments or what nixpkgs expects. The first \
+               check against a version of nixpkgs takes about 15 seconds longer.",
+        params: &[
+            param("files", Args, true, "Paths of .nix files"),
+            param("as", Text, false, "The type of the files, such as `Package` for what callPackage takes"),
+            param("nixpkgs", Text, false, "The flake to check names against; default `nixpkgs`"),
+        ],
+    },
+    Tool {
         name: "flake_inputs",
         read_only: true,
         help: "List the locked inputs of a flake from its flake.lock, and inputs locked at several versions.",

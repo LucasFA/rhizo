@@ -220,6 +220,22 @@ fn every_kind_of_line_matches_the_schema() {
     let path = found[0].get("outputs").and_then(|o| o.get("out")?.as_str()).unwrap();
     c.check("lookup", &[&flake, "refused", "aborts", "nosuch", path], 1);
 
+    c.write(
+        "names/flake.nix",
+        &r#"{ outputs = _: { legacyPackages.SYSTEM = { lib = { }; stdenv = { }; tool = { }; }; }; }"#
+            .replace("SYSTEM", &system),
+    );
+    let names = format!("--nixpkgs=path:{}", c.dir.join("names").display());
+    let typed = |name: &str, body: &str| c.write(name, &format!("#: {{ pkgs : Nixpkgs }} -> Any\n{body}"));
+    let good = typed("good.nix", "{ pkgs }: pkgs.tool");
+    c.check("check", &[&names, &good], 0);
+    let broken = [typed("wrong.nix", "{ pkgs }:\n  pkgs.tolo"), c.write("syntax.nix", "1 +")];
+    let found = c.check("check", &[&names, &broken[0], &good, &broken[1]], 1);
+    let field = |i: usize, k: &str| found[i].get(k).map(Json::dump).unwrap_or_default();
+    assert_eq!([field(0, "line"), field(0, "column"), field(0, "endColumn")], ["3", "8", "12"]);
+    assert_eq!([field(0, "code"), field(1, "code")], [r#""type.no-attribute""#, r#""syntax""#]);
+    assert_eq!(code(&c.check("check", &[&names, "--as=Nothing", &good], 2)), "cli.input");
+
     // The same derivation again, without its output path.
     let shown = json::parse(&run(&["nix", "derivation", "show", &drv])).unwrap();
     let app_drv = shown.get("derivations").unwrap().as_object().unwrap().values().next().unwrap().dump();
