@@ -444,15 +444,9 @@ fn split_line(l: &str) -> (&str, Option<&str>) {
     l.split_once('\t').map_or((l, None), |(a, r)| (a, Some(r)))
 }
 
-/// Where indexes are kept: `$XDG_CACHE_HOME/rhizo/index` or
-/// `~/.cache/rhizo/index`.
+/// Where indexes are kept: `~/.cache/rhizo/index`.
 pub fn directory() -> Result<PathBuf, BuildError> {
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let cache = var("XDG_CACHE_HOME").filter(|p| p.is_absolute());
-    cache
-        .or_else(|| Some(var("HOME")?.join(".cache")))
-        .map(|c| c.join("rhizo/index"))
-        .ok_or_else(|| BuildError::Usage("neither XDG_CACHE_HOME nor HOME is set".into()))
+    crate::cache_dir("index")
 }
 
 /// The index file for a flake in `dir`. The fingerprint is Nix's own

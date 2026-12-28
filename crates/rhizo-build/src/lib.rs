@@ -14,6 +14,7 @@ pub mod query;
 pub mod realise;
 pub mod sandbox;
 pub mod scan;
+pub mod source;
 
 use std::fmt;
 use std::io;
@@ -80,6 +81,17 @@ impl fmt::Display for BuildError {
 }
 
 impl std::error::Error for BuildError {}
+
+/// A directory of rhizo's own: `$XDG_CACHE_HOME/rhizo/<name>` or
+/// `~/.cache/rhizo/<name>`.
+fn cache_dir(name: &str) -> Result<PathBuf, BuildError> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    var("XDG_CACHE_HOME")
+        .filter(|p| p.is_absolute())
+        .or_else(|| Some(var("HOME")?.join(".cache")))
+        .map(|c| c.join("rhizo").join(name))
+        .ok_or_else(|| BuildError::Usage("neither XDG_CACHE_HOME nor HOME is set".into()))
+}
 
 impl From<io::Error> for BuildError {
     fn from(e: io::Error) -> Self {
