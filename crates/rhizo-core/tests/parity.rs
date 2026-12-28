@@ -502,7 +502,6 @@ fn json_that_nix_refuses_is_refused() {
     for (from, to) in [
         (r#""env":{"out":""}"#, r#""env":{}"#),
         (r#""out":{}"#, r#""out":{"path":"00000000000000000000000000000000-rhizo-json"}"#),
-        (r#""env":{"out":""}"#, r#""env":{"out":"/wrong"}"#),
         (r#""version":4"#, r#""version":3"#),
         ("rhizo-json", "bad name"),
         (r#""args":[]"#, r#""args":[1]"#),
@@ -514,6 +513,9 @@ fn json_that_nix_refuses_is_refused() {
         assert_eq!(nix_add(&bad), None, "Nix takes {bad}");
         assert_eq!(add(&bad), None, "{bad}");
     }
+    // Nix 2.36 replaces a wrong variable if the output has no path. Older ones
+    // refuse it, and so does rhizo.
+    assert_eq!(add(&good.replace(r#""env":{"out":""}"#, r#""env":{"out":"/wrong"}"#)), None);
     // Stricter than Nix: a misspelt key, and a number Nix would rewrite.
     for extra in [r#""structuredAtrs":{},"#, r#""structuredAttrs":{"x":1.50},"#] {
         assert_eq!(add(&good.replacen('{', &format!("{{{extra}"), 1)), None);
