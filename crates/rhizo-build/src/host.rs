@@ -6,6 +6,7 @@
 //! with our own evaluator (M6) and store database (M7) is the plan.
 
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::Command;
@@ -15,7 +16,7 @@ use rhizo_core::json::{self, Json};
 use rhizo_core::narinfo::NarInfo;
 use rhizo_core::{StorePath, base64, nar};
 
-use crate::BuildError;
+use crate::{BuildError, installable};
 
 fn run(cmd: &str, args: &[&str]) -> Result<String, BuildError> {
     let out = Command::new(cmd)
@@ -100,6 +101,10 @@ pub struct Settings {
 }
 
 pub fn settings() -> Result<Settings, BuildError> {
+    let version = Command::new("nix").arg("--version").output();
+    if version.is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        return without_nix();
+    }
     let config = json::parse(&run("nix", &["config", "show", "--json"])?)
         .map_err(|e| BuildError::Host(format!("nix config show: {e}")))?;
     let value = |k: &str| {
@@ -112,15 +117,30 @@ pub fn settings() -> Result<Settings, BuildError> {
     let mut systems = strings(value("extra-platforms")?);
     systems.extend(value("system")?.as_str().map(str::to_owned));
     let shell = value("sandbox-paths")?.get("/bin/sh").and_then(|s| s.get("source")?.as_str());
-    let shell = shell.map(|src| {
-        let rest = src
-            .strip_prefix("/nix/store/")
-            .ok_or_else(|| BuildError::Host(format!("sandbox shell {src} is not in the store")))?;
-        let (base, sub) = rest.split_once('/').unwrap_or((rest, ""));
-        let p = StorePath::from_base_name(base).map_err(|e| BuildError::Host(e.to_string()))?;
-        Ok::<_, BuildError>((p, sub.to_owned()))
-    });
-    Ok(Settings { shell: shell.transpose()?, systems, features: strings(value("system-features")?) })
+    let shell = shell.map(shell_in_store).transpose()?;
+    Ok(Settings { shell, systems, features: strings(value("system-features")?) })
+}
+
+/// What Nix would have as defaults, for machines that don't have it. The shell
+/// is the one that rhizo was built with; it comes from the cache.
+fn without_nix() -> Result<Settings, BuildError> {
+    let system = installable::system();
+    let also = if system == "x86_64-linux" { vec!["i686-linux".to_owned()] } else { Vec::new() };
+    let mut features = BTreeSet::from(["benchmark", "big-parallel", "nixos-test"].map(str::to_owned));
+    if File::options().read(true).write(true).open("/dev/kvm").is_ok() {
+        features.insert("kvm".to_owned());
+    }
+    let shell = option_env!("RHIZO_SANDBOX_SHELL").map(shell_in_store).transpose()?;
+    Ok(Settings { shell, systems: also.into_iter().chain([system]).collect(), features })
+}
+
+fn shell_in_store(file: &str) -> Result<(StorePath, String), BuildError> {
+    let rest = file
+        .strip_prefix("/nix/store/")
+        .ok_or_else(|| BuildError::Host(format!("sandbox shell {file} is not in the store")))?;
+    let (base, sub) = rest.split_once('/').unwrap_or((rest, ""));
+    let path = StorePath::from_base_name(base).map_err(|e| BuildError::Host(e.to_string()))?;
+    Ok((path, sub.to_owned()))
 }
 
 /// What the host store records about `path`. URL and compression are left

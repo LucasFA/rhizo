@@ -33,6 +33,7 @@ mod index;
 mod lsp;
 mod mcp;
 mod query;
+mod run;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -55,6 +56,15 @@ commands:
                                       check that rhizo computes the same .drv and
                                       output paths as Nix recorded; with --closure,
                                       also every derivation the given ones depend on
+  run [--store-root=DIR] [--cache=URL] [--trusted-key=...]... <installable> [-- <argument>...]
+                                      run the app, or the main program of the package, that
+                                      `nix run` would, downloading or building what is
+                                      needed. That goes into rhizo's own cache by default,
+                                      where `clean` removes it after some time
+  shell [--store-root=DIR] [--cache=URL] [--trusted-key=...]... <installable>... [-- <command>...]
+                                      run a shell, or the command, with the programs of the
+                                      installables. Neither takes --json: the output is
+                                      that of the program
   drv add --store-root=DIR [--dry-run] [--json] <file.json|->...
                                       write derivations to DIR, given as the JSON of
                                       `nix derivation show`; empty output paths are
@@ -291,6 +301,13 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
                 ],
             )?;
             build::run(&o)
+        }
+        [command @ ("run" | "shell"), rest @ ..] => {
+            // What is after `--` is for the program.
+            let end = rest.iter().position(|a| *a == "--").unwrap_or(rest.len());
+            let args = rest.get(end + 1..).unwrap_or_default();
+            let o = Opts::parse(&rest[..end], &["--store-root=", "--cache=", "--trusted-key="])?;
+            if *command == "run" { run::run(&o, args) } else { run::shell(&o, args) }
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
         ["eval", rest @ ..] => {

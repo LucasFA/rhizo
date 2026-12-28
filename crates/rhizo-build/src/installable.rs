@@ -14,7 +14,7 @@ use rhizo_core::{Derivation, DrvError, StorePath, hash, nixbase32};
 use rhizo_eval::{Change, Error, Eval, Options, Relocked, Resolved, Source, Sources, Update, Value};
 
 use crate::host::{self, Target};
-use crate::index::parse_attr;
+use crate::index::{parse_attr, show_attr};
 use crate::resolve::{self, Registries};
 use crate::{BuildError, git, source};
 
@@ -69,6 +69,22 @@ impl Instances {
 /// builds what the evaluation imports. What rhizo cannot evaluate yet is left
 /// to the host's Nix.
 pub fn instantiate(installables: &[&str], build: Option<rhizo_eval::Build>) -> Result<Instances, BuildError> {
+    let system = system();
+    evaluate(installables, build, true, |eval, flake, path, outputs| {
+        let what = if path.is_empty() { "the default package".to_owned() } else { show_attr(path) };
+        Ok(vec![target_of(eval, &in_flake(eval, flake, path, &system)?, outputs, &what)?])
+    })
+}
+
+/// Evaluates installables. `find` gets the value of a flake, the attribute
+/// path and the outputs of each, and says what to build. With `or_nix`, the
+/// host's Nix does so for what rhizo cannot evaluate.
+pub fn evaluate(
+    installables: &[&str],
+    build: Option<rhizo_eval::Build>,
+    or_nix: bool,
+    mut find: impl FnMut(&Eval, &Value, &[String], Option<&str>) -> Result<Vec<Target>, Box<Error>> + Send,
+) -> Result<Instances, BuildError> {
     let mut flakes = Vec::new();
     let mut targets = Vec::new();
     for installable in installables {
@@ -77,6 +93,9 @@ pub fn instantiate(installables: &[&str], build: Option<rhizo_eval::Build>) -> R
             None => (*installable, None),
         };
         if reference.starts_with(STORE_DIR) {
+            if !or_nix {
+                return Err(BuildError::Usage(format!("{installable} is not a flake")));
+            }
             targets.push(Ok(host::resolve(installable)?));
             continue;
         }
@@ -87,26 +106,26 @@ pub fn instantiate(installables: &[&str], build: Option<rhizo_eval::Build>) -> R
         targets.push(Err((flakes.len() - 1, path, outputs, *installable)));
     }
     let options = Options { pure: true, fetch: fetcher(), build, ..Options::default() };
-    let system = system();
     let (targets, evaluated) = rhizo_eval::run(options, |eval| {
-        let resolve = |target| {
+        let mut all = Vec::new();
+        for target in targets {
             let (flake, path, outputs, installable): (usize, Vec<String>, Option<&str>, &str) = match target {
-                Ok(target) => return Ok(target),
+                Ok(target) => {
+                    all.push(target);
+                    continue;
+                }
                 Err(todo) => todo,
             };
-            let found = flake_value(eval, &flakes[flake]).and_then(|root| {
-                target_of(eval, &in_flake(eval, &root, &path, &system)?, outputs, installable)
-            });
-            match found {
-                Err(e) if matches!(e.code, "eval.unsupported" | "eval.ifd") => {
+            match flake_value(eval, &flakes[flake]).and_then(|v| find(eval, &v, &path, outputs)) {
+                Ok(found) => all.extend(found),
+                Err(e) if or_nix && matches!(e.code, "eval.unsupported" | "eval.ifd") => {
                     eprintln!("rhizo: leaving {installable} to nix: {}", e.message);
-                    host::resolve(installable)
+                    all.push(host::resolve(installable)?);
                 }
-                found => found.map_err(|e| BuildError::Eval { code: e.code, message: eval.explain(&e) }),
+                Err(e) => return Err(BuildError::Eval { code: e.code, message: eval.explain(&e) }),
             }
-        };
-        let targets = targets.into_iter().map(resolve).collect::<Result<_, _>>()?;
-        Ok::<_, BuildError>((targets, eval.evaluated()))
+        }
+        Ok::<_, BuildError>((all, eval.evaluated()))
     })?;
     Ok(Instances { targets, evaluated, _flakes: flakes })
 }

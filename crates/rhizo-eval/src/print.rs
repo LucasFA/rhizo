@@ -1,8 +1,8 @@
 //! Values as text, the way `nix-instantiate --eval` prints them.
 
-use crate::value::{Attrs, Sym, Value};
+use crate::value::{Attrs, CtxElem, Sym, Value};
 use crate::{Eval, R};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -94,10 +94,15 @@ impl Eval {
     /// The text of `v`, which must be a string, or something with an
     /// `outPath` and so on.
     pub fn to_text(&self, v: &Value) -> R<String> {
+        Ok(self.to_text_and_context(v)?.0)
+    }
+
+    /// The text, and what it refers to in the store.
+    pub fn to_text_and_context(&self, v: &Value) -> R<(String, BTreeSet<CtxElem>)> {
         let how = crate::eval::Coerce { more: false, copy: false };
-        let mut out = Vec::new();
-        self.coerce(v, how, &mut out, &mut None)?;
-        Ok(String::from_utf8_lossy(&out).into_owned())
+        let (mut out, mut ctx) = (Vec::new(), None);
+        self.coerce(v, how, &mut out, &mut ctx)?;
+        Ok((String::from_utf8_lossy(&out).into_owned(), ctx.map(|ctx| (*ctx).clone()).unwrap_or_default()))
     }
 }
 

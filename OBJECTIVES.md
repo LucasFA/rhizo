@@ -623,6 +623,23 @@ Open:
       private repositories; `inputs.self.submodules`.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer
   needed (S1).
+  - Done: `rhizo run` and `rhizo shell`, which also work without Nix.
+    - What is built refers to `/nix/store`, but only root can write there. So
+      bubblewrap gives the program mounts of its own, where a store root's
+      paths are in `/nix/store`, on top of the host's if there is one. All
+      else is as outside. The program is replaced by `exec`, so signals, the
+      terminal and the exit code are its own.
+    - The store root is rhizo's cache, where `rhizo clean` removes what
+      wasn't used for a while.
+    - **Checked against Nix:** the test compares which program runs, its
+      arguments, output and exit code with `nix run`, for apps and for
+      packages with `mainProgram`, `pname` or only a name.
+    - **Without Nix:** tried where neither `nix` nor `/nix` exists. Evaluating
+      nixpkgs, locking a flake, downloading, and building a package with 64
+      dependencies all work. The settings are then Nix's defaults, and
+      `/bin/sh` in the sandbox is the busybox that rhizo was built with.
+  - Open: a test without `/nix` (it was tried by hand), and
+    `rhizo develop`.
 
 ## 9. Open questions
 

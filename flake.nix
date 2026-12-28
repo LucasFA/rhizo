@@ -31,6 +31,8 @@
           postFixup = "$READELF -SW $out/bin/rhizo | grep -q '[.]dep-v0'";
           # The build sandbox runs builders through bubblewrap.
           env.RHIZO_BWRAP = "${pkgs.bubblewrap}/bin/bwrap";
+          # Its /bin/sh, on machines without Nix.
+          env.RHIZO_SANDBOX_SHELL = "${pkgs.busybox-sandbox-shell}/bin/busybox";
           # The parity tests need a real `nix`, which the sandbox lacks: they
           # skip themselves. Run them with `cargo test` in the dev shell.
           meta.mainProgram = "rhizo";
@@ -74,6 +76,7 @@
             rustfmt
             rust-analyzer
           ];
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}.default) RHIZO_SANDBOX_SHELL;
         };
         # For scripts/audit.
         audit = pkgs.mkShell {

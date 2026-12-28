@@ -17,6 +17,7 @@ pub mod kill;
 pub mod query;
 pub mod realise;
 pub mod resolve;
+pub mod run;
 pub mod sandbox;
 pub mod scan;
 pub mod source;
@@ -39,6 +40,8 @@ pub enum BuildError {
     Drv(DrvError),
     Io(io::Error),
     Unsupported(String),
+    /// A package has no program of the name that it should have.
+    NoProgram(String),
     /// From rhizo's own evaluator, which has its own codes.
     Eval {
         code: &'static str,
@@ -67,6 +70,7 @@ impl BuildError {
             Self::Drv(e) => e.code(),
             Self::Io(_) => "build.io",
             Self::Unsupported(_) => "build.unsupported",
+            Self::NoProgram(_) => "run.no-program",
             Self::Eval { code, .. } => code,
             Self::BuildFailed { .. } => "build.failed",
             Self::Output { .. } => "build.output",
@@ -77,7 +81,9 @@ impl BuildError {
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Usage(m) | Self::Host(m) | Self::Eval { message: m, .. } => f.write_str(m),
+            Self::Usage(m) | Self::Host(m) | Self::NoProgram(m) | Self::Eval { message: m, .. } => {
+                f.write_str(m)
+            }
             Self::NoIndex(what) => write!(f, "there is no index of {what} yet; build it with `rhizo index`"),
             Self::Cache(e) => e.fmt(f),
             Self::Drv(e) => e.fmt(f),

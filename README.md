@@ -81,6 +81,16 @@ $ rhizo rebuilds nixpkgs#git zlib | sed -n 5,7p
    2  glibc-2.44  (uses python-3.14.6)
 ```
 
+`rhizo run` and `rhizo shell` do what `nix run` and `nix shell` do, also on
+machines that don't have Nix. What they need is downloaded or built into rhizo's
+cache, and only the program itself sees it in `/nix/store`:
+
+```console
+$ rhizo run nixpkgs#hello -- --greeting=hey
+hey
+$ rhizo shell nixpkgs#jq nixpkgs#ripgrep
+```
+
 `rhizo index` evaluates every package of a flake once (nixpkgs takes about 5
 minutes) and keeps the output paths. After that, lookups and searches evaluate nothing, and neither do
 `closure`, `why` and `diff`:
