@@ -99,14 +99,15 @@ commands:
                                       print the output paths of attributes, or the
                                       attributes a store path comes from, using only
                                       the index; exit 1 if any has no answer
-  check [--json] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...
+  check [--json] [--fix] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...
                                       check the types in the `#:` comments of Nix files,
                                       and names, against a nixpkgs (default: the one in
                                       the nearest flake.lock, or else nixpkgs);
                                       --as is the type of files that don't declare one
                                       (default Flake for flake.nix, and for package.nix
-                                      Package, what callPackage takes); exit 1 if
-                                      anything is wrong
+                                      Package, what callPackage takes); --fix corrects
+                                      misspelt names in the files, where it is clear what
+                                      was meant; exit 1 if anything is wrong still
   eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]
   eval [--json] [--system=SYSTEM] --file=FILE|--expr=NIX [<attr>]
                                       evaluate Nix with rhizo's own evaluator and print
@@ -284,7 +285,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             )?;
             build::run(&o)
         }
-        ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--nixpkgs=", "--as="])?),
+        ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
         ["eval", rest @ ..] => {
             eval::run(&Opts::parse(rest, &["--json", "--impure", "--system=", "--file=", "--expr="])?)
         }

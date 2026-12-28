@@ -110,6 +110,7 @@ impl Server {
                 "shutdown" => Some(Json::Null),
                 "textDocument/hover" => Some(self.hover(params).unwrap_or(Json::Null)),
                 "textDocument/definition" => Some(self.definition(params).unwrap_or(Json::Null)),
+                "textDocument/codeAction" => Some(self.actions(params).unwrap_or(Json::Null)),
                 "textDocument/completion" => Some(self.complete(params).unwrap_or(Json::Null)),
                 _ => None,
             };
@@ -212,6 +213,28 @@ impl Server {
         Some(object([("uri", string(&uri)), ("range", range)]))
     }
 
+    fn actions(&mut self, params: &Json) -> Option<Json> {
+        let uri = params.get("textDocument")?.get("uri")?.as_str()?;
+        let (path, text) = (path(uri), self.files.get(uri)?.text.clone());
+        let place = |which: &str| place(&text, params.get("range")?.get(which)?);
+        let (start, end) = (place("start")?, place("end")?);
+        let found = check::find(&text, &path, &self.session(&path), None).ok()?;
+        let near = found.iter().filter(|d| d.start as usize <= end && start <= d.end as usize);
+        let action = |d: &Diagnostic| {
+            let new = d.fix.as_ref()?;
+            let range = range(&text, Span { start: d.start, end: d.end });
+            let edit = object([("range", range), ("newText", string(new))]);
+            let changes = Json::Object(BTreeMap::from([(uri.to_owned(), Json::Array(vec![edit]))]));
+            Some(object([
+                ("title", string(&format!("Change to '{new}'"))),
+                ("kind", string("quickfix")),
+                ("diagnostics", Json::Array(vec![diagnostic(&text, d)])),
+                ("edit", object([("changes", changes)])),
+            ]))
+        };
+        Some(Json::Array(near.filter_map(action).collect()))
+    }
+
     fn complete(&mut self, params: &Json) -> Option<Json> {
         let (uri, text, at) = self.place(params)?;
         let (before, after) = text.split_at(at);
@@ -236,9 +259,7 @@ impl Server {
     fn place(&self, params: &Json) -> Option<(String, String, usize)> {
         let uri = params.get("textDocument")?.get("uri")?.as_str()?;
         let text = &self.files.get(uri)?.text;
-        let position = params.get("position")?;
-        let number = |key: &str| usize::try_from(position.get(key)?.as_u64()?).ok();
-        Some((uri.to_owned(), text.clone(), byte(text, number("line")?, number("character")?)))
+        Some((uri.to_owned(), text.clone(), place(text, params.get("position")?)?))
     }
 }
 
@@ -253,6 +274,7 @@ fn capabilities() -> Json {
         ("textDocumentSync", sync),
         ("hoverProvider", Json::Bool(true)),
         ("definitionProvider", Json::Bool(true)),
+        ("codeActionProvider", Json::Bool(true)),
         ("completionProvider", completion),
     ];
     let about = object([("name", string("rhizo")), ("version", string(env!("CARGO_PKG_VERSION")))]);
@@ -295,6 +317,11 @@ fn position(src: &str, at: u32) -> Json {
     let number = |n: usize| Json::Number(n.to_string());
     let character = before[line..].encode_utf16().count();
     object([("line", number(before.matches('\n').count())), ("character", number(character))])
+}
+
+fn place(src: &str, position: &Json) -> Option<usize> {
+    let number = |key: &str| usize::try_from(position.get(key)?.as_u64()?).ok();
+    Some(byte(src, number("line")?, number("character")?))
 }
 
 fn byte(src: &str, line: usize, character: usize) -> usize {

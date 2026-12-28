@@ -134,6 +134,17 @@ fn an_editor() {
     let found = e.ask("textDocument/definition", &e.at(4)).get("result").unwrap().dump();
     assert!(found.contains(&format!("file://{}/default.nix", e.dir.display())), "{found}");
 
+    e.show("didChange", "{ tool }:\n[ tool.versoin ]");
+    let uri = e.uri();
+    let range = r#"{"start":{"line":1,"character":9},"end":{"line":1,"character":9}}"#;
+    let params =
+        format!(r#"{{"textDocument":{{"uri":"{uri}"}},"range":{range},"context":{{"diagnostics":[]}}}}"#);
+    let actions = e.ask("textDocument/codeAction", &params).get("result").unwrap().dump();
+    assert!(
+        actions.contains(r#""newText":"version""#) && actions.contains("Change to 'version'"),
+        "{actions}"
+    );
+
     // While something is typed, and the file is not right.
     let errors = e.show("didChange", "{ tool, pythonThings }:\n{ a = pythonThings.\n  b = 1; }");
     assert!(errors.contains(r#""code":"syntax""#), "{errors}");

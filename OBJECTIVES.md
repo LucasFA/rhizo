@@ -512,10 +512,13 @@ Open:
       `ldflags` in five packages), or values that work but have another type
       than the rest of nixpkgs uses.
     - **What it catches:** of 3,976 mistakes planted in those packages, 3,942.
+    - **Fixes** (G2): `check --fix` corrects misspelt names where only one other
+      is close. Of 2,726 planted mistakes in names it corrects 2,617, and
+      makes 2 worse. The JSON output has the same fixes.
     - **`rhizo lsp`** is a language server: editors show the errors of `check`
       as one types, the type of a name, and the names that could be somewhere
-      (packages, attributes, a builder's arguments), and go to where a name is
-      defined. A check takes 2 to 20 ms.
+      (packages, attributes, a builder's arguments), apply fixes, and go to
+      where a name is defined. A check takes 2 to 20 ms.
     - A file is checked against the nixpkgs in the nearest `flake.lock` above
       it, unless `--nixpkgs` names one.
   - Open: types for the builders of fewer than 40 packages (Flutter, OCaml,
@@ -598,16 +601,19 @@ Open:
     - **NixOS:** a system with Plasma, PostgreSQL, nginx and Docker gets the
       same derivation as from Nix, in about the same time (9 seconds).
     - **Memory** is about what Nix needs for firefox (410 MB), and nearly
-      twice as much for a NixOS system. Unlike Nix we collect no garbage:
-      values that refer to each other stay until the end. As in Nix, `//`
+      twice as much for a NixOS system: 1.5 GB, against 0.8 GB for Nix, or 1.05
+      GB if Nix collects no garbage. So most of the difference is that our
+      values are larger, and some is that values that refer to each other stay
+      until the end. That matters for packages that recurse without end, such
+      as `pkgsStatic.php`: 10 GB before the error, against 0.5 GB. As in Nix, `//`
       doesn't copy a large set, but puts the changes on top.
     - **Sets inside nixpkgs** agree too: 89,442 attributes of 23 sets, among
-      them all of `python3Packages`, `haskellPackages` and `rPackages`. Of
-      `pkgsMusl` and the cross-compiled sets only a small part was compared,
-      and nothing of `pkgsStatic`: an error that Nix cannot catch ends each
-      run of 500 names.
+      them all of `python3Packages`, `haskellPackages` and `rPackages`, and all
+      of `pkgsStatic`: 16,282 packages are the same, and the 11,752 others that
+      Nix refuses, rhizo refuses too. Of `pkgsMusl` and the cross-compiled sets
+      only a small part was compared.
   - Open:
-    - The rest of `pkgsStatic`, `pkgsMusl` and `pkgsCross`, compared with Nix.
+    - The rest of `pkgsMusl` and `pkgsCross`, compared with Nix.
     - Git LFS and signatures, Mercurial, zip and bzip2; access tokens for
       private repositories; `inputs.self.submodules`.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer

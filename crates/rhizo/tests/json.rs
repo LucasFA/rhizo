@@ -247,6 +247,12 @@ fn every_kind_of_line_matches_the_schema() {
     let field = |i: usize, k: &str| found[i].get(k).map(Json::dump).unwrap_or_default();
     assert_eq!([field(0, "line"), field(0, "column"), field(0, "endColumn")], ["3", "8", "12"]);
     assert_eq!([field(0, "code"), field(1, "code")], [r#""type.no-attribute""#, r#""syntax""#]);
+    // In the argument first, and then where it is used.
+    let slip = c.write("slip.nix", "{ toool }:\n[ toool nothing ]");
+    let found = c.check("check", &[&names, "--as=Package", "--fix", &slip], 1);
+    let fixed: Vec<_> = found.iter().map(|d| d.get("fixed").map(Json::dump).unwrap_or_default()).collect();
+    assert_eq!(fixed, ["true", "true", "", ""], "{found:?}");
+    assert_eq!(fs::read_to_string(&slip).unwrap(), "{ tool }:\n[ tool nothing ]");
     assert_eq!(code(&c.check("check", &[&names, "--as=Nothing", &good], 2)), "cli.input");
 
     // The same derivation again, without its output path.

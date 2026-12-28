@@ -5,10 +5,11 @@
 use crate::ast::*;
 use crate::parse::File;
 use crate::prelude::Prelude;
-use crate::types::{Comment, Field, Import, PRIMITIVES, Record, Type, parse_comment};
+use crate::types::{Comment, Field, Import, PRIMITIVES, Record, Type, is_name, parse_comment};
 use crate::{Error, Span};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -20,6 +21,8 @@ pub struct Diagnostic {
     /// Stable, for programs.
     pub code: &'static str,
     pub message: String,
+    /// What to write there instead, if that is clear.
+    pub fix: Option<String>,
 }
 
 type Vars = BTreeMap<Name, Type>;
@@ -273,12 +276,21 @@ fn last_name(e: &Expr) -> Option<&str> {
     }
 }
 
-/// The name that is closest to a misspelt one, if any is close.
-fn closest<'n>(name: &str, names: impl Iterator<Item = &'n Name>) -> Option<&'n str> {
-    let limit = (name.len() / 4).clamp(1, 3);
-    let best =
-        names.filter(|n| n.len().abs_diff(name.len()) <= limit).map(|n| (distance(name, n), &**n)).min()?;
-    (best.0 <= limit).then_some(best.1)
+/// The name that was probably meant with a misspelt one.
+#[derive(Default)]
+struct Meant {
+    /// The misspelt one has this many bytes.
+    len: usize,
+    name: Option<Name>,
+    /// Others are as close.
+    unclear: bool,
+}
+
+/// For the end of a message.
+impl fmt::Display for Meant {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.name.iter().try_for_each(|n| write!(f, "; did you mean '{n}'?"))
+    }
 }
 
 /// How many letters to add, remove, change or swap.
@@ -316,8 +328,20 @@ fn slip(name: &str, meant: &str) -> bool {
         && distance(name, meant) == 1
 }
 
-fn did_you_mean<'n>(name: &str, names: impl Iterator<Item = &'n Name>) -> String {
-    closest(name, names).map_or(String::new(), |n| format!("; did you mean '{n}'?"))
+fn did_you_mean<'n>(name: &str, names: impl Iterator<Item = &'n Name>) -> Meant {
+    let limit = (name.len() / 4).clamp(1, 3);
+    let mut best: Option<(usize, &Name)> = None;
+    let mut unclear = false;
+    for n in names.filter(|n| n.len().abs_diff(name.len()) <= limit) {
+        let new = (distance(name, n), n);
+        if new.0 <= limit && best.is_none_or(|best| new <= best) {
+            unclear = best.is_some_and(|best| best.0 == new.0 && (unclear || best.1 != n));
+            best = Some(new);
+        } else {
+            unclear |= best.is_some_and(|best| best.0 == new.0 && best.1 != n);
+        }
+    }
+    Meant { len: name.len(), name: best.map(|(_, n)| n.clone()), unclear }
 }
 
 /// Which types `isString` and others are true for.
@@ -338,7 +362,17 @@ fn predicate(name: &str) -> Option<fn(&Type) -> bool> {
 
 impl<'a> Checker<'a> {
     fn error(&mut self, span: Span, code: &'static str, message: impl Into<String>) {
-        self.out.insert(Diagnostic { start: span.start, end: span.end, code, message: message.into() });
+        let (start, end) = (span.start, span.end);
+        self.out.insert(Diagnostic { start, end, code, message: message.into(), fix: None });
+    }
+
+    /// An error about a name that may be misspelt.
+    fn misspelt(&mut self, span: Span, code: &'static str, message: String, meant: Meant) {
+        let (start, end) = (span.start, span.end);
+        // It may be written as `"name"`, or be a part of `a.b = …`.
+        let whole = (end - start) as usize == meant.len;
+        let fix = meant.name.filter(|n| whole && !meant.unclear && meant.len > 2 && is_name(n));
+        self.out.insert(Diagnostic { start, end, code, message, fix: fix.map(|n| n.to_string()) });
     }
 
     fn globals(&self) -> Env {
@@ -421,7 +455,8 @@ impl<'a> Checker<'a> {
                 let known = module.names.get(name).cloned();
                 if known.is_none() && module.ty.is_some() {
                     let hint = did_you_mean(name, module.names.keys());
-                    self.error(*span, "type.unknown-type", format!("{path} has no type {name}{hint}"));
+                    let message = format!("{path} has no type {name}{hint}");
+                    self.misspelt(*span, "type.unknown-type", message, hint);
                 }
                 let known = known.unwrap_or_else(|| {
                     self.aliases.insert(name.clone(), Type::Any);
@@ -450,7 +485,8 @@ impl<'a> Checker<'a> {
             if !self.names.contains_key(name) {
                 let known = PRIMITIVES.map(Name::from);
                 let hint = did_you_mean(name, self.names.keys().chain(&known));
-                self.error(*span, "type.unknown-type", format!("there is no type {name}{hint}"));
+                let message = format!("there is no type {name}{hint}");
+                self.misspelt(*span, "type.unknown-type", message, hint);
                 self.names.insert(name.clone(), name.clone());
                 self.aliases.insert(name.clone(), Type::Any);
             }
@@ -864,8 +900,13 @@ impl<'a> Checker<'a> {
         for t in &withs {
             names.extend(self.as_record(t).iter().flat_map(|r| r.fields.keys().cloned()));
         }
-        let hint = did_you_mean(name, names.iter());
-        self.error(span, "type.undefined", format!("undefined variable '{name}'{hint}"));
+        let mut hint = did_you_mean(name, names.iter());
+        // In `{ cmaek }: [ cmake ]`, the argument is wrong.
+        if let Some(pkgs) = self.as_record(&Type::Named("Nixpkgs".into())) {
+            let is_package = |n: &Name| pkgs.fields.contains_key(n);
+            hint.unclear |= is_package(name) && !hint.name.as_ref().is_some_and(is_package);
+        }
+        self.misspelt(span, "type.undefined", format!("undefined variable '{name}'{hint}"), hint);
         Type::Any
     }
 
@@ -914,7 +955,7 @@ impl<'a> Checker<'a> {
                     } else {
                         shown.to_string()
                     };
-                    errors.push(format!("{what}, which has no attribute '{name}'"));
+                    errors.push((format!("{what}, which has no attribute '{name}'"), Meant::default()));
                     continue;
                 }
             };
@@ -934,7 +975,8 @@ impl<'a> Checker<'a> {
                     // Allowed, but more likely a mistake.
                     if let Some(n) = r.fields.keys().filter(|n| !may_miss && slip(name, n)).min() {
                         let message = format!("'{name}' looks like a misspelt '{n}'");
-                        self.error(span, "type.misspelt", message);
+                        let meant = Meant { len: name.len(), name: Some(n.clone()), unclear: false };
+                        self.misspelt(span, "type.misspelt", message, meant);
                     }
                     missing = true;
                     found.push(rest.clone());
@@ -946,12 +988,14 @@ impl<'a> Checker<'a> {
                         t @ (Type::Named(_) | Type::Package(_)) => format!("{t} has"),
                         _ => "this set has".into(),
                     };
-                    errors.push(format!("{set} no attribute '{name}'{hint}"));
+                    errors.push((format!("{set} no attribute '{name}'{hint}"), hint));
                 }
             }
         }
         if self.typed || found.is_empty() {
-            errors.into_iter().for_each(|m| self.error(span, "type.no-attribute", m));
+            for (message, hint) in errors {
+                self.misspelt(span, "type.no-attribute", message, hint);
+            }
         }
         if found.is_empty() && !missing {
             found.push(Type::Any); // There was an error.
@@ -1366,7 +1410,7 @@ impl<'a> Checker<'a> {
                             true => ("type.no-package", format!("nixpkgs has no '{}'{hint}", formal.name)),
                             false => ("type.mismatch", format!("callers don't give '{}'{hint}", formal.name)),
                         };
-                        self.error(formal.span, code, message);
+                        self.misspelt(formal.span, code, message, hint);
                     }
                     Some(field) if field.optional && formal.default.is_none() => {
                         let message =
@@ -1404,18 +1448,16 @@ impl<'a> Checker<'a> {
                     let absent = expected.fields.keys().filter(|n| !set.attrs.contains_key(*n));
                     if let Some(n) = absent.filter(|n| slip(name, n)).min() {
                         let message = format!("'{name}' looks like a misspelt '{n}'");
-                        self.error(attr.span, "type.misspelt", message);
+                        let meant = Meant { len: name.len(), name: Some(n.clone()), unclear: false };
+                        self.misspelt(attr.span, "type.misspelt", message, meant);
                         misspelt.push(n);
                     }
                     rest.clone()
                 }
                 (None, None) => {
                     let hint = did_you_mean(name, expected.fields.keys());
-                    self.error(
-                        attr.span,
-                        "type.unexpected",
-                        format!("attribute '{name}' is not expected{hint}"),
-                    );
+                    let message = format!("attribute '{name}' is not expected{hint}");
+                    self.misspelt(attr.span, "type.unexpected", message, hint);
                     Type::Any
                 }
             };
@@ -1542,7 +1584,7 @@ impl<'a> Checker<'a> {
                 None if params.rest.is_none() => {
                     let hint = did_you_mean(name, params.fields.keys());
                     let message = format!("the function doesn't take '{name}'{hint}");
-                    self.error(span, "type.unexpected", message);
+                    self.misspelt(span, "type.unexpected", message, hint);
                 }
                 None => {}
             }

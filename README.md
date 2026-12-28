@@ -148,10 +148,12 @@ imported with `import` or `callPackage` keep their types.
 
 Files without types are checked too, for names and for what is wrong whatever
 the values are. A `package.nix` is checked as `callPackage` would call it, and a
-`flake.nix` as a flake; `--as=Package` does so for other files.
+`flake.nix` as a flake; `--as=Package` does so for other files. `--fix` corrects
+misspelt names in the files, where it is clear what was meant.
 
 `rhizo lsp` is a language server: an editor that starts it for Nix files shows
-these errors, types, and the names that could be somewhere. In Neovim:
+these errors and their fixes, types, and the names that could be somewhere. In
+Neovim:
 
 ```lua
 vim.lsp.config("rhizo", { cmd = { "rhizo", "lsp" }, filetypes = { "nix" }, root_markers = { "flake.nix" } })

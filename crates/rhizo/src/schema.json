@@ -441,7 +441,9 @@
         "file": {"type": "string"}, "line": {"type": "integer"}, "column": {"type": "integer"},
         "endLine": {"type": "integer"}, "endColumn": {"type": "integer"},
         "code": {"description": "Stable, such as `type.mismatch` or `syntax`.", "type": "string"},
-        "message": {"type": "string"}
+        "message": {"type": "string"},
+        "fix": {"description": "What to write in place of what is there, if that is clear. Fixing a name can make it wrong elsewhere, so check again.", "type": "string"},
+        "fixed": {"description": "Whether `--fix` did that.", "type": "boolean"}
       },
       "required": ["file", "line", "column", "endLine", "endColumn", "code", "message"],
       "additionalProperties": false
@@ -451,8 +453,10 @@
       "properties": {
         "summary": {
           "type": "object",
-          "properties": {"files": {"type": "integer"}, "errors": {"type": "integer"}},
-          "required": ["files", "errors"], "additionalProperties": false
+          "properties": {
+            "files": {"type": "integer"}, "errors": {"type": "integer"}, "fixed": {"type": "integer"}
+          },
+          "required": ["files", "errors", "fixed"], "additionalProperties": false
         }
       },
       "required": ["summary"], "additionalProperties": false

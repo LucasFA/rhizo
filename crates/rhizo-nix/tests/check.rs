@@ -111,6 +111,28 @@ fn what_editors_show() {
     );
 }
 
+/// What to write instead, where that is clear.
+#[test]
+fn fixes() {
+    let fixes = |src: &str| -> Vec<Option<String>> {
+        let file = parse(src).unwrap();
+        let found = Session::new(prelude()).check(&file, src, None, Some("Package")).unwrap();
+        found.into_iter().map(|d| d.fix).collect()
+    };
+    let to = |name: &str| vec![Some(name.to_owned())];
+    assert_eq!(fixes("{ ripgerp }: 1"), to("ripgrep"));
+    assert_eq!(fixes("{ zlib }: zlib.versoin"), to("version"));
+    assert_eq!(fixes("{ lib }: lib.optionala true 1"), [None], "optional or optionals");
+    assert_eq!(
+        fixes("{ stdenv }: stdenv.mkDerivation { pname = \"a\"; dontUnpak = true; }"),
+        to("dontUnpack")
+    );
+    assert_eq!(fixes("{ hlelo }: hello"), [Some("hello".to_owned()), None], "the argument is wrong");
+    // More than the name is there.
+    assert_eq!(fixes("{ zlib }: zlib.\"versoin\""), [None]);
+    assert_eq!(fixes("{ zlib }: nothing"), [None]);
+}
+
 #[test]
 fn desktop_items() {
     let item = |more: &str| {

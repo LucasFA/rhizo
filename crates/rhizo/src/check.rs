@@ -42,6 +42,7 @@ const FORMAT: u32 = 4;
 
 /// A type checker needs more stack than a thread has, but only for files that
 /// are nested deeply. What isn't used costs nothing.
+const ROUNDS: usize = 10;
 pub const STACK: usize = 256 << 20;
 
 /// Attributes that this many packages have are not listed for each. This keeps
@@ -144,7 +145,8 @@ pub fn find(
     match rhizo_nix::parse(src) {
         Ok(parsed) => session.check(&parsed, src, Some(path), expected.or_else(|| usual(path, &parsed))),
         Err(e) => {
-            Ok(vec![Diagnostic { start: e.span.start, end: e.span.end, code: "syntax", message: e.message }])
+            let (start, end) = (e.span.start, e.span.end);
+            Ok(vec![Diagnostic { start, end, code: "syntax", message: e.message, fix: None }])
         }
     }
 }
@@ -155,21 +157,56 @@ fn check_file(
     session: &Session,
     expected: Option<&str>,
     json: bool,
-) -> Result<(String, usize), String> {
+    fix: bool,
+) -> Result<(String, [usize; 2]), String> {
     let src = fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-    let src = String::from_utf8(src).map_err(|_| format!("{file}: not UTF-8"))?;
-    let found = find(&src, Path::new(file), session, expected)?;
+    let mut src = String::from_utf8(src).map_err(|_| format!("{file}: not UTF-8"))?;
+    let mut found = find(&src, Path::new(file), session, expected)?;
+    let (mut out, mut fixed) = (String::new(), 0);
+    // A name that is fixed where it is defined is wrong where it is used, so
+    // this takes more than one round.
+    for _ in 0..ROUNDS {
+        let mut end = 0;
+        found.retain(|d| {
+            let apart = d.start >= end;
+            let fixable = fix && apart && d.fix.is_some();
+            end = if fixable { d.end } else { end };
+            fixable
+        });
+        let fixable = found;
+        out += &show(file, &src, &fixable, json, true);
+        fixed += fixable.len();
+        // From the end, so that places before it stay the same.
+        for d in fixable.iter().rev() {
+            src.replace_range(d.start as usize..d.end as usize, d.fix.as_deref().unwrap_or_default());
+        }
+        found = find(&src, Path::new(file), session, expected)?;
+        if fixable.is_empty() {
+            break;
+        }
+    }
+    if fixed > 0 {
+        fs::write(file, &src).map_err(|e| format!("{file}: {e}"))?;
+    }
+    out += &show(file, &src, &found, json, false);
+    Ok((out, [found.len(), fixed]))
+}
+
+fn show(file: &str, src: &str, found: &[Diagnostic], json: bool, fixed: bool) -> String {
     let mut out = String::new();
-    for d in &found {
-        let ((line, column), (end_line, end_column)) = (position(&src, d.start), position(&src, d.end));
+    for d in found {
+        let ((line, column), (end_line, end_column)) = (position(src, d.start), position(src, d.end));
         if json {
             out += &format!(
-                r#"{{"file":{},"line":{line},"column":{column},"endLine":{end_line},"endColumn":{end_column},"code":"{}","message":{}}}"#,
+                r#"{{"file":{},"line":{line},"column":{column},"endLine":{end_line},"endColumn":{end_column},"code":"{}","message":{}"#,
                 json_str(file),
                 d.code,
                 json_str(&d.message)
             );
-            out.push('\n');
+            if let Some(fix) = &d.fix {
+                out += &format!(r#","fix":{},"fixed":{fixed}"#, json_str(fix));
+            }
+            out += "}\n";
         } else {
             let text = src.lines().nth(line - 1).unwrap_or_default();
             let to = if end_line == line { end_column } else { text.chars().count() + 1 };
@@ -177,20 +214,23 @@ fn check_file(
             let indent: String =
                 text.chars().take(column - 1).map(|c| if c == '\t' { c } else { ' ' }).collect();
             let marks = "^".repeat(to.saturating_sub(column).max(1));
-            out +=
-                &format!("{file}:{line}:{column}: {} [{}]\n  {text}\n  {indent}{marks}\n", d.message, d.code);
+            let how = if fixed { "fixed: " } else { "" };
+            out += &format!(
+                "{file}:{line}:{column}: {how}{} [{}]\n  {text}\n  {indent}{marks}\n",
+                d.message, d.code
+            );
         }
     }
-    Ok((out, found.len()))
+    out
 }
 
-/// `rhizo check [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...`
+/// `rhizo check [--fix] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...`
 pub fn run(o: &Opts) -> Result<ExitCode, String> {
     let json = o.has("--json");
     if o.args.is_empty() {
         return Err(format!("check: expected a file\n\n{USAGE}"));
     }
-    let expected = o.value("--as");
+    let (expected, fix) = (o.value("--as"), o.has("--fix"));
     let mut files = Vec::new();
     let mut known = BTreeMap::new();
     for file in &o.args {
@@ -213,7 +253,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         while let Some((file, nixpkgs)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
             let new = || Session::new(Prelude::new(Some(&known[nixpkgs])));
             let session = sessions.entry(nixpkgs).or_insert_with(new);
-            done.push((*file, check_file(file, session, expected, json)));
+            done.push((*file, check_file(file, session, expected, json, fix)));
         }
         done
     };
@@ -224,16 +264,19 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         let threads = threads.map_err(|e| format!("cannot start a thread: {e}"))?;
         Ok::<_, String>(threads.into_iter().flat_map(|t| t.join().expect("the checker panicked")).collect())
     })?;
-    let mut errors = 0;
+    let (mut errors, mut fixed) = (0, 0);
     for file in &o.args {
         let Some(result) = results.remove(file) else { continue };
-        let (text, n) = result?;
+        let (text, [left, done]) = result?;
         out!("{text}");
-        errors += n;
+        errors += left;
+        fixed += done;
     }
     let files = o.args.len();
     if json {
-        outln!(r#"{{"summary":{{"files":{files},"errors":{errors}}}}}"#);
+        outln!(r#"{{"summary":{{"files":{files},"errors":{errors},"fixed":{fixed}}}}}"#);
+    } else if fix {
+        outln!("{files} files, {fixed} errors fixed, {errors} left");
     } else {
         outln!("{files} files, {errors} errors");
     }
