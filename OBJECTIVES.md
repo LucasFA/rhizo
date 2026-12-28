@@ -579,8 +579,12 @@ Open:
       of the build, or else in one in rhizo's cache. What the host's store has
       isn't built again. `readFile` keeps the references of what was built.
       `rhizo index` builds nothing.
-    - **Memory** is about 1.2 times what Nix needs for firefox. Unlike Nix we
-      collect no garbage: values that refer to each other stay until the end.
+    - **NixOS:** a system with Plasma, PostgreSQL, nginx and Docker gets the
+      same derivation as from Nix, in about the same time (9 seconds).
+    - **Memory** is about 1.2 times what Nix needs for firefox, and twice for
+      a NixOS system. Unlike Nix we collect no garbage: values that refer to
+      each other stay until the end. Sets of all packages are copied for each
+      `//`, where Nix puts the changes in a layer on top.
     - **Sets inside nixpkgs** agree too: 89,442 attributes of 23 sets, among
       them all of `python3Packages`, `haskellPackages` and `rPackages`. Of
       `pkgsMusl` and the cross-compiled sets only a small part was compared,
