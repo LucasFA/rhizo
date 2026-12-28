@@ -164,6 +164,18 @@ fn rejects_unsigned_and_tampered() {
     fs::write(&biggest, b).unwrap();
     let e = substitute::apply(&cache, &store, &plan, |_| {}).unwrap_err();
     assert_eq!(e.code(), "cache.integrity", "{e}");
+
+    // One far larger than its signed size is given up on early: a file of
+    // 1 TiB (sparse here), which would otherwise be written to disk.
+    let mut b = nar::of_file(b"");
+    let end = b.len() - 16; // the final ")"
+    b.truncate(end);
+    let huge = 1u64 << 40;
+    b[end - 8..].copy_from_slice(&huge.to_le_bytes());
+    fs::write(&biggest, &b).unwrap();
+    fs::OpenOptions::new().write(true).open(&biggest).unwrap().set_len(b.len() as u64 + huge).unwrap();
+    let e = substitute::apply(&cache, &store, &plan, |_| {}).unwrap_err();
+    assert!(e.to_string().contains("larger than its signed size"), "{e}");
 }
 
 #[test]

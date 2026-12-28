@@ -6,6 +6,7 @@
 //! [`apply`] carries a plan out.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -162,7 +163,17 @@ pub fn download(
     let tmp = download_dir(store, path);
     nar::remove_tree(&tmp)?;
     let restored = cache.nar(info).and_then(|r| {
-        nar::restore(r, &tmp).map_err(|e| match e.kind() {
+        // The size is signed, the data is not checked yet. So don't let a
+        // cache fill the disk before the hash turns out to be wrong.
+        let mut limited = r.take(info.nar_size.saturating_add(1));
+        let result = nar::restore(&mut limited, &tmp);
+        if limited.limit() == 0 {
+            return Err(CacheError::Integrity {
+                path: path.to_string(),
+                reason: format!("the NAR is larger than its signed size of {} bytes", info.nar_size),
+            });
+        }
+        result.map_err(|e| match e.kind() {
             // A malformed NAR is bad data, not a local I/O problem.
             std::io::ErrorKind::InvalidData => {
                 CacheError::Integrity { path: path.to_string(), reason: e.to_string() }
