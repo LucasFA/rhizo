@@ -24,10 +24,10 @@ use rhizo_core::StorePath;
 use rhizo_core::json::{self, Json};
 
 use crate::BuildError;
-use crate::host::{self, Eval, LockedFlake};
+use crate::host::{self, DEFAULT_OUTPUTS, Eval, LockedFlake};
 
 /// Bumped when the file format or the meaning of an entry changes.
-const FORMAT: u64 = 2;
+const FORMAT: u64 = 3;
 
 /// Limits for one evaluation. The byte limit is for the attribute names,
 /// which are passed in one argument, and Linux allows 128 KiB for that.
@@ -66,10 +66,10 @@ in go [ ] pkgs"#;
 /// For each attribute path, the outputs `nix build` would install and every
 /// output's path, or null if evaluating them throws. A build needs `drvPath`,
 /// so a package without one has no usable outputs either.
-const OUTPUTS: &str = r#"pkgs: map (path: let
+const OUTPUTS: &str = r#"defaultOutputs: pkgs: map (path: let
     d = builtins.foldl' (s: n: s.${n}) pkgs path;
     v = {
-      install = d.meta.outputsToInstall or [ (d.outputName or "out") ];
+      install = defaultOutputs d;
       outputs = builtins.listToAttrs
         (map (o: { name = o; value = d.${o}.outPath; }) (d.outputs or [ "out" ]));
     };
@@ -238,7 +238,7 @@ fn evaluate_into(
     if attrs.is_empty() {
         return Ok(());
     }
-    let mut expr = on_packages(flake, system, OUTPUTS);
+    let mut expr = on_packages(flake, system, &format!("({OUTPUTS}) {DEFAULT_OUTPUTS}"));
     expr.push_str(" [");
     for a in attrs {
         expr.push_str(" [");

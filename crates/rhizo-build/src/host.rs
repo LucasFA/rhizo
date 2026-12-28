@@ -37,6 +37,15 @@ pub struct Target {
     pub outputs: BTreeSet<String>,
 }
 
+/// A Nix function: the outputs that Nix installs of a derivation when none are
+/// named. Of `openssl.dev` that is `dev`, though its `meta` is that of all of
+/// `openssl`.
+pub(crate) const DEFAULT_OUTPUTS: &str = r#"(d: let
+    names = if d ? outputSpecified
+      then (if d.outputSpecified && d ? outputName then [ d.outputName ] else [ ])
+      else d.meta.outputsToInstall or [ ];
+  in if names == [ ] then [ "out" ] else names)"#;
+
 /// Resolves an installable: a flake reference like `nixpkgs#hello`, or a
 /// `.drv` path, optionally followed by `^out,dev` (or `^*`).
 ///
@@ -57,8 +66,8 @@ pub fn resolve(installable: &str) -> Result<Target, BuildError> {
         }
         return Ok(Target { drv_path, outputs: outs.unwrap_or_default() });
     }
-    let apply = r#"d: d.drvPath + " " + builtins.concatStringsSep "," (d.meta.outputsToInstall or [ (d.outputName or "out") ])"#;
-    let out = run("nix", &["eval", "--raw", "--apply", apply, inst])?;
+    let apply = format!(r#"d: d.drvPath + " " + builtins.concatStringsSep "," ({DEFAULT_OUTPUTS} d)"#);
+    let out = run("nix", &["eval", "--raw", "--apply", &apply, inst])?;
     let (drv, default_outs) = out
         .split_once(' ')
         .ok_or_else(|| BuildError::Host(format!("unexpected output from nix eval: {out:?}")))?;

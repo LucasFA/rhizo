@@ -48,6 +48,7 @@ const FLAKE: &str = r#"{
       both = drv "from-legacy" { };
       multi = drv "multi" { outputs = [ "out" "dev" "man" ]; }
         // { meta.outputsToInstall = [ "out" "man" ]; };
+      justDev = legacy.multi.dev // { outputSpecified = true; meta = legacy.multi.meta; };
       set = {
         recurseForDerivations = true;
         "a.b" = drv "dotted" { };
@@ -105,6 +106,7 @@ fn small_flake_matches_nix() {
         "alias.aliased",
         "both",
         "floating",
+        "justDev",
         "multi",
         "only",
         "refused",
@@ -134,8 +136,10 @@ fn small_flake_matches_nix() {
             Entry::Failed(why) => assert_eq!(attr, "floating", "{why}"),
         }
     }
+    let Some(Entry::Package { install, .. }) = index.get(&["justDev".into()]) else { panic!("no justDev") };
+    assert!(install.iter().eq(["dev"]), "{install:?}");
     let counts = index.counts();
-    assert_eq!((counts.packages, counts.refused, counts.failed), (7, 1, 2));
+    assert_eq!((counts.packages, counts.refused, counts.failed), (8, 1, 2));
     // What the index cannot answer is left to evaluation.
     for inst in ["#refused", "#aborts", "#hidden.inside", "#alias.inner.unlisted", "#multi^nope", "#nope", ""]
     {
