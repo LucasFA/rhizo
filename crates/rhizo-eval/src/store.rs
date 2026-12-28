@@ -4,15 +4,16 @@ use crate::eval::Coerce;
 use crate::value::{Attr, Ctx, CtxElem, Sym, Value};
 use crate::{Error, Eval, Pos, R};
 use rhizo_core::derivation::Output;
+use rhizo_core::evaluated::{Content, Evaluated};
 use rhizo_core::hash::{self, Hasher};
 use rhizo_core::json::Json;
 use rhizo_core::store_path::{self, IngestionMethod, StorePath};
 use rhizo_core::{Derivation, DrvError, DrvHasher, base64, drv_json, nar, nixbase32, store};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 pub const STORE_DIR: &str = "/nix/store";
@@ -32,6 +33,8 @@ pub struct Store {
     /// The store paths of files that were added, and the other way round.
     added: RefCell<HashMap<String, Rc<str>>>,
     origins: RefCell<HashMap<Rc<str>, String>>,
+    /// Files that Nix would have copied to the store.
+    files: RefCell<HashMap<String, Content>>,
 }
 
 impl Default for Store {
@@ -42,6 +45,7 @@ impl Default for Store {
             texts: RefCell::default(),
             added: RefCell::default(),
             origins: RefCell::default(),
+            files: RefCell::default(),
         }
     }
 }
@@ -209,29 +213,37 @@ impl Eval {
             let dir = fs::canonicalize(dir).map_err(at_path(path))?;
             real = format!("{}/{base}", dir.display());
         }
-        if let Some(text) = self.store.texts.borrow().get(path) {
-            let nar = if recursive { nar::of_file(&text.s) } else { text.s.to_vec() };
-            hasher.write_all(&nar).expect("hashing cannot fail");
-        } else if !recursive {
-            hasher.write_all(&fs::read(&real).map_err(at_path(path))?).expect("hashing cannot fail");
+        let text = self.store.texts.borrow().get(path).map(|text| text.s.to_vec());
+        let content = if text.is_some() || !recursive {
+            let text = text.map_or_else(|| fs::read(&real).map_err(at_path(path)), Ok)?;
+            let file = if recursive { &nar::of_file(&text) } else { &text };
+            hasher.write_all(file).expect("hashing cannot fail");
+            Content::File { text, recursive }
         } else {
+            let mut kept = HashSet::new();
             let mut failed = None;
-            let mut keep = |entry: &Path| match filter {
-                None => true,
-                Some(filter) => self.keep(filter, entry, &real, path).unwrap_or_else(|e| {
+            let mut keep = |entry: &Path| {
+                let Some(filter) = filter else { return true };
+                let wanted = self.keep(filter, entry, &real, path).unwrap_or_else(|e| {
                     failed.get_or_insert(e);
                     false
-                }),
+                });
+                if wanted {
+                    kept.insert(entry.to_owned());
+                }
+                wanted
             };
             let result = nar::dump_some(Path::new(&real), &mut hasher, &mut keep);
             if let Some(e) = failed {
                 return Err(e);
             }
             result.map_err(at_path(path))?;
-        }
+            Content::Copy { from: PathBuf::from(&real), only: filter.map(|_| kept) }
+        };
         let method = if recursive { IngestionMethod::Recursive } else { IngestionMethod::Flat };
         let object = store_path::make_fixed_output(name, method, "sha256", &hasher.finish());
         let object: Rc<str> = object.map_err(|e| Error::new(e.to_string()))?.to_string().into();
+        self.store.files.borrow_mut().insert(object.to_string(), content);
         if filter.is_none() {
             self.add_origin(&object, Path::new(&real));
         }
@@ -500,9 +512,26 @@ impl Eval {
         Ok(())
     }
 
-    /// The derivations made so far, by path.
-    pub fn derivations(&self) -> HashMap<Rc<str>, Derivation> {
-        self.store.drvs.borrow().clone()
+    /// All derivations and files so far that Nix would have written to the
+    /// store.
+    pub fn evaluated(&self) -> Evaluated {
+        let mut files = self.store.files.borrow().clone();
+        for (object, real) in self.store.origins.borrow().iter().filter(|(object, real)| ***object != **real)
+        {
+            let copy = || Content::Copy { from: real.into(), only: None };
+            files.entry(object.to_string()).or_insert_with(copy);
+        }
+        for (object, text) in self.store.texts.borrow().iter() {
+            let paths = text.ctx.iter().flat_map(|c| c.iter()).filter_map(|elem| match elem {
+                CtxElem::Opaque(path) => StorePath::parse(path).ok(),
+                _ => None,
+            });
+            let content = Content::Text { text: text.s.to_vec(), references: paths.collect() };
+            files.insert(object.to_string(), content);
+        }
+        let drvs =
+            self.store.drvs.borrow().iter().map(|(path, drv)| (path.to_string(), drv.clone())).collect();
+        Evaluated { drvs, files }
     }
 }
 

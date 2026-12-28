@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Cursor;
 
 use rhizo_core::derivation::DrvHasher;
+use rhizo_core::evaluated::Content;
 use rhizo_core::json::Json;
 use rhizo_core::narinfo::NarInfo;
-use rhizo_core::nixbase32;
 use rhizo_core::store_root::StoreRoot;
-use rhizo_core::{StorePath, drv_json, hash, nar};
+use rhizo_core::{StorePath, drv_json, nar};
 
 use crate::realise::load_drv;
 use crate::{BuildError, host};
@@ -35,27 +34,12 @@ pub fn add(store: &StoreRoot, json: &Json, dry_run: bool) -> Result<Added, Build
     }
 
     store.prepare()?;
-    let mut references = drv.references()?;
-    references.sort();
-    import(store, &references)?;
-    let text = drv.to_aterm().into_bytes();
-    // `restore` writes files the way they must be in a store.
+    let references: BTreeSet<StorePath> = drv.references()?.into_iter().collect();
+    import(store, &Vec::from_iter(references.iter().cloned()))?;
     let dest = store.real_path(&added.drv_path);
     nar::remove_tree(&dest)?;
-    let (nar_hash, nar_size) = nar::restore(Cursor::new(nar::of_file(&text)), &dest)?;
-    store.register(&NarInfo {
-        store_path: added.drv_path.clone(),
-        url: String::new(),
-        compression: "none".into(),
-        file_hash: None,
-        file_size: None,
-        nar_hash,
-        nar_size,
-        references,
-        deriver: None,
-        sigs: Vec::new(),
-        ca: Some(format!("text:sha256:{}", nixbase32::encode(&hash::sha256(&text)))),
-    })?;
+    let content = Content::Text { text: drv.to_aterm().into_bytes(), references };
+    store.register(&content.write(&added.drv_path, &dest)?)?;
     Ok(added)
 }
 

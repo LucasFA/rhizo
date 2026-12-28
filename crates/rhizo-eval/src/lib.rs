@@ -258,6 +258,11 @@ impl Eval {
         }
     }
 
+    /// The strings in a list.
+    pub fn strings<C: FromIterator<String>>(&self, v: &Value) -> R<C> {
+        self.force_list(v)?.iter().map(|v| self.to_text(v)).collect()
+    }
+
     pub fn to_json_text(&self, v: &Value) -> R<String> {
         Ok(self.to_json(v, &mut None)?.dump())
     }
