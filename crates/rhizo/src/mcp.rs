@@ -3,7 +3,8 @@
 //!
 //! Every tool is one rhizo command, run as a separate process with `--json`,
 //! so tools and commands cannot differ. A result has the command's lines,
-//! which `rhizo schema` describes, without the progress events.
+//! which `rhizo schema` describes, without the progress events. If there are
+//! many, it has some of them and says how to get more.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufRead, Read};
@@ -260,6 +261,40 @@ pub fn string(s: &str) -> Json {
     Json::String(s.to_owned())
 }
 
+/// What every tool has, about the part of a long result that is wanted.
+const PAGE: [Param; 2] = [
+    param("limit", Count, false, "Return at most this many lines; default 200, and fewer if they are long"),
+    param("offset", Count, false, "Leave out this many lines first"),
+];
+const LINES: usize = 200;
+/// About 15,000 tokens.
+const BYTES: usize = 50_000;
+
+/// The lines that are asked for. If there are more after them, or none, the
+/// last one says so, and has what the last of all is: a summary or an error.
+fn page(lines: &[Json], limit: Option<u64>, offset: Option<u64>) -> String {
+    let number = |n: Option<u64>| n.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+    let start = number(offset).unwrap_or(0).min(lines.len());
+    let mut out = String::new();
+    let mut next = start;
+    for line in lines[start..].iter().take(number(limit).unwrap_or(LINES)) {
+        let line = line.dump();
+        if next > start && out.len() + line.len() > BYTES {
+            break;
+        }
+        out += &line;
+        out.push('\n');
+        next += 1;
+    }
+    if next < lines.len() || start == lines.len() {
+        let number = |n: usize| Json::Number(n.to_string());
+        let last = lines.last().cloned().unwrap_or(Json::Null);
+        let more = [("lines", number(lines.len())), ("offset", number(next)), ("last", last)];
+        out += &object([("more", object(more))]).dump();
+    }
+    out.trim_end().to_owned()
+}
+
 pub fn object<const N: usize>(entries: [(&str, Json); N]) -> Json {
     Json::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
@@ -290,7 +325,7 @@ impl Policy {
 impl Tool {
     fn describe(&'static self, policy: &Policy) -> Json {
         let mut properties = BTreeMap::new();
-        for p in policy.params(self) {
+        for p in policy.params(self).chain(&PAGE) {
             let mut schema = BTreeMap::from([("description".to_owned(), string(p.help))]);
             let kind = match p.kind {
                 Arg | Text => "string",
@@ -304,7 +339,8 @@ impl Tool {
                 schema.insert("minItems".to_owned(), Json::Number("1".into()));
             }
             if p.kind == Count {
-                schema.insert("minimum".to_owned(), Json::Number("1".into()));
+                let least = if p.name == "offset" { "0" } else { "1" };
+                schema.insert("minimum".to_owned(), Json::Number(least.into()));
             }
             properties.insert(p.name.to_owned(), Json::Object(schema));
         }
@@ -339,8 +375,14 @@ impl Tool {
         policy: &Policy,
         arguments: &BTreeMap<String, Json>,
     ) -> Result<Vec<String>, String> {
-        if let Some(name) = arguments.keys().find(|k| policy.params(self).all(|p| p.name != *k)) {
+        let known = |name: &str| policy.params(self).chain(&PAGE).any(|p| p.name == name);
+        if let Some(name) = arguments.keys().find(|k| !known(k)) {
             return Err(format!("{} has no parameter {name:?}", self.name));
+        }
+        for p in &PAGE {
+            if arguments.get(p.name).is_some_and(|v| *v != Json::Null && v.as_u64().is_none()) {
+                return Err(format!("{}: {:?} must be a number", self.name, p.name));
+            }
         }
         let mut line: Vec<String> = self.name.split('_').map(str::to_owned).collect();
         line.push("--json".into());
@@ -411,7 +453,7 @@ fn respond_error(id: &Json, code: i32, message: &str) {
 }
 
 /// Runs a command, and responds unless the call gets cancelled.
-fn call(id: &Json, line: &[String], calls: &Mutex<Calls>) -> io::Result<()> {
+fn call(id: &Json, line: &[String], page: [Option<u64>; 2], calls: &Mutex<Calls>) -> io::Result<()> {
     let mut child = Command::new(std::env::current_exe()?)
         .args(line)
         .stdin(Stdio::null())
@@ -448,7 +490,7 @@ fn call(id: &Json, line: &[String], calls: &Mutex<Calls>) -> io::Result<()> {
     }
     // Exit code 1 without an error is an answer: `why` found no chain.
     let failed = !status.success() && lines.last().is_some_and(|l| l.get("error").is_some());
-    let text = lines.iter().map(Json::dump).collect::<Vec<_>>().join("\n");
+    let text = self::page(&lines, page[0], page[1]);
     let content = object([("type", string("text")), ("text", string(&text))]);
     respond(id, object([("content", Json::Array(vec![content])), ("isError", Json::Bool(failed))]));
     Ok(())
@@ -502,7 +544,9 @@ pub fn serve(policy: &Policy) -> Result<ExitCode, String> {
                                 "instructions",
                                 string(
                                     "Queries about Nix packages, and builds into a separate store. Results \
-                                     are the lines of `rhizo <command> --json`; errors have a stable code.",
+                                     are the lines of `rhizo <command> --json`; errors have a stable code. A \
+                                     long result ends with a line `more`: how many `lines` there are, the \
+                                     `last` one, and the `offset` to call the tool with again for the rest.",
                                 ),
                             ),
                         ]),
@@ -525,8 +569,9 @@ pub fn serve(policy: &Policy) -> Result<ExitCode, String> {
                         Err(why) => respond_error(id, -32602, &why),
                         Ok(line) => {
                             let id = id.clone();
+                            let page = ["limit", "offset"].map(|k| arguments.get(k).and_then(Json::as_u64));
                             threads.spawn(move || {
-                                if let Err(e) = call(&id, &line, calls) {
+                                if let Err(e) = call(&id, &line, page, calls) {
                                     respond_error(&id, -32603, &format!("rhizo {}: {e}", line.join(" ")));
                                 }
                             });

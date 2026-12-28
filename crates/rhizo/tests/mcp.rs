@@ -99,7 +99,20 @@ fn protocol() {
     let ok = format!(r#"{{"name":"nar_hash","arguments":{{"paths":["{here}/src","{here}/tests"]}}}}"#);
     let (text, failed) = call(&ok).unwrap();
     assert!(!failed && text.lines().count() == 2, "{text}");
+    // Some lines of many.
+    let mut part = |page: &str| {
+        let (text, _) = call(&ok.replace("]}", &format!("],{page}}}"))).unwrap();
+        text.lines().map(|l| json::parse(l).unwrap()).collect::<Vec<_>>()
+    };
+    let all = part(r#""limit":2"#);
+    let some = part(r#""limit":1"#);
+    let more = at(&some[1], &["more"]);
+    assert!(some.len() == 2 && some[0] == all[0] && *at(more, &["last"]) == all[1], "{}", more.dump());
+    assert_eq!([at(more, &["lines"]).as_u64(), at(more, &["offset"]).as_u64()], [Some(2), Some(1)]);
+    assert_eq!(part(r#""offset":1"#), &all[1..]);
+    assert!(part(r#""offset":7"#)[0].get("more").is_some());
     for bad in [
+        r#"{"name":"nar_hash","arguments":{"paths":["/"],"limit":"1"}}"#,
         r#"{"name":"nonesuch","arguments":{}}"#,
         r#"{"name":"nar_hash"}"#,
         r#"{"name":"nar_hash","arguments":{"paths":[]}}"#,

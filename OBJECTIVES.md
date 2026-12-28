@@ -531,6 +531,8 @@ Open:
       `--die-with-parent` is not enough: a builder whose parents die while
       the sandbox is set up is orphaned and runs on. Ctrl-C on `rhizo build`
       still has that small gap.
+    - A long result (a large closure or rebuild list) comes in parts: 200
+      lines or 50 kB, with the last line and where to go on.
   - Done: whoever starts the server limits it. `--read-only` offers only the
     queries, and `--store-root`, `--cache` and `--trusted-key` fix those
     options for every call, so an agent cannot pick another store or trust
@@ -543,7 +545,6 @@ Open:
     - Finer capabilities. `--read-only` and the fixed options bound what
       rhizo does, but evaluating a caller's flake still lets Nix fetch into
       the host store, and build there for import-from-derivation.
-    - Long results: a large closure or rebuild list is returned whole.
 - **M5. Rewind builder.** `build --deterministic`, replay, flaky-build
   bisection and reproducibility reports.
 - **M6. Own evaluator (C2, C2f).** Driven by the G1 metric, including
