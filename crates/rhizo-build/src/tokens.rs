@@ -1,6 +1,5 @@
 //! Private repositories, with the access tokens in Nix's configuration.
 
-use rhizo_cache::Client;
 use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::{self, Json};
 
@@ -49,7 +48,7 @@ fn choose(attrs: &Attrs, tokens: &str) -> Option<String> {
 pub fn revision(attrs: &Attrs, authorization: &str) -> Result<Option<String>, BuildError> {
     let Some(url) = question(attrs) else { return Ok(None) };
     let missing = || BuildError::Host(format!("there is no {url}, or the access token is not for it"));
-    let body = Client::default().get_with(&url, Some(authorization))?.ok_or_else(missing)?;
+    let body = resolve::client().get_with(&url, Some(authorization))?.ok_or_else(missing)?;
     let answer = json::parse(&std::io::read_to_string(body)?);
     let commit = answer.ok().and_then(|a| commit_in(&a).map(str::to_owned));
     commit.map(Some).ok_or_else(|| BuildError::Host(format!("{url} names no commit")))

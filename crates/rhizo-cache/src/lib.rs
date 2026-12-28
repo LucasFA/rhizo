@@ -8,6 +8,7 @@
 pub mod bzip2;
 pub mod gzip;
 pub mod keys;
+mod netrc;
 pub mod substitute;
 pub mod tar;
 pub mod zip;
@@ -19,6 +20,8 @@ use std::time::Duration;
 
 use rhizo_core::StorePath;
 use rhizo_core::narinfo::{NarInfo, NarInfoError};
+
+use netrc::Netrc;
 
 pub const CACHE_NIXOS_ORG: &str = "https://cache.nixos.org";
 
@@ -90,6 +93,7 @@ impl From<io::Error> for CacheError {
 /// Gets URLs: `http://`, `https://`, and `file://` from disk.
 pub struct Client {
     agent: ureq::Agent,
+    netrc: Netrc,
 }
 
 /// The certificate authorities to trust: those in the file that Nix would
@@ -120,15 +124,19 @@ impl Default for Client {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let agent = ureq::Agent::config_builder()
             .user_agent(concat!("rhizo/", env!("CARGO_PKG_VERSION")))
-            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
             .tls_config(ureq::tls::TlsConfig::builder().root_certs(root_certs()).build())
             .build()
             .into();
-        Self { agent }
+        Self { agent, netrc: Netrc::default() }
     }
 }
 
 impl Client {
+    /// One that uses the names and passwords in a file, for private servers.
+    pub fn with_netrc(text: &str) -> Client {
+        Client { netrc: Netrc::parse(text), ..Client::default() }
+    }
+
     /// The body of `url`, or `None` if there is nothing (404).
     pub fn get(&self, url: &str) -> Result<Option<Body>, CacheError> {
         self.get_with(url, None)
@@ -136,44 +144,42 @@ impl Client {
 
     /// As `get`, with an `Authorization` that only this server gets.
     pub fn get_with(&self, url: &str, authorization: Option<&str>) -> Result<Option<Body>, CacheError> {
-        let failed = |reason: String| Err(CacheError::Http { url: url.to_owned(), reason });
-        if let Some(path) = url.strip_prefix("file://") {
-            return match std::fs::File::open(path) {
-                Ok(f) => Ok(Some(Box::new(f))),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(e) => failed(e.to_string()),
-            };
-        }
-        let request = || {
-            let request = self.agent.get(url);
-            match authorization {
-                Some(value) => request.header("Authorization", value),
-                None => request,
-            }
-        };
-        match retry(|| request().call()) {
-            Ok(r) => Ok(Some(Box::new(r.into_body().into_reader()))),
-            Err(ureq::Error::StatusCode(404)) => Ok(None),
-            Err(e) => failed(e.to_string()),
-        }
+        self.follow(url, authorization).map(|(_, body)| body)
     }
 
     /// The body of `url`, and the address that the server says will always
-    /// have the same: `Link: <address>; rel="immutable"`. As a server says so
-    /// where it redirects, this follows redirects itself.
+    /// have the same: `Link: <address>; rel="immutable"`.
     pub fn get_with_link(&self, url: &str) -> Result<(Option<String>, Body), CacheError> {
+        let missing = || CacheError::Http { url: url.to_owned(), reason: "not found".into() };
+        let (link, body) = self.follow(url, None)?;
+        Ok((link, body.ok_or_else(missing)?))
+    }
+
+    /// Follows redirects, as each server gets its own `Authorization`, and may
+    /// have a `Link`.
+    fn follow(&self, url: &str, given: Option<&str>) -> Result<(Option<String>, Option<Body>), CacheError> {
         let failed = |reason: String| CacheError::Http { url: url.to_owned(), reason };
-        let missing = || failed("not found".into());
-        if url.starts_with("file://") {
-            return Ok((None, self.get(url)?.ok_or_else(missing)?));
+        if let Some(path) = url.strip_prefix("file://") {
+            return match std::fs::File::open(path) {
+                Ok(f) => Ok((None, Some(Box::new(f)))),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((None, None)),
+                Err(e) => Err(failed(e.to_string())),
+            };
         }
         let (mut link, mut next) = (None, url.to_owned());
         for _ in 0..20 {
-            let request =
-                || self.agent.get(&next).config().max_redirects(0).max_redirects_will_error(false).build();
+            let given = given.filter(|_| server(&next) == server(url)).map(str::to_owned);
+            let authorization = given.or_else(|| self.netrc.authorization(&next));
+            let request = || {
+                let mut request = self.agent.get(&next);
+                if let Some(value) = &authorization {
+                    request = request.header("Authorization", value);
+                }
+                request.config().max_redirects(0).max_redirects_will_error(false).build()
+            };
             let answer = match retry(|| request().call()) {
                 Ok(answer) => answer,
-                Err(ureq::Error::StatusCode(404)) => return Err(missing()),
+                Err(ureq::Error::StatusCode(404)) => return Ok((link, None)),
                 Err(e) => return Err(failed(e.to_string())),
             };
             let header = |name| answer.headers().get(name).and_then(|v| v.to_str().ok());
@@ -181,7 +187,7 @@ impl Client {
                 link = Some(value.to_owned());
             }
             if !answer.status().is_redirection() {
-                return Ok((link, Box::new(answer.into_body().into_reader())));
+                return Ok((link, Some(Box::new(answer.into_body().into_reader()))));
             }
             let to = header("location").ok_or_else(|| failed("it redirects to nowhere".into()))?;
             next = redirect(&next, to);
@@ -213,6 +219,12 @@ fn immutable(link: &str) -> Option<&str> {
     rel.eq_ignore_ascii_case("rel=\"immutable\"").then_some(address)
 }
 
+/// The scheme, host and port.
+fn server(url: &str) -> &str {
+    let host = url.find("://").map_or(0, |i| i + 3);
+    &url[..url[host..].find(['/', '?', '#']).map_or(url.len(), |i| host + i)]
+}
+
 /// Where `to` leads, which may leave out what it has in common with `from`.
 fn redirect(from: &str, to: &str) -> String {
     let scheme = from.find("://").map_or(0, |i| i + 3);
@@ -234,7 +246,11 @@ pub struct BinaryCache {
 
 impl BinaryCache {
     pub fn new(base_url: &str) -> Self {
-        Self { base: base_url.trim_end_matches('/').to_owned(), client: Client::default() }
+        Self::with_client(base_url, Client::default())
+    }
+
+    pub fn with_client(base_url: &str, client: Client) -> Self {
+        Self { base: base_url.trim_end_matches('/').to_owned(), client }
     }
 
     pub fn base_url(&self) -> &str {

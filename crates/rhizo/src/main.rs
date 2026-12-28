@@ -392,7 +392,8 @@ pub(crate) fn cache_and_keys(o: &Opts) -> Result<(BinaryCache, Vec<PublicKey>), 
     }
     let keys =
         specs.iter().map(|k| PublicKey::parse(k).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
-    Ok((BinaryCache::new(o.value("--cache").unwrap_or(rhizo_cache::CACHE_NIXOS_ORG)), keys))
+    let url = o.value("--cache").unwrap_or(rhizo_cache::CACHE_NIXOS_ORG);
+    Ok((BinaryCache::with_client(url, rhizo_build::resolve::client()), keys))
 }
 
 fn substitute(o: &Opts) -> Result<ExitCode, String> {

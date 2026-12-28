@@ -18,7 +18,6 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
-use rhizo_cache::Client;
 use rhizo_core::derivation::Derivation;
 use rhizo_core::narinfo::NarInfo;
 use rhizo_core::store_path::IngestionMethod;
@@ -28,6 +27,7 @@ use rhizo_core::{StorePath, hash, nar, nixbase32};
 use crate::BuildError;
 use crate::host::Settings;
 use crate::kill::Group;
+use crate::resolve;
 use rhizo_core::json::{self, Json};
 
 use crate::attrs_sh::attrs_sh;
@@ -350,7 +350,7 @@ fn fetchurl(job: &BuildJob, dir: &Path) -> Result<(), String> {
         return Err("only for fixed-output derivations".into());
     }
     let url = attr("url").ok_or("no url")?;
-    let body = Client::default().get(url).map_err(|e| e.to_string())?;
+    let body = resolve::client().get(url).map_err(|e| e.to_string())?;
     let mut body = body.ok_or_else(|| format!("{url}: not found"))?;
     let out = dir.join(job.outputs["out"].base_name());
     if attr("unpack") == Some("1") {

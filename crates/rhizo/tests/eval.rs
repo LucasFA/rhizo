@@ -174,6 +174,80 @@ fn submodules_of_the_flake_itself() {
     }
 }
 
+/// What a server is told about who asks, with several `netrc` files.
+#[test]
+fn passwords_as_in_nix() {
+    use std::io::{Read, Write};
+    if !Command::new("nix").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return eprintln!("skipping: nix not found");
+    }
+    let dir = std::env::temp_dir().join(format!("rhizo-eval-netrc-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir(dir.canonicalize().unwrap());
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let (heard, asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let (mut stream, mut request) = (stream.unwrap(), Vec::new());
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                if stream.read(&mut byte).unwrap() == 0 {
+                    break;
+                }
+                request.push(byte[0]);
+            }
+            let request = String::from_utf8(request).unwrap();
+            let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+            // `/away/…` leads to the other name of this server.
+            let answer = match path.strip_prefix("/away") {
+                Some(rest) => format!("302 Found\r\nLocation: http://localhost:{port}{rest}"),
+                None => "200 OK".to_owned(),
+            };
+            let more = "Content-Length: 0\r\nConnection: close\r\n\r\n";
+            write!(stream, "HTTP/1.1 {answer}\r\n{more}").unwrap();
+            let is_auth = |line: &&str| line.to_lowercase().starts_with("authorization:");
+            let who = request.lines().find(is_auth).and_then(|line| line.split_once(' ')).map(|(_, v)| v);
+            heard.send(who.map(str::to_owned)).unwrap();
+        }
+    });
+    let mut n = 0;
+    for netrc in [
+        "",
+        "machine 127.0.0.1 login a password b",
+        "machine 127.0.0.1\n  login a\n  password b\nmachine 127.0.0.1 login c password d",
+        "machine example.org login a password b\ndefault login c password d",
+        "machine LOCALHOST login a password b",
+        "machine localhost password only",
+        "# machine 127.0.0.1 login no password no\nmachine 127.0.0.1 login \"a b\" password \"c\\\"d\"",
+        "macdef x\nmachine 127.0.0.1 login a password b\n\nmachine 127.0.0.1 login c password #d",
+        "machine 127.0.0.1 login a account x password b",
+    ] {
+        fs::write(dir.0.join("netrc"), netrc).unwrap();
+        for host in ["127.0.0.1", "localhost", "127.0.0.1/away"] {
+            let mut who = Vec::new();
+            for mut command in [Command::new("nix"), Command::new(env!("CARGO_BIN_EXE_rhizo"))] {
+                n += 1;
+                let (host, path) =
+                    host.split_once('/').map_or((host, String::new()), |(h, p)| (h, format!("/{p}")));
+                let expr =
+                    format!("builtins.readFile (builtins.fetchurl \"http://{host}:{port}{path}/{n}\")");
+                command.args(["eval", "--impure", "--json"]);
+                match n % 2 {
+                    1 => command.args(["--extra-experimental-features", "nix-command", "--expr", &expr]),
+                    _ => command.arg(format!("--expr={expr}")),
+                };
+                let config = format!("netrc-file = {}", dir.0.join("netrc").display());
+                command.env("NIX_CONFIG", config).env("XDG_CACHE_HOME", dir.0.join("cache"));
+                let out = command.env("NO_PROXY", "*").env("no_proxy", "*").output().unwrap();
+                assert!(out.status.success(), "{netrc}: {}", String::from_utf8_lossy(&out.stderr));
+                who.push(asked.try_iter().collect::<Vec<_>>());
+            }
+            assert_eq!(who[1], who[0], "{host} with {netrc:?}: ours, Nix's");
+        }
+    }
+}
+
 #[test]
 fn files_and_expressions() {
     let dir = std::env::temp_dir().join(format!("rhizo-eval-files-{}", std::process::id()));

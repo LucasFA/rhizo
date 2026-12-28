@@ -10,7 +10,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rhizo_cache::{Body, CacheError, Client, decompress, tar, zip};
+use rhizo_cache::{Body, CacheError, decompress, tar, zip};
 use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use rhizo_core::{base64, flake_lock, nar};
@@ -190,7 +190,7 @@ fn download(locked: &Attrs, scratch: &Path, tree: &Path) -> Result<Option<u64>, 
             if may_be_private { ", or not without an access token (access-tokens in nix.conf)" } else { "" };
         CacheError::Http { url: url.clone(), reason: format!("not found{hint}") }
     };
-    let mut body = Client::default().get_with(&url, token.as_deref())?.ok_or_else(missing)?;
+    let mut body = resolve::client().get_with(&url, token.as_deref())?.ok_or_else(missing)?;
     if text("type") == Some("file") {
         io::copy(&mut body, &mut fs::File::create_new(tree)?)?;
         return Ok(None);

@@ -39,7 +39,7 @@ pub fn builder(cache: BinaryCache, keys: Vec<PublicKey>, root: Option<PathBuf>) 
 /// [`builder`] with cache.nixos.org, in rhizo's cache.
 pub fn by_default() -> Option<Build> {
     let key = PublicKey::parse(CACHE_NIXOS_ORG_KEY).expect("a valid key");
-    builder(BinaryCache::new(CACHE_NIXOS_ORG), vec![key], None)
+    builder(BinaryCache::with_client(CACHE_NIXOS_ORG, crate::resolve::client()), vec![key], None)
 }
 
 fn build(

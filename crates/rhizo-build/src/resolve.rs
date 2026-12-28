@@ -145,7 +145,7 @@ fn now(attrs: &Attrs, before: Option<&Attrs>, dir: &Path) -> Result<(Attrs, Path
         }
         Some("tarball") => {
             let url = text(attrs, "url").unwrap_or_default();
-            let (link, body) = Client::default().get_with_link(url)?;
+            let (link, body) = client().get_with_link(url)?;
             if let Some(link) = link {
                 let unusable = |e| BuildError::Host(format!("{url} links to {link:?}: {e}"));
                 locked = flake_ref::parse(&link, true).map_err(unusable)?;
@@ -274,7 +274,7 @@ pub fn file(url: &str, sha256: Option<&[u8]>, dir: &Path) -> Result<PathBuf, Bui
         return Ok(kept);
     }
     let missing = || BuildError::Host(format!("there is no {url}"));
-    let mut body = Client::default().get(url)?.ok_or_else(missing)?;
+    let mut body = client().get(url)?.ok_or_else(missing)?;
     let new = kept.with_extension(format!("tmp-{}", std::process::id()));
     fs::create_dir_all(dir)?;
     std::io::copy(&mut body, &mut fs::File::create(&new)?)?;
@@ -284,7 +284,7 @@ pub fn file(url: &str, sha256: Option<&[u8]>, dir: &Path) -> Result<PathBuf, Bui
 
 fn download(url: &str, file: &Path) -> Result<(), BuildError> {
     let missing = || BuildError::Host(format!("there is no {url}"));
-    let text = std::io::read_to_string(Client::default().get(url)?.ok_or_else(missing)?)?;
+    let text = std::io::read_to_string(client().get(url)?.ok_or_else(missing)?)?;
     if parse_registry(&text).is_none() {
         return Err(BuildError::Host(format!("{url} is not a flake registry")));
     }
@@ -349,6 +349,12 @@ fn config_dirs() -> (PathBuf, Option<PathBuf>) {
         .or_else(|| Some(var("XDG_CONFIG_HOME")?.join("nix")))
         .or_else(|| Some(var("HOME")?.join(".config/nix")));
     (var("NIX_CONF_DIR").unwrap_or_else(|| "/etc/nix".into()), user)
+}
+
+/// For downloads, with the names and passwords that Nix would use.
+pub fn client() -> Client {
+    let file = setting("netrc-file").map_or_else(|| config_dirs().0.join("netrc"), PathBuf::from);
+    fs::read_to_string(file).map_or_else(|_| Client::default(), |text| Client::with_netrc(&text))
 }
 
 /// A setting from Nix's configuration files, unless none has it.

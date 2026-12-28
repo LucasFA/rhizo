@@ -579,7 +579,8 @@ Open:
     - **Private repositories** open with the `access-tokens` of `nix.conf`.
       The tokens are chosen as Nix does it, and stay with their server when it
       redirects. Seen working through this environment's own access to GitHub,
-      not yet with a real token.
+      not yet with a real token. Private servers and binary caches get the name
+      and password from the `netrc` file, compared with what Nix sends.
     - **`rhizo flake lock`** writes `flake.lock`, byte for byte as Nix 2.35.4
       does: `follows`, overrides, relative inputs, updates of single inputs.
       Inputs only see the global registry, so a lock file doesn't depend on
@@ -629,7 +630,7 @@ Open:
       `pkgsCross.aarch64-multiplatform` (22,866). What Nix refuses there,
       rhizo refuses too. Only the nixpkgs manual differs in the last two.
   - Open:
-    - Git LFS and signatures, Mercurial, `netrc`.
+    - Git LFS and signatures, Mercurial.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer
   needed (S1).
   - Done: `rhizo run` and `rhizo shell`, which also work without Nix.
