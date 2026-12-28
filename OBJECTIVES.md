@@ -581,7 +581,8 @@ Open:
       `rhizo index` builds nothing.
     - **Fetching in programs:** `getFlake`, `fetchTree`, `fetchGit` (which
       leaves out what `.gitattributes` keeps from exports), `fetchTarball` and
-      `fetchurl` give what they give in Nix, in pure and impure evaluation.
+      `fetchurl` give what they give in Nix, in pure and impure evaluation, also
+      for repositories with submodules.
     - **NixOS:** a system with Plasma, PostgreSQL, nginx and Docker gets the
       same derivation as from Nix, in about the same time (9 seconds).
     - **Memory** is about what Nix needs for firefox (410 MB), and nearly
@@ -597,8 +598,8 @@ Open:
     - Nothing cleans up what was built for evaluations in
       `~/.cache/rhizo/store`.
     - The rest of `pkgsStatic`, `pkgsMusl` and `pkgsCross`, compared with Nix.
-    - Git submodules, LFS, Mercurial, zip and bzip2; access tokens for private
-      repositories.
+    - Git LFS and signatures, Mercurial, zip and bzip2; access tokens for
+      private repositories; `inputs.self.submodules`.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer
   needed (S1).
 

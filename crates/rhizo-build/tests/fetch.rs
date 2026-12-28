@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rhizo_core::nar;
 use rhizo_eval::{Options, run};
@@ -52,11 +53,12 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-fn from_nix(expr: &str, pure: bool) -> Result<String, String> {
+fn from_nix(expr: &str, pure: bool, cache: &Path) -> Result<String, String> {
     let out = Command::new("nix")
         .args(["--extra-experimental-features", "nix-command flakes fetch-tree", "eval", "--raw"])
         .arg(if pure { "--pure-eval" } else { "--impure" })
         .args(["--expr", expr])
+        .env("XDG_CACHE_HOME", cache)
         .output()
         .unwrap();
     let text = |bytes| String::from_utf8(bytes).unwrap();
@@ -71,12 +73,17 @@ fn ours(expr: &str, pure: bool) -> Result<String, String> {
     })
 }
 
+static CACHES: AtomicUsize = AtomicUsize::new(0);
+
 /// Expressions for something that JSON can show.
 fn compare(exprs: &[String], pure: bool) {
+    // Nix keeps the path of a commit, although its submodules can be on
+    // others when they are checked out.
+    let cache = TempDir::new(&format!("cache-{}", CACHES.fetch_add(1, Ordering::Relaxed)));
     let mut wrong = String::new();
     for expr in exprs {
         let expr = format!("builtins.toJSON ({expr})");
-        match (from_nix(&expr, pure), ours(&expr, pure)) {
+        match (from_nix(&expr, pure, &cache.0), ours(&expr, pure)) {
             (Ok(nix), Ok(ours)) if nix == ours => (),
             (Err(_), Err(ours)) if !ours.contains("(eval.unsupported)") => (),
             (nix, ours) => wrong += &format!("{expr}\n  nix:   {nix:?}\n  rhizo: {ours:?}\n"),
@@ -89,7 +96,7 @@ fn compare(exprs: &[String], pure: bool) {
 fn about(call: &str) -> String {
     format!(
         "let s = {call}; files = d: builtins.mapAttrs (n: t: if t == \"directory\" then files (d + \"/${{n}}\") \
-         else t) (builtins.readDir d); in {{ s = builtins.mapAttrs (_: toString) s; f = files s.outPath; }}"
+         else t) (builtins.readDir d); in [ s.outPath (removeAttrs s [ \"outPath\" ]) (files s.outPath) ]"
     )
 }
 
@@ -152,6 +159,58 @@ fn repositories() {
 }
 
 #[test]
+fn submodules() {
+    if !have_nix() {
+        return;
+    }
+    let dir = TempDir::new("submodules");
+    for name in ["inner", "middle", "outer"] {
+        dir.write(&format!("{name}/{name}.txt"), name);
+        dir.write(&format!("{name}/left-out"), name);
+        dir.write(&format!("{name}/.gitattributes"), "left-out export-ignore");
+        git(&dir.0.join(name), &["init", "--quiet"]);
+    }
+    let (inner, middle, outer) = (dir.0.join("inner"), dir.0.join("middle"), dir.0.join("outer"));
+    let commit = |repo: &Path| {
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "--quiet", "-m", "one"]);
+    };
+    commit(&inner);
+    git(&middle, &["submodule", "--quiet", "add", "../inner", "deep/inner"]);
+    commit(&middle);
+    let url = format!("file://{}", middle.display());
+    git(&outer, &["submodule", "--quiet", "add", &url, "middle"]);
+    commit(&outer);
+    git(&outer, &["submodule", "--quiet", "update", "--init", "--recursive"]);
+    let clone = dir.0.join("clone");
+    git(&dir.0, &["clone", "--quiet", "outer", "clone"]);
+    let out = Command::new("git").arg("-C").arg(&outer).args(["rev-parse", "HEAD"]).output().unwrap();
+    let rev = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let (outer, clone) = (outer.display(), clone.display());
+    let calls = [
+        format!("fetchGit {{ url = {outer}; submodules = true; }}"),
+        format!("fetchGit {{ url = {outer}; submodules = true; exportIgnore = true; }}"),
+        format!("fetchGit {{ url = {outer}; submodules = true; rev = \"{rev}\"; }}"),
+        format!("fetchGit {{ url = {outer}; submodules = true; rev = \"{rev}\"; exportIgnore = true; }}"),
+        format!("fetchGit {{ url = {outer}; rev = \"{rev}\"; }}"),
+        format!("fetchGit {{ url = {outer}; }}"),
+        // Not checked out here.
+        format!("fetchGit {{ url = {clone}; submodules = true; }}"),
+        format!("fetchTree \"git+file://{outer}?submodules=1&rev={rev}\""),
+    ];
+    let calls = calls.map(|call| about(&format!("builtins.{call}")));
+    compare(&calls, false);
+    let each = |calls: &[String]| calls.iter().for_each(|call| compare(std::slice::from_ref(call), false));
+    // On another commit, and then with changes.
+    dir.write("outer/middle/more", "more");
+    git(&dir.0.join("outer/middle"), &["add", "more"]);
+    git(&dir.0.join("outer/middle"), &["commit", "--quiet", "-m", "two"]);
+    each(&calls[..6]);
+    dir.write("outer/middle/deep/inner/inner.txt", "changed");
+    each(&calls[..6]);
+}
+
+#[test]
 fn flakes() {
     if !have_nix() {
         return;
@@ -202,9 +261,9 @@ fn downloads() {
     let url =
         "https://github.com/numtide/flake-utils/archive/11707dc2f618dd54ca8739b309ec4fc024de578b.tar.gz";
     let file = "https://raw.githubusercontent.com/numtide/flake-utils/11707dc2f618dd54ca8739b309ec4fc024de578b/LICENSE";
-    let get =
-        |call: &str| from_nix(&format!("builtins.hashString \"sha256\" (builtins.readFile ({call}))"), false);
-    let sha256 = get(&format!("builtins.fetchurl \"{file}\"")).unwrap();
+    let read = format!("builtins.hashString \"sha256\" (builtins.readFile (builtins.fetchurl \"{file}\"))");
+    let cache = TempDir::new("cache");
+    let sha256 = from_nix(&read, false, &cache.0).unwrap();
     let tarball = "l0b1kfk4bZ1hW4KMIx9HyPbbXdGNwqGtLHZfMGKzMxs=";
     let fetch = [
         format!("builtins.fetchTarball \"{url}\""),

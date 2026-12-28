@@ -15,8 +15,9 @@ use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use rhizo_core::{base64, flake_lock, nar};
 
+use crate::BuildError;
+use crate::git::{self, Commit, With};
 use crate::resolve::{self, Registries};
-use crate::{BuildError, git};
 
 /// Where sources are kept: `~/.cache/rhizo/sources`.
 pub fn directory() -> Result<PathBuf, BuildError> {
@@ -171,14 +172,8 @@ fn download(locked: &Attrs, scratch: &Path, tree: &Path) -> Result<Option<u64>, 
         "tarball" | "file" => need("url")?.to_owned(),
         "git" => {
             supported(locked)?;
-            git::fetch(
-                need("url")?,
-                text("ref"),
-                need("rev")?,
-                scratch,
-                tree,
-                is_set(locked, "exportIgnore"),
-            )?;
+            let commit = Commit { url: need("url")?, name: text("ref"), rev: need("rev")? };
+            git::fetch(&commit, scratch, tree, With::of(locked))?;
             return Ok(None);
         }
         kind => return Err(BuildError::Unsupported(format!("flake inputs of type {kind:?}"))),
@@ -220,17 +215,16 @@ fn unpack(mut from: Body, scratch: &Path, tree: &Path) -> Result<u64, BuildError
 /// Refuses a Git reference that asks for more than this can do. Above all, a
 /// signature that isn't checked must not look as if it was.
 fn supported(attrs: &Attrs) -> Result<(), BuildError> {
-    match ["submodules", "lfs", "verifyCommit"].iter().find(|key| is_set(attrs, key)) {
-        Some(key) => {
-            let what = flake_ref::to_url(attrs).unwrap_or_else(|| Json::Object(attrs.clone()).dump());
-            Err(BuildError::Unsupported(format!("'{key}', for {what}")))
-        }
+    let is_set = |key: &str| attrs.get(key) == Some(&Json::Bool(true));
+    let what = || flake_ref::to_url(attrs).unwrap_or_else(|| Json::Object(attrs.clone()).dump());
+    if is_set("exportIgnore") && is_set("submodules") {
+        // Nix refuses it too.
+        return Err(BuildError::Usage(format!("{}: exportIgnore and submodules exclude each other", what())));
+    }
+    match ["lfs", "verifyCommit"].iter().find(|key| is_set(key)) {
+        Some(key) => Err(BuildError::Unsupported(format!("'{key}', for {}", what()))),
         None => Ok(()),
     }
-}
-
-fn is_set(attrs: &Attrs, key: &str) -> bool {
-    attrs.get(key) == Some(&Json::Bool(true))
 }
 
 /// A flake's source, and where the flake is in it.
@@ -275,7 +269,7 @@ pub fn find(flake_ref: &str, sources: &Path) -> Result<Flake, BuildError> {
             };
             let inside = flake.strip_prefix(repo).expect("an ancestor").to_string_lossy();
             match (&*inside, dir) {
-                (dir, "") | ("", dir) => from_repository(repo, dir, sources),
+                (dir, "") | ("", dir) => from_repository(repo, &Attrs::new(), dir, sources),
                 _ => Err(BuildError::Usage(format!("{flake_ref}: 'dir' has no meaning there"))),
             }
         }
@@ -284,7 +278,7 @@ pub fn find(flake_ref: &str, sources: &Path) -> Result<Flake, BuildError> {
                 && !["ref", "rev"].iter().any(|k| attrs.contains_key(*k)) =>
         {
             let url = text("url").unwrap_or_default();
-            from_repository(Path::new(url.trim_start_matches("file://")), dir, sources)
+            from_repository(Path::new(url.trim_start_matches("file://")), &attrs, dir, sources)
         }
         _ => match resolve::lock(&attrs, Registries::All, sources) {
             Ok(found) => {
@@ -322,19 +316,27 @@ pub(crate) fn is_checkout(attrs: &Attrs) -> bool {
         && !attrs.contains_key("rev")
 }
 
+/// Copies the files that are checked out, as `attrs` wants them.
+fn checked_out(repo: &Path, attrs: &Attrs, dir: &Path) -> Result<(Attrs, Scratch), BuildError> {
+    supported(attrs)?;
+    let (mut locked, scratch) = git::checked_out(repo, dir, With::of(attrs))?;
+    for (key, value) in attrs.iter().filter(|(key, _)| *key != "dir") {
+        locked.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    if attrs.get("shallow") == Some(&Json::Bool(true)) {
+        locked.remove("revCount");
+    }
+    Ok((locked, scratch))
+}
+
 /// Locks a directory, or the files that are checked out.
 pub(crate) fn local(attrs: &Attrs, dir: &Path) -> Result<(Attrs, PathBuf), BuildError> {
     let text = |key: &str| attrs.get(key).and_then(Json::as_str).unwrap_or_default();
     if text("type") == "path" {
         return directory_as_is(Path::new(text("path")));
     }
-    supported(attrs)?;
     let repo = Path::new(text("url").trim_start_matches("file://"));
-    let (mut locked, scratch) = git::checked_out(repo, dir, is_set(attrs, "exportIgnore"))?;
-    // What it says about how to get it.
-    for (key, value) in attrs {
-        locked.entry(key.clone()).or_insert_with(|| value.clone());
-    }
+    let (locked, scratch) = checked_out(repo, attrs, dir)?;
     add(locked, None, &scratch.0.join("source"), dir)
 }
 
@@ -383,8 +385,8 @@ fn directory_as_is(path: &Path) -> Result<(Attrs, PathBuf), BuildError> {
 
 /// The files that Git knows of: those of the last commit, or if any of them
 /// was changed since, as they are now.
-fn from_repository(repo: &Path, dir: &str, sources: &Path) -> Result<Flake, BuildError> {
-    let (mut locked, scratch) = git::checked_out(repo, sources, false)?;
+fn from_repository(repo: &Path, attrs: &Attrs, dir: &str, sources: &Path) -> Result<Flake, BuildError> {
+    let (mut locked, scratch) = checked_out(repo, attrs, sources)?;
     let hash = base64::encode(&nar::hash_path(&scratch.0.join("source"))?.0);
     locked.insert("narHash".into(), Json::String(format!("sha256-{hash}")));
     finish(scratch.0.join("source"), locked, dir, repo.join(dir), Some(scratch))

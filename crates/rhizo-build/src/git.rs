@@ -1,6 +1,6 @@
 //! Sources from Git, by running `git`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -38,16 +38,33 @@ fn git_command(dir: &Path) -> Command {
     git
 }
 
+/// Where a commit is.
+pub struct Commit<'a> {
+    pub url: &'a str,
+    /// A branch, or the like, that has it.
+    pub name: Option<&'a str>,
+    pub rev: &'a str,
+}
+
+/// Which files of a commit are wanted.
+#[derive(Clone, Copy)]
+pub struct With {
+    /// Not those that `.gitattributes` leaves out of an export.
+    pub export: bool,
+    pub submodules: bool,
+}
+
+impl With {
+    pub fn of(attrs: &Attrs) -> With {
+        let is_set = |key: &str| attrs.get(key) == Some(&Json::Bool(true));
+        With { export: is_set("exportIgnore"), submodules: is_set("submodules") }
+    }
+}
+
 /// The files of a commit as they are in the repository: `git archive` and
 /// `git checkout` may change them, as `.gitattributes` says.
-pub fn fetch(
-    url: &str,
-    name: Option<&str>,
-    rev: &str,
-    scratch: &Path,
-    tree: &Path,
-    export: bool,
-) -> Result<(), BuildError> {
+pub fn fetch(from: &Commit, scratch: &Path, tree: &Path, with: With) -> Result<(), BuildError> {
+    let Commit { url, name, rev } = *from;
     if url.starts_with('-') || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(BuildError::Usage(format!("not a Git source: {url} at {rev}")));
     }
@@ -60,7 +77,113 @@ pub fn fetch(
         let name = name.unwrap_or("HEAD");
         git(&["fetch", "--quiet", "--end-of-options", url, name], &repo).map_err(|_| e)?;
     }
-    write_tree(&repo, rev, tree, export)
+    write_tree(&repo, rev, tree, with.export)?;
+    if with.submodules { submodules(&repo, from, scratch, tree, with) } else { Ok(()) }
+}
+
+/// Fetches the submodules of a commit, and theirs, into `tree`.
+fn submodules(repo: &Path, of: &Commit, scratch: &Path, tree: &Path, with: With) -> Result<(), BuildError> {
+    let listed = git(&["ls-tree", "-rz", of.rev], repo)?;
+    let links = links(&listed);
+    let is_local = |url: &str| url.starts_with('/') || url.starts_with("file:");
+    for (i, (path, module)) in configured(&tree.join(".gitmodules"))?.into_iter().enumerate() {
+        let Some(rev) = links.get(path.as_bytes()) else { continue };
+        let place = tar::inside(tree, path.as_bytes())?;
+        // One that isn't exported has no directory.
+        if !place.is_dir() {
+            continue;
+        }
+        let url = resolve_url(&module.url, &base(of.url));
+        // What is on this computer isn't for others to look at.
+        if is_local(&url) && !is_local(of.url) {
+            return Err(BuildError::Host(format!("{}: its submodule {path} is at {url}", of.url)));
+        }
+        let scratch = scratch.join(format!("submodule-{i}"));
+        fs::create_dir(&scratch)?;
+        let name = match &*module.branch {
+            "." => of.name,
+            _ => Some("refs/*:refs/*"),
+        };
+        let source = scratch.join("source");
+        fetch(&Commit { url: &url, name, rev }, &scratch, &source, with)?;
+        fs::remove_dir(&place)?;
+        fs::rename(&source, &place)?;
+    }
+    Ok(())
+}
+
+/// The commits of submodules in what `ls-tree` lists, or `ls-files --stage`.
+fn links<'l>(listed: &'l [u8]) -> BTreeMap<&'l [u8], &'l str> {
+    let link = |line: &'l [u8]| {
+        let tab = line.iter().position(|b| *b == b'\t')?;
+        let about = std::str::from_utf8(&line[..tab]).ok()?;
+        let rev = about.strip_prefix("160000 ")?.split(' ').find(|word| word.len() >= 40)?;
+        Some((&line[tab + 1..], rev))
+    };
+    listed.split(|b| *b == 0).filter_map(link).collect()
+}
+
+#[derive(Default)]
+struct Submodule {
+    url: String,
+    branch: String,
+}
+
+/// What a file `.gitmodules` says, by the path of the submodule.
+fn configured(file: &Path) -> Result<BTreeMap<String, Submodule>, BuildError> {
+    // Git doesn't follow a link either.
+    if !fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) {
+        return Ok(BTreeMap::new());
+    }
+    let dir = file.parent().expect("a file in a directory");
+    let args = ["config", "--no-includes", "-z", "--file", ".gitmodules", "--list"];
+    let listed = String::from_utf8_lossy(&git(&args, dir)?).into_owned();
+    let mut modules: BTreeMap<&str, (String, Submodule)> = BTreeMap::new();
+    for entry in listed.split('\0') {
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        let Some((name, key)) = key.strip_prefix("submodule.").and_then(|key| key.rsplit_once('.')) else {
+            continue;
+        };
+        let (path, module) = modules.entry(name).or_default();
+        match key {
+            "path" => *path = value.trim_matches('/').to_owned(),
+            "url" => module.url = value.to_owned(),
+            "branch" => module.branch = value.to_owned(),
+            _ => {}
+        }
+    }
+    Ok(modules.into_values().filter(|(path, _)| !path.is_empty()).collect())
+}
+
+/// What relative addresses in a repository start from: where it comes from
+/// itself, if it is a clone on this computer.
+fn base(url: &str) -> String {
+    let path = Path::new(url.strip_prefix("file://").unwrap_or(url));
+    let origin = (path.is_absolute() && path.join(".git").exists())
+        .then(|| git(&["config", "--get", "remote.origin.url"], path).ok())
+        .flatten();
+    origin.map_or(url.to_owned(), |origin| String::from_utf8_lossy(&origin).trim().to_owned())
+}
+
+/// The address of a submodule, which can be relative to that of the
+/// repository.
+fn resolve_url(url: &str, base: &str) -> String {
+    if !url.starts_with("./") && !url.starts_with("../") {
+        return url.to_owned();
+    }
+    let (mut base, mut rest) = (base.trim_end_matches('/'), url);
+    loop {
+        if let Some(up) = rest.strip_prefix("../") {
+            // In `host:a`, there is no slash to stop at.
+            let end = base.rfind('/').or_else(|| base.rfind(':').map(|i| i + 1));
+            (base, rest) = (&base[..end.unwrap_or(0)], up);
+        } else if let Some(here) = rest.strip_prefix("./") {
+            rest = here;
+        } else {
+            let slash = if base.ends_with(':') { "" } else { "/" };
+            return format!("{base}{slash}{}", rest.trim_end_matches('/'));
+        }
+    }
 }
 
 /// The time of a commit, and the number of commits up to it unless `shallow`.
@@ -202,25 +325,47 @@ fn is_in(name: &[u8], set: &BTreeSet<Vec<u8>>) -> bool {
 }
 
 /// Copies those files to `source` in the directory that it gives.
-pub fn checked_out(repo: &Path, sources: &Path, export: bool) -> Result<(Attrs, Scratch), BuildError> {
+pub fn checked_out(repo: &Path, sources: &Path, with: With) -> Result<(Attrs, Scratch), BuildError> {
     let ask = |args: &[&str]| git(args, repo).map(|out| String::from_utf8_lossy(&out).trim().to_owned());
     let mut locked = Attrs::from([
         ("type".to_owned(), Json::String("git".into())),
         ("url".to_owned(), Json::String(format!("file://{}", repo.display()))),
     ]);
     let head = ask(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).ok();
-    let is_dirty = !ask(&["status", "--porcelain", "--untracked-files=no"])?.is_empty();
+    let status = ["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"];
+    let mut is_dirty = !ask(&status)?.is_empty();
     let time = head.as_ref().map(|rev| ask(&["log", "-1", "--format=%ct", rev])).transpose()?;
     locked.insert("lastModified".into(), Json::Number(time.unwrap_or("0".into())));
     let scratch = Scratch::new(sources)?;
     let tree = scratch.0.join("source");
+    // Submodules are as they are now, on whatever commit.
+    let mut modules = Vec::new();
+    if with.submodules {
+        let listed = git(&["ls-files", "-z", "--stage"], repo)?;
+        let configured = configured(&repo.join(".gitmodules"))?;
+        for path in links(&listed).keys() {
+            let path = String::from_utf8_lossy(path).into_owned();
+            if configured.get(&path).is_none_or(|module| module.url.is_empty()) {
+                continue;
+            }
+            let module = repo.join(&path);
+            if !module.join(".git").exists() {
+                let how = "`git submodule update --init` does that";
+                let message = format!("the submodule {path} of {} isn't checked out; {how}", repo.display());
+                return Err(BuildError::Usage(message));
+            }
+            let (about, files) = checked_out(&module, sources, with)?;
+            is_dirty |= !about.contains_key("rev");
+            modules.push((path, files));
+        }
+    }
     match head {
         Some(rev) if !is_dirty => {
             if ask(&["rev-parse", "--is-shallow-repository"])? != "true" {
                 let count = ask(&["rev-list", "--count", &rev])?;
                 locked.insert("revCount".into(), Json::Number(count));
             }
-            write_tree(repo, &rev, &tree, export)?;
+            write_tree(repo, &rev, &tree, with.export)?;
             let branch = ask(&["symbolic-ref", "--quiet", "HEAD"]);
             if let Ok(branch) = branch {
                 locked.insert("ref".into(), Json::String(branch));
@@ -232,7 +377,14 @@ pub fn checked_out(repo: &Path, sources: &Path, export: bool) -> Result<(Attrs, 
                 locked.insert("dirtyRev".into(), Json::String(format!("{rev}-dirty")));
                 locked.insert("dirtyShortRev".into(), Json::String(format!("{}-dirty", &rev[..7])));
             }
-            copy_known(repo, &tree, export)?;
+            copy_known(repo, &tree, with.export)?;
+        }
+    }
+    for (path, files) in modules {
+        let place = tar::inside(&tree, path.as_bytes())?;
+        if place.is_dir() {
+            fs::remove_dir(&place)?;
+            fs::rename(files.0.join("source"), &place)?;
         }
     }
     Ok((locked, scratch))
@@ -263,4 +415,23 @@ fn copy_known(repo: &Path, tree: &Path, export: bool) -> Result<(), BuildError> 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_url;
+
+    #[test]
+    fn relative_urls() {
+        for (url, base, resolved) in [
+            ("https://a.org/b", "https://example.org/x/y", "https://a.org/b"),
+            ("../b", "https://example.org/x/y", "https://example.org/x/b"),
+            ("../../b/c.git", "https://example.org/x/y/", "https://example.org/b/c.git"),
+            ("./b", "file:///x/y", "file:///x/y/b"),
+            ("../b", "git@example.org:x/y", "git@example.org:x/b"),
+            ("../../a/b", "git@example.org:x/y", "git@example.org:a/b"),
+        ] {
+            assert_eq!(resolve_url(url, base), resolved, "{url} from {base}");
+        }
+    }
 }
