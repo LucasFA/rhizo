@@ -15,10 +15,10 @@ use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use rhizo_core::{base64, flake_lock, nar};
 
-use crate::BuildError;
 use crate::clean::mark_used;
 use crate::git::{self, Commit, With};
 use crate::resolve::{self, Registries};
+use crate::{BuildError, tokens};
 
 /// Where sources are kept: `~/.cache/rhizo/sources`.
 pub fn directory() -> Result<PathBuf, BuildError> {
@@ -140,9 +140,11 @@ fn download(locked: &Attrs, scratch: &Path, tree: &Path) -> Result<Option<u64>, 
     let text = |key: &str| locked.get(key).and_then(Json::as_str);
     let need = |key: &str| text(key).ok_or_else(|| failed(format!("it has no '{key}'")));
     let path = |key: &str| need(key).map(|s| flake_ref::encode(s, ""));
+    let token = tokens::authorization(locked);
     let url = match need("type")? {
-        "github" => match text("host") {
-            None | Some("github.com") => {
+        "github" => match text("host").unwrap_or("github.com") {
+            // Without a token, the API soon has enough of us.
+            "github.com" if token.is_none() => {
                 format!(
                     "https://github.com/{}/{}/archive/{}.tar.gz",
                     path("owner")?,
@@ -150,8 +152,9 @@ fn download(locked: &Attrs, scratch: &Path, tree: &Path) -> Result<Option<u64>, 
                     path("rev")?
                 )
             }
-            Some(host) => format!(
-                "https://{host}/api/v3/repos/{}/{}/tarball/{}",
+            host => format!(
+                "{}/repos/{}/{}/tarball/{}",
+                tokens::github_api(host),
                 path("owner")?,
                 path("repo")?,
                 path("rev")?
@@ -180,8 +183,14 @@ fn download(locked: &Attrs, scratch: &Path, tree: &Path) -> Result<Option<u64>, 
         }
         kind => return Err(BuildError::Unsupported(format!("flake inputs of type {kind:?}"))),
     };
-    let missing = || CacheError::Http { url: url.clone(), reason: "not found".into() };
-    let mut body = Client::default().get(&url)?.ok_or_else(missing)?;
+    let missing = || {
+        // They don't say that a repository is private.
+        let may_be_private = matches!(text("type"), Some("github" | "gitlab" | "sourcehut"));
+        let hint =
+            if may_be_private { ", or not without an access token (access-tokens in nix.conf)" } else { "" };
+        CacheError::Http { url: url.clone(), reason: format!("not found{hint}") }
+    };
+    let mut body = Client::default().get_with(&url, token.as_deref())?.ok_or_else(missing)?;
     if text("type") == Some("file") {
         io::copy(&mut body, &mut fs::File::create_new(tree)?)?;
         return Ok(None);

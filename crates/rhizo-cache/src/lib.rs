@@ -120,6 +120,7 @@ impl Default for Client {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let agent = ureq::Agent::config_builder()
             .user_agent(concat!("rhizo/", env!("CARGO_PKG_VERSION")))
+            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
             .tls_config(ureq::tls::TlsConfig::builder().root_certs(root_certs()).build())
             .build()
             .into();
@@ -129,7 +130,12 @@ impl Default for Client {
 
 impl Client {
     /// The body of `url`, or `None` if there is nothing (404).
-    pub fn get(&self, url: &str) -> Result<Option<Box<dyn Read + Send>>, CacheError> {
+    pub fn get(&self, url: &str) -> Result<Option<Body>, CacheError> {
+        self.get_with(url, None)
+    }
+
+    /// As `get`, with an `Authorization` that only this server gets.
+    pub fn get_with(&self, url: &str, authorization: Option<&str>) -> Result<Option<Body>, CacheError> {
         let failed = |reason: String| Err(CacheError::Http { url: url.to_owned(), reason });
         if let Some(path) = url.strip_prefix("file://") {
             return match std::fs::File::open(path) {
@@ -138,7 +144,14 @@ impl Client {
                 Err(e) => failed(e.to_string()),
             };
         }
-        match retry(|| self.agent.get(url).call()) {
+        let request = || {
+            let request = self.agent.get(url);
+            match authorization {
+                Some(value) => request.header("Authorization", value),
+                None => request,
+            }
+        };
+        match retry(|| request().call()) {
             Ok(r) => Ok(Some(Box::new(r.into_body().into_reader()))),
             Err(ureq::Error::StatusCode(404)) => Ok(None),
             Err(e) => failed(e.to_string()),
@@ -369,6 +382,37 @@ mod tests {
         assert_eq!(answers(&[503, 429]), (true, 3));
         assert_eq!(answers(&[404]), (false, 1));
         assert_eq!(answers(&[500; 5]), (false, 5));
+    }
+
+    /// A redirect may lead to a server that must not see the token.
+    #[test]
+    fn authorization_stays_with_its_server() {
+        use std::net::TcpListener;
+        let first = TcpListener::bind("127.0.0.1:0").unwrap();
+        let second = TcpListener::bind("127.0.0.1:0").unwrap();
+        let [from, to] = [&first, &second].map(|l| l.local_addr().unwrap().port());
+        let serve = |listener: TcpListener, answer: String| {
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                while !request.ends_with("\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0].into());
+                }
+                io::Write::write_all(&mut stream, answer.as_bytes()).unwrap();
+                request.to_lowercase()
+            })
+        };
+        let redirect = format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{to}/b\r\n");
+        let first = serve(first, format!("{redirect}Content-Length: 0\r\nConnection: close\r\n\r\n"));
+        let second = serve(second, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".into());
+        let url = format!("http://127.0.0.1:{from}/a");
+        let body = Client::default().get_with(&url, Some("token secret")).unwrap().unwrap();
+        assert_eq!(io::read_to_string(body).unwrap(), "hi");
+        let (first, second) = (first.join().unwrap(), second.join().unwrap());
+        assert!(first.contains("authorization: token secret\r\n"), "{first}");
+        assert!(second.starts_with("get /b ") && !second.contains("secret"), "{second}");
     }
 
     #[test]

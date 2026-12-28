@@ -14,7 +14,7 @@ use rhizo_core::json::{self, Json};
 use rhizo_core::{hash, nixbase32};
 pub use rhizo_eval::Registries;
 
-use crate::{BuildError, git, source};
+use crate::{BuildError, git, source, tokens};
 
 const REGISTRY: &str = "https://channels.nixos.org/flake-registry.json";
 const FRESH: Duration = Duration::from_secs(3600);
@@ -117,6 +117,13 @@ fn now(attrs: &Attrs, before: Option<&Attrs>, dir: &Path) -> Result<(Attrs, Path
     match text(attrs, "type") {
         Some(kind @ ("github" | "gitlab" | "sourcehut")) => {
             if text(attrs, "rev").is_none() {
+                if let Some(token) = tokens::authorization(attrs)
+                    && let Some(rev) = tokens::revision(attrs, &token)?
+                {
+                    locked.remove("ref");
+                    set(&mut locked, "rev", rev);
+                    return cached(&locked, dir);
+                }
                 let missing = || BuildError::Usage(format!("{} has no owner or repo", show(attrs)));
                 let (owner, repo) = text(attrs, "owner").zip(text(attrs, "repo")).ok_or_else(missing)?;
                 let host = text(attrs, "host").unwrap_or(match kind {
@@ -373,6 +380,9 @@ fn settings_in(text: &str, dir: &Path, name: &str, value: &mut Option<String>) {
         match words[..] {
             ["include" | "!include", file] => read_settings(&dir.join(file), name, value),
             [key, "=", ref words @ ..] if key == name => *value = Some(words.join(" ")),
+            [key, "=", ref words @ ..] if key.strip_prefix("extra-") == Some(name) => {
+                *value = Some([value.as_deref().unwrap_or_default(), &words.join(" ")].join(" "));
+            }
             _ => {}
         }
     }
@@ -426,5 +436,6 @@ mod tests {
         assert_eq!(get("a = b\nflake-registry = https://x # why\n!include y"), Some("https://x".into()));
         assert_eq!(get("flake-registry ="), Some(String::new()));
         assert_eq!(get("# flake-registry = x\nflake-registry-b = y"), None);
+        assert_eq!(get("flake-registry = x\nextra-flake-registry = y z"), Some("x y z".into()));
     }
 }

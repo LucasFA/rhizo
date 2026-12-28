@@ -22,6 +22,7 @@ pub mod run;
 pub mod sandbox;
 pub mod scan;
 pub mod source;
+mod tokens;
 
 use std::fmt;
 use std::io;
