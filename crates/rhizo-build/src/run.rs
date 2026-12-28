@@ -71,6 +71,14 @@ pub fn program(installable: &str, build: Option<rhizo_eval::Build>) -> Result<Pr
     Ok(Program { path, instances, sources })
 }
 
+/// The version begins at the first dash that no letter follows, as for Nix.
+pub fn name_without_version(name: &str) -> &str {
+    let version = name
+        .match_indices('-')
+        .find(|(i, _)| name[i + 1..].chars().next().is_some_and(|c| !c.is_ascii_alphabetic()));
+    &name[..version.map_or(name.len(), |(i, _)| i)]
+}
+
 type Text = (String, BTreeSet<CtxElem>);
 
 fn app_program(eval: &Eval, app: &Value) -> Result<Text, Box<Error>> {
@@ -84,13 +92,7 @@ fn main_program(eval: &Eval, package: &Value) -> Result<Text, Box<Error>> {
     let text = |path: &[&str]| eval.select_path(package, path)?.map(|v| eval.to_text(&v)).transpose();
     let name = match (text(&["meta", "mainProgram"])?, text(&["pname"])?) {
         (Some(name), _) | (None, Some(name)) => name,
-        (None, None) => {
-            let name = text(&["name"])?.unwrap_or_default();
-            let version = name
-                .match_indices('-')
-                .find(|(i, _)| name[i + 1..].chars().next().is_some_and(|c| !c.is_ascii_alphabetic()));
-            name[..version.map_or(name.len(), |(i, _)| i)].to_owned()
-        }
+        (None, None) => name_without_version(&text(&["name"])?.unwrap_or_default()).to_owned(),
     };
     let out =
         eval.select_path(package, &["outPath"])?.ok_or_else(|| Error::new("a package has an outPath"))?;

@@ -16,6 +16,7 @@ pub mod import;
 pub mod index;
 pub mod installable;
 pub mod kill;
+pub mod profile;
 pub mod query;
 pub mod realise;
 pub mod resolve;
@@ -46,6 +47,11 @@ pub enum BuildError {
     Unsupported(String),
     /// A package has no program of the name that it should have.
     NoProgram(String),
+    /// About what is installed.
+    Profile {
+        code: &'static str,
+        message: String,
+    },
     /// From rhizo's own evaluator, which has its own codes.
     Eval {
         code: &'static str,
@@ -75,7 +81,7 @@ impl BuildError {
             Self::Io(_) => "build.io",
             Self::Unsupported(_) => "build.unsupported",
             Self::NoProgram(_) => "run.no-program",
-            Self::Eval { code, .. } => code,
+            Self::Profile { code, .. } | Self::Eval { code, .. } => code,
             Self::BuildFailed { .. } => "build.failed",
             Self::Output { .. } => "build.output",
         }
@@ -85,9 +91,11 @@ impl BuildError {
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Usage(m) | Self::Host(m) | Self::NoProgram(m) | Self::Eval { message: m, .. } => {
-                f.write_str(m)
-            }
+            Self::Usage(m)
+            | Self::Host(m)
+            | Self::NoProgram(m)
+            | Self::Profile { message: m, .. }
+            | Self::Eval { message: m, .. } => f.write_str(m),
             Self::NoIndex(what) => write!(f, "there is no index of {what} yet; build it with `rhizo index`"),
             Self::Cache(e) => e.fmt(f),
             Self::Drv(e) => e.fmt(f),
@@ -106,12 +114,18 @@ impl std::error::Error for BuildError {}
 /// A directory of rhizo's own: `$XDG_CACHE_HOME/rhizo/<name>` or
 /// `~/.cache/rhizo/<name>`.
 fn cache_dir(name: &str) -> Result<PathBuf, BuildError> {
+    own_dir("XDG_CACHE_HOME", ".cache", name)
+}
+
+/// The same for other kinds of directories: `variable` has the place for
+/// them, which is `default` in the home directory if it isn't set.
+fn own_dir(variable: &str, default: &str, name: &str) -> Result<PathBuf, BuildError> {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    var("XDG_CACHE_HOME")
+    var(variable)
         .filter(|p| p.is_absolute())
-        .or_else(|| Some(var("HOME")?.join(".cache")))
+        .or_else(|| Some(var("HOME")?.join(default)))
         .map(|c| c.join("rhizo").join(name))
-        .ok_or_else(|| BuildError::Usage("neither XDG_CACHE_HOME nor HOME is set".into()))
+        .ok_or_else(|| BuildError::Usage(format!("neither {variable} nor HOME is set")))
 }
 
 impl From<io::Error> for BuildError {

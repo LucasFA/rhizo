@@ -34,6 +34,7 @@ mod index;
 mod lsp;
 mod mcp;
 mod plan;
+mod profile;
 mod query;
 mod run;
 mod sbom;
@@ -75,6 +76,22 @@ commands:
                                       of a package's build (default: the flake here). These
                                       three don't take --json: the output is that of the
                                       program
+  install [--json] [--dry-run] [--plan=ID] [--jobs=N] [--profile=DIR] [--cache=URL]
+        [--trusted-key=NAME:KEY]... <installable>...
+                                      install packages, or other versions of them, for
+                                      the current user. Their programs are in
+                                      ~/.local/share/rhizo/current/bin, which has to be in
+                                      the PATH; --profile is another place than
+                                      ~/.local/share/rhizo
+  remove [--json] [--profile=DIR] <name>...
+                                      uninstall packages; `clean` frees the space once
+                                      they can't come back
+  installed [--json] [--all] [--profile=DIR]
+                                      list what is installed, or with --all every
+                                      generation: the state after each change
+  undo [--json] [--to=N] [--profile=DIR]
+                                      take back the last install or remove, or go to
+                                      generation N
   drv add --store-root=DIR [--dry-run] [--json] <file.json|->...
                                       write derivations to DIR, given as the JSON of
                                       `nix derivation show`; empty output paths are
@@ -172,20 +189,21 @@ commands:
                                       not change in flake.nix (`a/b` is the input b of a).
                                       --check changes nothing, and exits with 1 if the
                                       file is not up to date
-  clean [--json] [--dry-run] [--older-than=DAYS]
+  clean [--json] [--dry-run] [--older-than=DAYS] [--profile=DIR]
                                       remove sources, indexes and builds for evaluations
                                       from rhizo's own cache that weren't used for some
-                                      time (default 30 days). Not what `build` and
-                                      `substitute` put into a store root
+                                      time (default 30 days), and what was installed but
+                                      is no longer. Not what `build` and `substitute` put
+                                      into a store root
   schema                              print the JSON Schema of what every command prints
                                       with --json
   lsp [--nixpkgs=FLAKE]               serve editors, over the Language Server Protocol on
                                       stdin and stdout: the errors of `check`, types, and
                                       the names that could be somewhere
-  mcp [--read-only] [--store-root=DIR] [--cache=URL] [--trusted-key=NAME:KEY]...
+  mcp [--read-only] [--store-root=DIR] [--profile=DIR] [--cache=URL] [--trusted-key=NAME:KEY]...
                                       serve these commands as tools for agents, over the
                                       Model Context Protocol on stdin and stdout.
-                                      --read-only leaves out build, substitute and index;
+                                      --read-only leaves out build, install, index, …;
                                       callers cannot change the other options if given
   help                                show this message
 
@@ -268,7 +286,10 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         ["mcp", rest @ ..] => {
-            let o = Opts::parse(rest, &["--read-only", "--store-root=", "--cache=", "--trusted-key="])?;
+            let o = Opts::parse(
+                rest,
+                &["--read-only", "--store-root=", "--profile=", "--cache=", "--trusted-key="],
+            )?;
             if let Some(a) = o.args.first() {
                 return Err(format!("mcp: unexpected argument {a:?}\n\n{USAGE}"));
             }
@@ -332,6 +353,16 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             )?;
             build::run(&o)
         }
+        ["install", rest @ ..] => {
+            let options =
+                ["--json", "--dry-run", "--plan=", "--jobs=", "--profile=", "--cache=", "--trusted-key="];
+            profile::install(&Opts::parse(rest, &options)?)
+        }
+        ["remove", rest @ ..] => profile::remove(&Opts::parse(rest, &["--json", "--profile="])?),
+        ["undo", rest @ ..] => profile::undo(&Opts::parse(rest, &["--json", "--to=", "--profile="])?),
+        ["installed", rest @ ..] => {
+            profile::installed(&Opts::parse(rest, &["--json", "--all", "--profile="])?)
+        }
         [command @ ("run" | "shell" | "develop"), rest @ ..] => {
             // What is after `--` is for the program.
             let end = rest.iter().position(|a| *a == "--").unwrap_or(rest.len());
@@ -359,7 +390,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         ["provides", rest @ ..] => {
             index::provides(&Opts::parse(rest, &["--json", "--flake=", "--system=", "--most="])?)
         }
-        ["clean", rest @ ..] => clean::run(&Opts::parse(rest, &["--json", "--dry-run", "--older-than="])?),
+        ["clean", rest @ ..] => {
+            clean::run(&Opts::parse(rest, &["--json", "--dry-run", "--older-than=", "--profile="])?)
+        }
         ["index-worker"] => index::worker(),
         ["lsp", rest @ ..] => lsp::run(&Opts::parse(rest, &["--nixpkgs=", "--stdio"])?),
         ["search", rest @ ..] => {

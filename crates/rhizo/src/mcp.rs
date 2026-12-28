@@ -62,6 +62,8 @@ const PLAN: Param = param(
     false,
     "The `id` of the plan from a dry run: do exactly that, or nothing if the plan has changed",
 );
+const PROFILE: Param =
+    param("profile", Text, false, "The directory of another profile than the user's, ~/.local/share/rhizo");
 const DRY_RUN: Param = param("dry-run", Flag, false, "Only return the plan, changing nothing");
 
 struct Tool {
@@ -260,10 +262,12 @@ const TOOLS: &[Tool] = &[
         name: "clean",
         read_only: false,
         help: "Remove what was not used for some time from rhizo's own cache: sources, indexes and builds \
-               that evaluations needed. All of it can be made again. Store roots are not touched.",
+               that evaluations needed. All of it can be made again. Also what was installed but is no longer, \
+               after which `undo` cannot bring it back. Store roots are not touched.",
         params: &[
             param("dry-run", Flag, false, "Only return what would be removed"),
             param("older-than", Count, false, "Days without use; default 30"),
+            PROFILE,
         ],
     },
     Tool {
@@ -281,6 +285,42 @@ const TOOLS: &[Tool] = &[
             CACHE,
             KEY,
         ],
+    },
+    Tool {
+        name: "install",
+        read_only: false,
+        help: "Install packages for the user, or other versions of them. The programs are then in the profile's \
+               `current/bin`. Use dry-run first to see the plan; `undo` takes it back.",
+        params: &[
+            param("installables", Args, true, INSTALLABLE),
+            DRY_RUN,
+            PLAN,
+            param("jobs", Count, false, "Builds at a time"),
+            PROFILE,
+            CACHE,
+            KEY,
+        ],
+    },
+    Tool {
+        name: "remove",
+        read_only: false,
+        help: "Uninstall packages of the user. `undo` takes it back.",
+        params: &[param("names", Args, true, "The packages' names, from `installed`"), PROFILE],
+    },
+    Tool {
+        name: "undo",
+        read_only: false,
+        help: "Take back the last `install` or `remove`, or go to another generation.",
+        params: &[
+            param("to", Text, false, "The number of a generation, from `installed` with `all`"),
+            PROFILE,
+        ],
+    },
+    Tool {
+        name: "installed",
+        read_only: true,
+        help: "List what is installed for the user, and with `all` also every earlier state.",
+        params: &[param("all", Flag, false, "Every generation, not only the current one"), PROFILE],
     },
     Tool {
         name: "substitute",
@@ -366,7 +406,7 @@ pub struct Policy {
 
 impl Policy {
     /// The options that can be fixed.
-    pub const OPTIONS: [&'static str; 3] = ["store-root", "cache", "trusted-key"];
+    pub const OPTIONS: [&'static str; 4] = ["store-root", "profile", "cache", "trusted-key"];
 
     fn tools(&self) -> impl Iterator<Item = &'static Tool> {
         TOOLS.iter().filter(|t| t.read_only || !self.read_only)
@@ -419,7 +459,7 @@ impl Tool {
                     ("readOnlyHint", Json::Bool(self.read_only)),
                     // Paths are added; nothing that exists is changed.
                     ("destructiveHint", Json::Bool(false)),
-                    ("idempotentHint", Json::Bool(true)),
+                    ("idempotentHint", Json::Bool(self.name != "undo")),
                 ]),
             ),
         ])

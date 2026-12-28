@@ -86,10 +86,15 @@ impl StoreRoot {
         Ok(valid)
     }
 
-    /// The paths that nothing needs which was used since `time`, each before
-    /// those that it refers to.
-    pub fn unused_since(&self, time: SystemTime) -> io::Result<Vec<(StorePath, SystemTime)>> {
-        let (used, old): (Vec<_>, Vec<_>) = self.valid()?.into_iter().partition(|(_, used)| *used >= time);
+    /// The paths that nothing needs which was used since `time` or is in
+    /// `keep`, each before those that it refers to.
+    pub fn unused_since(
+        &self,
+        time: SystemTime,
+        keep: &BTreeSet<StorePath>,
+    ) -> io::Result<Vec<(StorePath, SystemTime)>> {
+        let is_used = |(path, used): &(StorePath, SystemTime)| *used >= time || keep.contains(path);
+        let (used, old): (Vec<_>, Vec<_>) = self.valid()?.into_iter().partition(is_used);
         let needed = self.closure(used.iter().map(|(path, _)| path))?;
         let mut left: BTreeMap<_, _> = old.into_iter().filter(|(path, _)| !needed.contains(path)).collect();
         let mut found = Vec::new();

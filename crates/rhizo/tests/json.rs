@@ -105,6 +105,7 @@ impl Checker {
             .arg("--json")
             .args(args)
             .env("XDG_CACHE_HOME", self.dir.join("cache"))
+            .env("XDG_DATA_HOME", self.dir.join("data"))
             .output()
             .unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
@@ -368,6 +369,20 @@ fn every_kind_of_line_matches_the_schema() {
     c.check("substitute", &[&root("s"), &from[0], &from[1], &dep], 0);
     c.check("build", &[&root("b"), &from[0], &from[1], app], 0);
     assert_eq!(code(&c.check("substitute", &[&root("s"), &from[0], path], 1)), "cache.not-found");
+
+    assert_eq!(c.check("installed", &[], 0).len(), 1);
+    let planned = c.check("install", &["--dry-run", &from[0], &from[1], app], 0);
+    let id = planned[0].get("plan").and_then(|p| p.get("id")).unwrap().as_str().unwrap().to_owned();
+    assert!(!c.dir.join("data").exists());
+    c.check("install", &[&format!("--plan={id}"), &from[0], &from[1], app], 0);
+    // What is installed is part of the plan.
+    let again = c.check("install", &[&format!("--plan={id}"), &from[0], &from[1], app], 1);
+    assert_eq!(code(&again), "plan.changed");
+    let removed = c.check("remove", &["app"], 0);
+    assert_eq!(removed[0].get("generation").and_then(|g| g.get("parent")?.as_u64()), Some(1));
+    assert_eq!(code(&c.check("remove", &["app"], 1)), "profile.none");
+    c.check("undo", &[], 0);
+    assert_eq!(c.check("installed", &["--all"], 0).len(), 4);
 
     // In the test's own cache, a path that nobody used since 1970.
     let old = format!("{}-old", "1".repeat(32));

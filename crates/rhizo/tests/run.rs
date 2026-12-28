@@ -93,6 +93,7 @@ const FLAKE: &str = r#"{
         more = "mkdir $out/nix-support; echo ${one} > $out/nix-support/propagated-user-env-packages";
       };
       lacks = make "lacks" [ "b" "a" ] { };
+      clash = make "clash" [ "a" "c" ] { };
       shadowed = one;
     };
     apps.SYSTEM = {
@@ -225,6 +226,83 @@ fn transplant(program: &Path, dir: &Path, name: &str) {
         format!("#!/bin/sh\nexec {} --library-path {dir} {dir}/{name}.real \"$@\"\n", loader.display());
     fs::write(format!("{dir}/{name}"), script).unwrap();
     fs::set_permissions(format!("{dir}/{name}"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `rhizo install` and what takes it back.
+#[test]
+fn installs_and_undoes() {
+    let Some(dir) = setup("install", FLAKE) else { return };
+    let flake = format!("path:{}", dir.0.join("flake").display());
+    let of = |attr: &str| format!("{flake}#{attr}");
+    let profile = dir.0.join("it's a profile");
+    let rhizo = |args: &[&str]| {
+        let option = format!("--profile={}", profile.display());
+        run(Command::new(RHIZO)
+            .env("XDG_CACHE_HOME", dir.0.join("cache"))
+            .arg(args[0])
+            .arg(option)
+            .args(&args[1..]))
+    };
+    let bin = profile.join("current/bin");
+    let programs = || {
+        let mut names: Vec<_> = fs::read_dir(&bin).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names.join(" ".as_ref()).into_string().unwrap()
+    };
+    // The flakes are in the user's cache already, and nothing else is needed.
+    let install = |attrs: &[&str]| {
+        let option = format!("--profile={}", profile.display());
+        let installables: Vec<_> = attrs.iter().map(|a| of(a)).collect();
+        run(Command::new(RHIZO).args(["install", &option]).args(installables))
+    };
+
+    let first = install(&["default", "propagates"]);
+    assert!(first.0 == Some(0) && first.2.contains("to your PATH"), "{first:?}");
+    assert_eq!(programs(), "one propagates");
+    let ours = run(Command::new(bin.join("one")).args(["--json", "a b"]));
+    assert!(ours.0 == Some(3) && ours.1.ends_with("-one-1.0/bin/one 2 --json a b\n"), "{ours:?}");
+    assert_eq!(install(&["lacks"]).0, Some(0));
+    assert_eq!(programs(), "a b one propagates");
+    // Again, which changes nothing, and with a program that is there.
+    assert!(install(&["lacks"]).1.contains("generation 2 (current)"));
+    let clash = install(&["clash"]);
+    assert!(clash.0 == Some(1) && clash.2.contains("both lacks and clash have a program a"), "{clash:?}");
+    assert_eq!(programs(), "a b one propagates");
+
+    // By the name of the package, as there is no attribute.
+    assert!(rhizo(&["remove", "one", "lacks"]).1.contains("generation 3 (current)"));
+    assert_eq!(programs(), "one propagates", "the other one propagates it");
+    assert_eq!(rhizo(&["undo"]).0, Some(0));
+    assert_eq!(programs(), "a b one propagates");
+    assert_eq!(rhizo(&["undo", "--to=0"]).0, Some(0));
+    assert_eq!(programs(), "");
+    let none = rhizo(&["undo"]);
+    assert!(none.0 == Some(1) && none.2.contains("there is nothing to undo"), "{none:?}");
+    assert_eq!(rhizo(&["undo", "--to=3"]).0, Some(0));
+
+    // Long ago, `lacks` was still installed.
+    let age = |file: PathBuf| {
+        fs::File::open(file).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    };
+    for number in 0..=3 {
+        age(profile.join(format!("generations/{number}/manifest.json")));
+    }
+    for record in fs::read_dir(profile.join("store/nix/var/rhizo/valid")).unwrap() {
+        age(record.unwrap().path());
+    }
+    let installed = || {
+        let names = fs::read_dir(profile.join("store/nix/store")).unwrap();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter(|n| ["one-1.0", "lacks", "propagates"].contains(&&n[33..])).count()
+    };
+    assert_eq!(installed(), 3);
+    assert_eq!(rhizo(&["clean", "--dry-run"]).0, Some(0));
+    assert_eq!(installed(), 3);
+    assert_eq!(rhizo(&["clean"]).0, Some(0));
+    assert_eq!(installed(), 2);
+    assert_eq!(run(&mut Command::new(bin.join("one"))).0, Some(3));
+    let gone = rhizo(&["undo"]);
+    assert!(gone.0 == Some(1) && gone.2.contains("there is no generation 2"), "{gone:?}");
 }
 
 /// On a machine that has no `/nix`, not even an empty one.

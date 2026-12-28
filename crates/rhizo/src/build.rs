@@ -20,60 +20,12 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     if o.args.is_empty() {
         return Err(format!("build: expected an installable\n\n{USAGE}"));
     }
-    // Every build may use all CPUs, so half as many builds as CPUs is plenty.
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let jobs = o.count("--jobs")?.unwrap_or(cpus.div_ceil(2));
-    let (cache, keys) = cache_and_keys(o)?;
+    let plan = match realise(o, root, &[])? {
+        Ok(plan) => plan,
+        Err(code) => return Ok(code),
+    };
     let store = StoreRoot::new(root);
-    let fail = |e: BuildError| {
-        if json {
-            outln!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
-        } else {
-            eprintln!("rhizo: {e}");
-        }
-        Ok(ExitCode::from(if e.code() == "build.usage" { 2 } else { 1 }))
-    };
-
-    // Plan.
-    let planned = (|| {
-        let sandbox = Sandbox::detect(host::settings()?)?;
-        // A dry run changes nothing in the store root, and neither does a plan
-        // that turns out not to be the approved one.
-        let import_root = (!o.has("--dry-run") && o.value("--plan").is_none()).then(|| root.into());
-        let (import_cache, import_keys) = cache_and_keys(o).map_err(BuildError::Usage)?;
-        let importer = import::builder(import_cache, import_keys, import_root);
-        let instances = installable::instantiate(&o.args, importer)?;
-        let targets = &instances.targets;
-        let mut planner = Planner::new(&cache, &keys, &store, &sandbox, &instances.evaluated);
-        if o.has("--rebuild") {
-            for t in targets {
-                planner.rebuild(t.drv_path.clone());
-            }
-        }
-        for t in targets {
-            planner.add_target(t)?;
-        }
-        // The sources have to stay until they are copied.
-        Ok::<_, BuildError>((planner.finish(), sandbox, instances))
-    })();
-    let (plan, sandbox, _instances) = match planned {
-        Ok(p) => p,
-        Err(e) => return fail(e),
-    };
-    let id = plan::id(root, steps(&plan, &sandbox));
-    print_plan(&plan, &id, &sandbox, json);
-    if !plan::is_approved(o, &id) {
-        return Ok(ExitCode::from(1));
-    }
-    if o.has("--dry-run") {
-        return Ok(ExitCode::SUCCESS);
-    }
-
-    // Apply.
-    let applied = realise::apply(&cache, &store, &sandbox, &plan, jobs, |ev| print_event(&ev, json));
-    if let Err(e) = applied {
-        return fail(e);
-    }
+    let (cache, _) = cache_and_keys(o)?;
 
     // Results, and with --rebuild, whether our build matches the cache's.
     let mut differs = false;
@@ -109,6 +61,68 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         }
     }
     Ok(if differs { ExitCode::from(1) } else { ExitCode::SUCCESS })
+}
+
+/// Prints the plan for the installables, and does it. `more` is what comes
+/// after it, for the plan's ID. The plan, or the exit code if there is nothing
+/// left to do.
+pub fn realise(o: &Opts, root: &str, more: &[String]) -> Result<Result<Plan, ExitCode>, String> {
+    let json = o.has("--json");
+    // Every build may use all CPUs, so half as many builds as CPUs is plenty.
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let jobs = o.count("--jobs")?.unwrap_or(cpus.div_ceil(2));
+    let (cache, keys) = cache_and_keys(o)?;
+    let store = StoreRoot::new(root);
+    let fail = |e: BuildError| {
+        if json {
+            outln!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
+        } else {
+            eprintln!("rhizo: {e}");
+        }
+        Ok(Err(ExitCode::from(if e.code() == "build.usage" { 2 } else { 1 })))
+    };
+
+    // Plan.
+    let planned = (|| {
+        let sandbox = Sandbox::detect(host::settings()?)?;
+        // A dry run changes nothing in the store root, and neither does a plan
+        // that turns out not to be the approved one.
+        let import_root = (!o.has("--dry-run") && o.value("--plan").is_none()).then(|| root.into());
+        let (import_cache, import_keys) = cache_and_keys(o).map_err(BuildError::Usage)?;
+        let importer = import::builder(import_cache, import_keys, import_root);
+        let instances = installable::instantiate(&o.args, importer)?;
+        let targets = &instances.targets;
+        let mut planner = Planner::new(&cache, &keys, &store, &sandbox, &instances.evaluated);
+        if o.has("--rebuild") {
+            for t in targets {
+                planner.rebuild(t.drv_path.clone());
+            }
+        }
+        for t in targets {
+            planner.add_target(t)?;
+        }
+        // The sources have to stay until they are copied.
+        Ok::<_, BuildError>((planner.finish(), sandbox, instances))
+    })();
+    let (plan, sandbox, _instances) = match planned {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    let id = plan::id(root, [steps(&plan, &sandbox), more.to_vec()].concat());
+    print_plan(&plan, &id, &sandbox, json);
+    if !plan::is_approved(o, &id) {
+        return Ok(Err(ExitCode::from(1)));
+    }
+    if o.has("--dry-run") {
+        return Ok(Err(ExitCode::SUCCESS));
+    }
+
+    // Apply.
+    let applied = realise::apply(&cache, &store, &sandbox, &plan, jobs, |ev| print_event(&ev, json));
+    if let Err(e) = applied {
+        return fail(e);
+    }
+    Ok(Ok(plan))
 }
 
 /// All that a plan does, for its ID.

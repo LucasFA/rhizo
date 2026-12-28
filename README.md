@@ -107,6 +107,25 @@ $ rhizo shell nixpkgs#jq nixpkgs#ripgrep
 package's build, as `nix develop` does: the same variables and functions.
 `rhizo develop -- make` runs one command in it.
 
+`rhizo install` keeps packages, for the current user and without root. Their
+programs are in `~/.local/share/rhizo/current/bin`, which belongs in the `PATH`.
+Every change makes a new generation, and `rhizo undo` goes back to the one
+before. `rhizo clean` removes what no generation of the last 30 days needs.
+
+```console
+$ rhizo install nixpkgs#ripgrep nixpkgs#jq
+generation 1 (current): install nixpkgs#ripgrep nixpkgs#jq
+  ripgrep  nixpkgs#ripgrep: rg
+  jq  nixpkgs#jq: jq
+$ rhizo remove jq
+generation 2 (current): remove jq
+  ripgrep  nixpkgs#ripgrep: rg
+$ rhizo undo
+generation 1 (current): install nixpkgs#ripgrep nixpkgs#jq
+  ripgrep  nixpkgs#ripgrep: rg
+  jq  nixpkgs#jq: jq
+```
+
 `rhizo index` evaluates every package of a flake once (nixpkgs takes about 5
 minutes) and keeps the output paths. After that, lookups and searches evaluate nothing, and neither do
 `closure`, `why` and `diff`:
@@ -264,8 +283,9 @@ prints the JSON Schema of those lines, and errors carry a stable `code`.
 
 `rhizo mcp` serves the same commands as tools for agents, over the Model
 Context Protocol. For Claude Code: `claude mcp add rhizo -- rhizo mcp --read-only`.
-Without `--read-only` it can also build and install, into the
-`--store-root=DIR` that you give it, and update lock files.
+Without `--read-only` it can also build into the `--store-root=DIR` that you
+give it, install packages for you (or into another `--profile=DIR`), and update
+lock files.
 
 `scripts/audit` checks rhizo's dependencies for known vulnerabilities, licences
 and sources, checks the CI workflows, and writes an SBOM. CI also runs it every

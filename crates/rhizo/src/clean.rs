@@ -1,10 +1,11 @@
 //! `rhizo clean`: removes what wasn't used for some time from rhizo's own
-//! cache.
+//! cache and the profile.
 
 use std::process::ExitCode;
 use std::time::Duration;
 
 use rhizo_build::clean::{self, Item, Kind};
+use rhizo_build::profile::Profile;
 
 use crate::query::fail;
 use crate::{Opts, json_str};
@@ -16,7 +17,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     let (json, dry_run) = (o.has("--json"), o.has("--dry-run"));
     let days = o.count("--older-than")?.unwrap_or(30);
     let age = Duration::from_secs((days as u64).saturating_mul(86_400));
-    let cleaned = match clean::clean(age, dry_run) {
+    let cleaned = match Profile::new(o.value("--profile")).and_then(|p| clean::clean(&p, age, dry_run)) {
         Ok(cleaned) => cleaned,
         Err(e) => return fail(e, json),
     };

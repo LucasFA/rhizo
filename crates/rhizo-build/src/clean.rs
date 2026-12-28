@@ -1,6 +1,7 @@
 //! Removing what rhizo keeps in `~/.cache/rhizo` and hasn't used for some
 //! time. All of it can be downloaded, built or evaluated again.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -10,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rhizo_core::store_root::StoreRoot;
 use rhizo_core::{StorePath, nar};
 
+use crate::profile::Profile;
 use crate::{BuildError, cache_dir};
 
 /// What is kept, and in which directory.
@@ -21,16 +23,19 @@ pub enum Kind {
     Index,
     /// What evaluations needed to have built.
     Build,
+    /// What was installed once, and the generations with it.
+    Profile,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Source, Kind::Index, Kind::Build];
+    pub const ALL: [Kind; 4] = [Kind::Source, Kind::Index, Kind::Build, Kind::Profile];
 
     pub fn name(self) -> &'static str {
         match self {
             Kind::Source => "source",
             Kind::Index => "index",
             Kind::Build => "build",
+            Kind::Profile => "profile",
         }
     }
 }
@@ -59,8 +64,48 @@ pub(crate) fn mark_used(path: &Path) {
 
 /// Removes what was last used longer ago than `age`, or with `dry_run` only
 /// finds it.
-pub fn clean(age: Duration, dry_run: bool) -> Result<Cleaned, BuildError> {
-    clean_in(&cache_dir("")?, age, dry_run)
+pub fn clean(profile: &Profile, age: Duration, dry_run: bool) -> Result<Cleaned, BuildError> {
+    let mut cleaned = clean_in(&cache_dir("")?, age, dry_run)?;
+    clean_profile(profile, age, dry_run, &mut cleaned)?;
+    Ok(cleaned)
+}
+
+/// Removes the generations of `profile` that aren't the current one, and the
+/// paths that only they need.
+pub fn clean_profile(
+    profile: &Profile,
+    age: Duration,
+    dry_run: bool,
+    cleaned: &mut Cleaned,
+) -> Result<(), BuildError> {
+    let since = SystemTime::now().checked_sub(age).unwrap_or(UNIX_EPOCH);
+    let current = profile.current()?.map(|g| g.number);
+    let mut keep = BTreeSet::new();
+    for generation in profile.generations()? {
+        let dir = profile.directory(generation.number);
+        let used = fs::metadata(profile.manifest(generation.number))?.modified()?;
+        let item = item(Kind::Profile, dir, used)?;
+        if used >= since || current == Some(generation.number) {
+            keep.extend(generation.packages.into_iter().flat_map(|p| p.paths));
+            cleaned.kept.push(item);
+            continue;
+        }
+        if !dry_run {
+            nar::remove_tree(&item.path)?;
+        }
+        cleaned.removed.push(item);
+    }
+    let mut files = Vec::new();
+    clean_store(
+        &StoreRoot::new(profile.store_dir()),
+        Kind::Profile,
+        since,
+        &keep,
+        dry_run,
+        cleaned,
+        &mut files,
+    )?;
+    clean_files(files, since, dry_run, cleaned)
 }
 
 pub fn clean_in(dir: &Path, age: Duration, dry_run: bool) -> Result<Cleaned, BuildError> {
@@ -72,14 +117,30 @@ pub fn clean_in(dir: &Path, age: Duration, dry_run: bool) -> Result<Cleaned, Bui
     }
 
     let store = StoreRoot::new(dir.join("store"));
-    let unused = store.unused_since(since)?;
+    clean_store(&store, Kind::Build, since, &BTreeSet::new(), dry_run, &mut cleaned, &mut files)?;
+    clean_files(files, since, dry_run, &mut cleaned)?;
+    Ok(cleaned)
+}
+
+/// Removes paths from a store root, and adds the files that belong to none to
+/// `files`.
+fn clean_store(
+    store: &StoreRoot,
+    kind: Kind,
+    since: SystemTime,
+    keep: &BTreeSet<StorePath>,
+    dry_run: bool,
+    cleaned: &mut Cleaned,
+    files: &mut Vec<(Kind, PathBuf)>,
+) -> Result<(), BuildError> {
+    let unused = store.unused_since(since, keep)?;
     for (path, used) in store.valid()? {
         if unused.iter().all(|(p, _)| *p != path) {
-            cleaned.kept.push(item(Kind::Build, store.real_path(&path), used)?);
+            cleaned.kept.push(item(kind, store.real_path(&path), used)?);
         }
     }
     for (path, used) in unused {
-        cleaned.removed.push(item(Kind::Build, store.real_path(&path), used)?);
+        cleaned.removed.push(item(kind, store.real_path(&path), used)?);
         if !dry_run {
             store.remove(&path)?;
         }
@@ -90,9 +151,17 @@ pub fn clean_in(dir: &Path, age: Duration, dry_run: bool) -> Result<Cleaned, Bui
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             StorePath::from_base_name(&name).is_ok_and(|p| store.is_valid(&p))
         };
-        files.extend(entries(&part)?.into_iter().filter(|p| !is_valid(p)).map(|p| (Kind::Build, p)));
+        files.extend(entries(&part)?.into_iter().filter(|p| !is_valid(p)).map(|p| (kind, p)));
     }
+    Ok(())
+}
 
+fn clean_files(
+    files: Vec<(Kind, PathBuf)>,
+    since: SystemTime,
+    dry_run: bool,
+    cleaned: &mut Cleaned,
+) -> Result<(), BuildError> {
     for (kind, path) in files {
         // Not when its contents changed: in a store, all files are from 1970,
         // also those that another process has just put there.
@@ -108,7 +177,7 @@ pub fn clean_in(dir: &Path, age: Duration, dry_run: bool) -> Result<Cleaned, Bui
         }
         cleaned.removed.push(item);
     }
-    Ok(cleaned)
+    Ok(())
 }
 
 fn item(kind: Kind, path: PathBuf, used: SystemTime) -> io::Result<Item> {

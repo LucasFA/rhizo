@@ -25,6 +25,20 @@
         {"$ref": "#/$defs/buildResult"}, {"$ref": "#/$defs/error"}
       ]
     },
+    "install": {
+      "oneOf": [
+        {"$ref": "#/$defs/buildPlan"}, {"$ref": "#/$defs/fetching"}, {"$ref": "#/$defs/importing"},
+        {"$ref": "#/$defs/building"}, {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/valid"},
+        {"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}
+      ]
+    },
+    "remove": {"oneOf": [{"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}]},
+    "undo": {"oneOf": [{"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}]},
+    "installed": {
+      "oneOf": [
+        {"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/installedSummary"}, {"$ref": "#/$defs/error"}
+      ]
+    },
     "closure": {
       "oneOf": [{"$ref": "#/$defs/closurePath"}, {"$ref": "#/$defs/closureSummary"}, {"$ref": "#/$defs/error"}]
     },
@@ -647,11 +661,58 @@
       "required": ["input", "follows", "node", "flake", "url", "storePath", "lastModified", "locked"],
       "additionalProperties": false
     },
+    "generation": {
+      "description": "What is installed after a change.",
+      "type": "object",
+      "properties": {
+        "generation": {
+          "type": "object",
+          "properties": {
+            "number": {"type": "integer"},
+            "parent": {"description": "What `undo` goes back to.", "type": ["integer", "null"]},
+            "current": {"type": "boolean"},
+            "created": {"description": "In seconds since 1970.", "type": "integer"},
+            "change": {"description": "The command that made it.", "type": "string"},
+            "packages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {"description": "For `remove`.", "type": "string"},
+                  "installable": {"type": "string"}, "drv": {"$ref": "#/$defs/storePath"},
+                  "paths": {"type": "array", "items": {"$ref": "#/$defs/storePath"}}
+                },
+                "required": ["name", "installable", "drv", "paths"], "additionalProperties": false
+              }
+            },
+            "programs": {
+              "description": "Where each program is in the profile's store root.",
+              "type": "object", "additionalProperties": {"type": "string"}
+            },
+            "bin": {"description": "The directory with scripts that run them.", "type": "string"}
+          },
+          "required": ["number", "parent", "current", "created", "change", "packages", "programs", "bin"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["generation"], "additionalProperties": false
+    },
+    "installedSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {"generations": {"type": "integer"}},
+          "required": ["generations"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
     "cleanedItem": {
       "description": "Something that was removed, or would be.",
       "type": "object",
       "properties": {
-        "kind": {"enum": ["source", "index", "build"]},
+        "kind": {"enum": ["source", "index", "build", "profile"]},
         "path": {"type": "string"}, "bytes": {"type": "integer"},
         "lastUsed": {"description": "In seconds since 1970.", "type": "integer"}
       },
