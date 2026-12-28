@@ -21,7 +21,8 @@ pub fn encode(s: &str, extra: &str) -> String {
     out
 }
 
-fn decode(s: &str) -> String {
+/// Without `%20` and the like.
+pub fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

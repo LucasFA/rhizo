@@ -82,6 +82,34 @@ mkTool {
 }
 "#;
 
+/// What an editor would show at `|`: the type there, and the names that could
+/// be there and start with what is before it.
+fn probe(src: &str, ty: Option<&str>) -> (String, Vec<String>) {
+    let at = src.find('|').unwrap();
+    let src = src.replacen('|', "", 1);
+    let file = parse(&src).unwrap_or_else(|e| panic!("{}: {src}", e.message));
+    let probe = Session::new(prelude()).probe(&file, &src, None, ty, at as u32).unwrap();
+    let start = src[..at].rfind(|c: char| !c.is_alphanumeric()).map_or(0, |i| i + 1);
+    let names = probe.names.keys().filter(|n| n.starts_with(&src[start..at])).map(|n| n.to_string());
+    (probe.found.map(|f| f.1.to_string()).unwrap_or_default(), names.collect())
+}
+
+#[test]
+fn what_editors_show() {
+    let package = |src: &str| probe(src, Some("Package"));
+    let (ty, names) = package("{ python3Packages }: python3Packages.num|py");
+    assert_eq!((&*ty, &*names), ("Any", &["numpy".to_owned()][..]));
+    assert_eq!(package("{ zl| }: zl").1, ["zlib"]);
+    assert_eq!(package("{ zlib, hello }: [ zl|ib ]"), ("the package zlib".into(), vec!["zlib".into()]));
+    assert_eq!(package("{ zlib }: zlib.ver|sion"), ("String".into(), vec!["version".into()]));
+    assert_eq!(package("{ python3 }: python3.withPackages (ps: with ps; [ req| ])").1, ["requests"]);
+    assert_eq!(package("{ stdenv }: stdenv.mkDerivation { pname = \"a\"; dontUnp| = 1; }").1, ["dontUnpack"]);
+    assert_eq!(
+        probe("let ab = 1; ac = \"\"; in a|b", None),
+        ("Int".into(), vec!["ab".into(), "abort".into(), "ac".into()])
+    );
+}
+
 #[test]
 fn sets_of_packages() {
     let file = |body: &str| format!("#: {{ pkgs : Nixpkgs }} -> Any\n{{ pkgs }}: {body}");

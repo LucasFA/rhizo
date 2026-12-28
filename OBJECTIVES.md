@@ -512,7 +512,11 @@ Open:
       `ldflags` in five packages), or values that work but have another type
       than the rest of nixpkgs uses.
     - **What it catches:** of 3,250 mistakes planted in those packages, 3,216.
-  - Open: types for more builders; a language server.
+    - **`rhizo lsp`** is a language server: editors show the errors of `check`
+      as one types, the type of a name, and the names that could be somewhere
+      (packages, attributes, a builder's arguments). A check takes 2 to 20 ms.
+  - Open: types for more builders; going to a definition; which nixpkgs a file
+    is for, from the `flake.lock` near it.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

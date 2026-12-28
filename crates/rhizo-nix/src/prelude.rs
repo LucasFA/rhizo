@@ -182,9 +182,13 @@ impl Prelude {
         let Some(package) = self.known.packages.get(name) else { return r };
         for name in &package.own {
             match name.strip_prefix('^') {
-                Some(output) => r.fields.insert(output.into(), Field::required(Type::Named("Drv".into()))),
-                None => r.fields.insert(name.as_str().into(), any.clone()),
-            };
+                Some(output) => {
+                    r.fields.insert(output.into(), Field::required(Type::Named("Drv".into())));
+                }
+                None => {
+                    r.fields.entry(name.as_str().into()).or_insert_with(|| any.clone());
+                }
+            }
         }
         r.fields.extend(package.typed.fields.clone());
         r

@@ -10,7 +10,7 @@ use rhizo_build::BuildError;
 use rhizo_build::index::{self, Ask};
 use rhizo_build::installable::{self, Pinned};
 use rhizo_core::json::{self, Json};
-use rhizo_nix::{Names, Prelude, Session, Shape, position};
+use rhizo_nix::{Diagnostic, Names, Prelude, Session, Shape, position};
 
 use crate::query::fail;
 use crate::{Opts, USAGE, json_str};
@@ -40,7 +40,7 @@ const FORMAT: u32 = 4;
 
 /// A type checker needs more stack than a thread has, but only for files that
 /// are nested deeply. What isn't used costs nothing.
-const STACK: usize = 256 << 20;
+pub const STACK: usize = 256 << 20;
 
 /// Attributes that this many packages have are not listed for each. This keeps
 /// the list small.
@@ -60,7 +60,7 @@ fn shape(v: &Json) -> Shape {
 }
 
 /// Evaluated once for each version of a flake, which takes about 15 seconds.
-fn names(flake_ref: &str) -> Result<Names, BuildError> {
+pub fn names(flake_ref: &str) -> Result<Names, BuildError> {
     let (flake, system) = (Pinned::find(flake_ref)?, installable::system());
     let file = index::directory()?.join(format!("{}-{system}.names{FORMAT}.json", flake.fingerprint()));
     let cached = fs::read_to_string(&file).ok().and_then(|s| json::parse(&s).ok());
@@ -104,14 +104,29 @@ fn shorten(mut v: Json) -> Json {
 }
 
 /// The type that a file should have, going by its name, if it doesn't say.
-fn usual(file: &str, parsed: &rhizo_nix::File) -> Option<&'static str> {
+pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
     if matches!(parsed.root.kind, rhizo_nix::ast::Kind::Typed(..)) {
         return None;
     }
-    match Path::new(file).file_name()?.to_str()? {
+    match file.file_name()?.to_str()? {
         "flake.nix" => Some("Flake"),
         "package.nix" => Some("Package"),
         _ => None,
+    }
+}
+
+/// The errors in a file at `path`.
+pub fn find(
+    src: &str,
+    path: &Path,
+    session: &Session,
+    expected: Option<&str>,
+) -> Result<Vec<Diagnostic>, String> {
+    match rhizo_nix::parse(src) {
+        Ok(parsed) => session.check(&parsed, src, Some(path), expected.or_else(|| usual(path, &parsed))),
+        Err(e) => {
+            Ok(vec![Diagnostic { start: e.span.start, end: e.span.end, code: "syntax", message: e.message }])
+        }
     }
 }
 
@@ -124,17 +139,7 @@ fn check_file(
 ) -> Result<(String, usize), String> {
     let src = fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let src = String::from_utf8(src).map_err(|_| format!("{file}: not UTF-8"))?;
-    let found = match rhizo_nix::parse(&src) {
-        Ok(parsed) => {
-            session.check(&parsed, &src, Some(Path::new(file)), expected.or_else(|| usual(file, &parsed)))?
-        }
-        Err(e) => vec![rhizo_nix::Diagnostic {
-            start: e.span.start,
-            end: e.span.end,
-            code: "syntax",
-            message: e.message,
-        }],
-    };
+    let found = find(&src, Path::new(file), session, expected)?;
     let mut out = String::new();
     for d in &found {
         let ((line, column), (end_line, end_column)) = (position(&src, d.start), position(&src, d.end));

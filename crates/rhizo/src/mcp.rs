@@ -251,11 +251,11 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
-fn string(s: &str) -> Json {
+pub fn string(s: &str) -> Json {
     Json::String(s.to_owned())
 }
 
-fn object<const N: usize>(entries: [(&str, Json); N]) -> Json {
+pub fn object<const N: usize>(entries: [(&str, Json); N]) -> Json {
     Json::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 

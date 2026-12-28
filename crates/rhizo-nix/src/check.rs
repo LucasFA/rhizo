@@ -84,7 +84,7 @@ enum Lazy<'a> {
 
 /// Checks files that can import each other.
 pub struct Session {
-    prelude: Prelude,
+    prelude: Rc<Prelude>,
     /// `None` while a file is looked at.
     modules: RefCell<BTreeMap<PathBuf, Option<Rc<Exports>>>>,
 }
@@ -115,11 +115,22 @@ struct Checker<'a> {
     /// Has type comments. Without them, only what is wrong in every case is an
     /// error, not what may be null or missing, and any `with` is allowed.
     typed: bool,
+    probe: Option<Probe>,
+}
+
+/// What is known about a place in a file.
+#[derive(Debug, Default)]
+pub struct Probe {
+    at: u32,
+    /// The type of the name that is there, and where that is.
+    pub found: Option<(crate::Span, Type)>,
+    /// All names that could be there.
+    pub names: BTreeMap<Name, Type>,
 }
 
 impl Session {
-    pub fn new(prelude: Prelude) -> Session {
-        Session { prelude, modules: RefCell::default() }
+    pub fn new(prelude: impl Into<Rc<Prelude>>) -> Session {
+        Session { prelude: prelude.into(), modules: RefCell::default() }
     }
 
     /// Checks a file. `path` is where it is, to find others from it.
@@ -132,8 +143,34 @@ impl Session {
         path: Option<&Path>,
         expected: Option<&str>,
     ) -> Result<Vec<Diagnostic>, String> {
+        Ok(self.run(file, src, path, expected, None)?.0)
+    }
+
+    /// What is known at a byte of a file, for editors. The rest is as for
+    /// [`check`](Self::check).
+    pub fn probe(
+        &self,
+        file: &File,
+        src: &str,
+        path: Option<&Path>,
+        expected: Option<&str>,
+        at: u32,
+    ) -> Result<Probe, String> {
+        let probe = Probe { at, ..Probe::default() };
+        Ok(self.run(file, src, path, expected, Some(probe))?.1.unwrap_or_default())
+    }
+
+    fn run(
+        &self,
+        file: &File,
+        src: &str,
+        path: Option<&Path>,
+        expected: Option<&str>,
+        probe: Option<Probe>,
+    ) -> Result<(Vec<Diagnostic>, Option<Probe>), String> {
         let expected = expected.map(|t| self.prelude.parse(t)).transpose()?;
         let mut c = self.checker(file, src, path);
+        c.probe = probe;
         let env = c.globals();
         match expected {
             Some(t) => c.check(&file.root, &t, &env),
@@ -146,7 +183,7 @@ impl Session {
             }
             i += 1;
         }
-        Ok(c.out.into_iter().collect())
+        Ok((c.out.into_iter().collect(), c.probe))
     }
 
     fn checker<'a>(&'a self, file: &'a File, src: &str, path: Option<&'a Path>) -> Checker<'a> {
@@ -162,6 +199,7 @@ impl Session {
             lazies: Vec::new(),
             out: BTreeSet::new(),
             typed: !file.comments.is_empty(),
+            probe: None,
         };
         c.read_comments(src);
         c
@@ -747,6 +785,54 @@ impl<'a> Checker<'a> {
     }
 
     fn lookup(&mut self, name: &Name, span: Span, env: &Env) -> Type {
+        let ty = self.variable(name, span, env);
+        if self.is_probed(span) {
+            for scope in env.scopes() {
+                match scope {
+                    ScopeKind::Vars(vars) => self.could_be(vars),
+                    ScopeKind::With(t) => self.could_have(t),
+                    ScopeKind::Fact(..) => {}
+                }
+            }
+            self.probed(span, &ty);
+        }
+        ty
+    }
+
+    fn is_probed(&self, span: Span) -> bool {
+        self.probe.as_ref().is_some_and(|p| span.start <= p.at && p.at <= span.end)
+    }
+
+    /// Notes the type of the name at `span`, if somebody asks.
+    fn probed(&mut self, span: Span, ty: &Type) {
+        if self.is_probed(span) {
+            let ty = self.resolve(ty);
+            let probe = self.probe.as_mut().expect("just seen");
+            // It may be looked at more than once, with more or less known.
+            if ty != Type::Any || probe.found.is_none() {
+                probe.found = Some((span, ty));
+            }
+        }
+    }
+
+    fn could_be<'n>(&mut self, names: impl IntoIterator<Item = (&'n Name, &'n Type)>) {
+        for (name, ty) in names {
+            let ty = self.resolve(ty);
+            if let Some(probe) = &mut self.probe {
+                probe.names.entry(name.clone()).or_insert(ty);
+            }
+        }
+    }
+
+    fn could_have(&mut self, set: &Type) {
+        for part in self.expand(set).parts() {
+            if let Type::Record(r) = part {
+                self.could_be(r.fields.iter().map(|(n, f)| (n, &f.ty)));
+            }
+        }
+    }
+
+    fn variable(&mut self, name: &Name, span: Span, env: &Env) -> Type {
         let mut withs = Vec::new();
         for scope in env.scopes() {
             match scope {
@@ -791,6 +877,15 @@ impl<'a> Checker<'a> {
     /// The type of an attribute, and whether it can be missing, which is an
     /// error unless it `may_miss`.
     fn attr_or(&mut self, from: &Type, name: &Name, span: Span, may_miss: bool) -> (Type, bool) {
+        let found = self.find_attr(from, name, span, may_miss);
+        if self.is_probed(span) {
+            self.could_have(from);
+            self.probed(span, &found.0);
+        }
+        found
+    }
+
+    fn find_attr(&mut self, from: &Type, name: &Name, span: Span, may_miss: bool) -> (Type, bool) {
         let shown = self.resolve(from);
         let from = self.expand(from);
         let mut found = Vec::new();
@@ -1259,6 +1354,11 @@ impl<'a> Checker<'a> {
         let package = matches!(param, Type::Named(n) if ["Nixpkgs", "FlakeInputs"].contains(&&**n));
         if let (Some(f), Some(r)) = (&l.formals, self.as_record(param)) {
             for formal in &f.list {
+                if self.is_probed(formal.span) {
+                    self.could_have(param);
+                    let ty = r.fields.get(&formal.name).map_or(Type::Any, |f| f.ty.clone());
+                    self.probed(formal.span, &ty);
+                }
                 match r.fields.get(&formal.name) {
                     None if r.rest.is_none() && formal.default.is_none() => {
                         let hint = did_you_mean(&formal.name, r.fields.keys());
@@ -1319,6 +1419,12 @@ impl<'a> Checker<'a> {
                     Type::Any
                 }
             };
+            if self.is_probed(attr.span) {
+                let absent =
+                    expected.fields.iter().filter(|(n, _)| !set.attrs.contains_key(*n) || *n == name);
+                self.could_be(absent.map(|(n, f)| (n, &f.ty)));
+                self.probed(attr.span, &want);
+            }
             match (&attr.value, attr.comment) {
                 (Value::Expr(value), None) => self.check(value, &want, &inner),
                 _ => {

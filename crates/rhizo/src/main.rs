@@ -30,6 +30,7 @@ mod clean;
 mod eval;
 mod flake;
 mod index;
+mod lsp;
 mod mcp;
 mod query;
 
@@ -130,6 +131,9 @@ commands:
                                       `substitute` put into a store root
   schema                              print the JSON Schema of what every command prints
                                       with --json
+  lsp [--nixpkgs=FLAKE]               serve editors, over the Language Server Protocol on
+                                      stdin and stdout: the errors of `check`, types, and
+                                      the names that could be somewhere
   mcp [--read-only] [--store-root=DIR] [--cache=URL] [--trusted-key=NAME:KEY]...
                                       serve these commands as tools for agents, over the
                                       Model Context Protocol on stdin and stdout.
@@ -292,6 +296,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         }
         ["clean", rest @ ..] => clean::run(&Opts::parse(rest, &["--json", "--dry-run", "--older-than="])?),
         ["index-worker"] => index::worker(),
+        ["lsp", rest @ ..] => lsp::run(&Opts::parse(rest, &["--nixpkgs=", "--stdio"])?),
         ["lookup", rest @ ..] => index::lookup(&Opts::parse(rest, &["--json", "--system="])?),
         ["closure", rest @ ..] => query::closure(&Opts::parse(rest, query::OPTIONS)?),
         ["why", rest @ ..] => query::why(&Opts::parse(rest, query::OPTIONS)?),

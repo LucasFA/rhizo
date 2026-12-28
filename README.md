@@ -140,7 +140,7 @@ A `#:` comment stands above the binding, argument or expression it describes:
 | `A & { b : U }` | the set type `A` with `b` added or replaced |
 | `a -> [a]` | small letters: any type, but the same one each time |
 | `Fix T` | a `T`, or a function `finalAttrs: T` |
-| `Drv`, `Nixpkgs`, `Lib`, `Stdenv` | a derivation, and the sets of nixpkgs |
+| `Drv`, `Nixpkgs`, `Lib`, `Stdenv`, `PythonPackages` | a derivation, and the sets of nixpkgs |
 
 `#: type System = "x86_64-linux" | "aarch64-linux"` names a type, and
 `#: import System from ./types.nix` takes it from another file. Values that are
@@ -149,6 +149,14 @@ imported with `import` or `callPackage` keep their types.
 Files without types are checked too, for names and for what is wrong whatever
 the values are. A `package.nix` is checked as `callPackage` would call it, and a
 `flake.nix` as a flake; `--as=Package` does so for other files.
+
+`rhizo lsp` is a language server: an editor that starts it for Nix files shows
+these errors, types, and the names that could be somewhere. In Neovim:
+
+```lua
+vim.lsp.config("rhizo", { cmd = { "rhizo", "lsp" }, filetypes = { "nix" }, root_markers = { "flake.nix" } })
+vim.lsp.enable("rhizo")
+```
 
 `rhizo eval` evaluates a flake, a file or an expression with rhizo's own
 evaluator. It fetches what `flake.lock` names, and builds and writes nothing:
