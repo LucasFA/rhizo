@@ -117,6 +117,10 @@ and sources, checks the CI workflows, and writes an SBOM. CI also runs it every
 week. The `rhizo` binary from `nix build` lists the crates it is made of, which
 `cargo audit bin` and other scanners read.
 
+`scripts/schedules` runs the tests of threads and processes under many thread
+schedules in [Rewind VM](https://rewindvm.dev/). It needs KVM, and CI also runs
+it.
+
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
 therefore hashes, are unchanged.

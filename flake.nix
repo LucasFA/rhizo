@@ -35,6 +35,30 @@
           # skip themselves. Run them with `cargo test` in the dev shell.
           meta.mainProgram = "rhizo";
         };
+
+        # The tests of threads and processes, for scripts/schedules, which
+        # builds this in a VM. In Nix's own sandbox bubblewrap may not work.
+        schedules =
+          let
+            tests = self.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs {
+              pname = "rhizo-tests";
+              buildPhase = "cargo test --offline --no-run --lib -p rhizo-core -p rhizo-build";
+              installPhase = ''
+                for crate in rhizo_core rhizo_build; do
+                  install -D $(find target -path '*/deps/*' -name "$crate-*" -executable -type f) $out/bin/$crate
+                done
+              '';
+              doCheck = false;
+              postFixup = "";
+            };
+          in
+          pkgs.runCommand "rhizo-schedules" { env.RHIZO_BWRAP = "${pkgs.bubblewrap}/bin/bwrap"; } ''
+            set -o pipefail
+            ${tests}/bin/rhizo_core tasks:: --nocapture 2>&1 | tee log
+            ${tests}/bin/rhizo_build kill::tests::kills_a_sandbox --nocapture 2>&1 | tee -a log
+            ! grep 'skipping: ' log
+            touch $out
+          '';
       });
 
       checks = forAll (pkgs: {

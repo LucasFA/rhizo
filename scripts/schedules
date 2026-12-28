@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Runs the tests of threads and processes (`schedules` in flake.nix) under many
+# thread schedules in Rewind VM (OBJECTIVES.md D6). If one ends differently, it
+# names the step that decides it, and that run can be replayed.
+#
+#   scripts/schedules [<number of schedules>]     default: 64
+#
+# Needs x86_64 Linux and /dev/kvm. Downloads Rewind from its author's cache.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+if ! [ -w /dev/kvm ]; then
+  echo "cannot open /dev/kvm" >&2
+  exit 2
+fi
+rewind=${RHIZO_REWIND:-github:fzakaria/rewindvm/1ddd93bbd0f72d86642cc84df3c51b8ffff38fa8} # v0.20.0
+bin=$(nix build --no-link --print-out-paths "$rewind#rewind" \
+  --option extra-substituters https://rewindvm.cachix.org \
+  --option extra-trusted-public-keys rewindvm.cachix.org-1:N5gL5fQTxBxim2HQNlYVWNYLK1ttOmMU1GP43eo4V5g=)/bin/rewind
+"$bin" --version
+
+# `exits`: most machines, and all virtual ones, lack an exact branch counter.
+# So the tests must not compute for long without a system call.
+exec "$bin" check .#schedules --schedules "${1:-64}" --epoch 1790985600 --clock exits \
+  --property exit-zero --property no-crash --property no-orphans

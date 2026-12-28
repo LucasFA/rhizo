@@ -253,6 +253,13 @@ it needs a patched kernel. Results are reproducible only for the same Rewind
 version and CPU vendor. The desktop app is proprietary; the engine and CLI are
 MIT.
 
+In use for our own tests: `scripts/schedules` runs the tests of threads and
+processes under 64 thread schedules, and CI runs it when that code changes and
+once a week (GitHub's x86_64 runners have KVM). As a check of the tool, we gave
+it the old way of cancelling a build, which left processes behind only on a
+busy machine: 8 schedules were enough, and it named the step (3803) where a
+thread switch decides it.
+
 Open questions: link `rewind-core` as a library or shell out to it? Should
 "reproducible" mean bit-identical outputs *and* an identical run ID?
 
