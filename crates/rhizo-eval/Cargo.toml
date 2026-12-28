@@ -1,0 +1,14 @@
+[package]
+name = "rhizo-eval"
+description = "An evaluator for Nix that gives the same derivations as Nix"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rhizo-core.workspace = true
+rhizo-nix.workspace = true
+
+[lints]
+workspace = true

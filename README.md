@@ -23,6 +23,9 @@ replace Nix eventually. It is a research prototype for now. See
 - **`rhizo-nix`** parses Nix (the same syntax trees as `nix-instantiate
   --parse` for every file in nixpkgs) and checks types in it. The checker is
   young: most of nixpkgs has no types yet, and what has none isn't checked.
+- **`rhizo-eval`** evaluates Nix, without `nix`. Every top-level package of
+  nixpkgs gets the same derivation as from Nix. No command uses it yet, and it
+  cannot fetch, read flakes, or build what an evaluation imports.
 
 ```console
 $ rhizo drv check --closure $(nix eval --raw nixpkgs#firefox.drvPath)

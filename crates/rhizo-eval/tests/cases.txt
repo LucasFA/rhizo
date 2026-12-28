@@ -1,0 +1,366 @@
+1 + 2 * 3 - 4 / 2
+1 + 2.5
+[ 1.0 0.1 1.0e100 1.0e-5 123456789.0 1.0e15 1234567.0 100000.0 (1.0 / 3) (-0.0) ]
+let x = 1; y = x + 1; in { inherit x y; z = y; }
+rec { a = b + 1; b = 2; "c d" = a; ${"e" + "f"} = 5; }
+{ a.b.c = 1; a.b.d = 2; a.e = 3; }.a.b
+{ a = 1; }.b or 2
+{ a = 1; }.a.b.c or 2
+{ a.b = 1; } ? a.b
+{ a.b = 1; } ? a.c.d
+({ a, b ? a + 1, ... }@args: [ a b args ]) { a = 1; c = 3; }
+({ a, b }: a) { a = 1; }
+({ a }: a) { a = 1; b = 2; }
+(x: y: x + y) 1 2
+let f = { __functor = self: x: x + self.n; n = 5; }; in f 3
+with { a = 1; b = 2; }; let a = 5; in a + b
+with { a = 1; }; with { a = 2; }; a
+with { a = 1; }; with { b = 2; }; a
+with { }; c
+let a = 1; in with { a = 2; }; a
+if 1 < 2 then "a" else "b"
+assert 1 == 2; 3
+builtins.tryEval (assert 1 == 2; 3)
+builtins.tryEval (throw "x")
+builtins.tryEval (abort "x")
+builtins.tryEval (1 + "a")
+builtins.tryEval { a = throw "x"; }.b or 3
+{ a = 1; } // { a = 2; b = 3; } // { }
+[ 1 2 ] ++ [ 3 ] ++ [ ]
+[ 1 [ 2 ] ] < [ 1 [ 3 ] ]
+[ 1 ] < [ 1 2 ]
+"a" < "b" && "ab" > "a"
+1 < 1.5
+null < null
+{ a = 1; } == { a = 1.0; }
+let f = x: x; in f == f
+let f = x: x; in [ f ] == [ f ]
+let s = { f = x: x; }; in s == s
+[ (x: x) ] == [ (x: x) ]
+[ builtins.add ] == [ builtins.add ]
+{ type = "derivation"; outPath = "x"; a = 1; } == { type = "derivation"; outPath = "x"; }
+!true || (false -> 1)
+(-(-5))
+(- 5.5)
+9223372036854775807 + 1
+9223372036854775807 * 2
+(0-0) + -9223372036854775807 - 1
+1 / 0
+1.0 / 0
+7 / 2
+(-7) / 2
+"a${"b"}c" + "d"
+"a" + 1
+1 + "a"
+"${1}"
+"${{ outPath = "x"; }}y"
+"${{ __toString = self: "a" + self.b; b = "z"; }}y"
+./foo + "/bar"
+./foo + "bar/../baz"
+/a + /b
+"a" + ./parity.rs
+toString ./foo
+"${./parity.rs}"
+./. + "/${"a"}"
+./${"foo"}/bar
+/. + "a"
+toString [ 1 [ 2 3 ] [ ] "a" null true false 1.5 ]
+toString [ [ ] [ ] ]
+toString [ 1 [ ] ]
+toString { a = 1; }
+toString (x: x)
+''
+''  a${"b"}
+let x = { a = x; b = 1; }; in x.a.a.b
+let x = x; in x
+let x = y; y = x; in x
+rec { x = 1; y = { inherit x; }; }.y.x
+let a = { b = 1; c = 2; }; in { inherit (a) b c; }
+let inherit (a) b; a = { b = 1; }; in b
+let inherit (a) z; a = { b = 1; }; in z
+{ inherit ({ }) a; b = 1; }.b
+{ ${null} = 1; a = 2; }
+{ a = 1; ${"a"} = 2; }
+rec { a = 1; ${"b"} = a; c = 3; }
+rec { __overrides = { a = 5; d = 9; }; a = 1; b = a; c = b; }
+let __overrides = { a = 5; }; a = 1; b = a; in b
+let { body = x; x = 3; }
+builtins.attrNames { z = 1; a = 2; "1" = 3; B = 4; }
+builtins.attrValues { z = 1; a = 2; "1" = 3; B = 4; }
+builtins.typeOf 1.0
+map builtins.typeOf [ 1 1.0 "a" ./a null true [ ] { } (x: x) map (map 1) ]
+[ map (map 1) (x: x) ]
+map (x: x * 2) [ 1 2 3 ]
+map 1 [ ]
+map 1 [ 1 ]
+builtins.filter (x: x > 1) [ 1 2 3 ]
+builtins.foldl' (a: b: a + b) 0 [ 1 2 3 ]
+builtins.foldl' (a: b: b) 0 [ (throw "x") 2 ]
+builtins.foldl' (a: b: a) (throw "a") [ ]
+builtins.foldl' (a: b: 1) (throw "a") [ 1 ]
+builtins.genList (x: x * x) 5
+builtins.genList (x: x) (-1)
+builtins.sort builtins.lessThan [ 3 1 2 ]
+builtins.sort (a: b: a.x < b.x) [ { x = 2; y = 1; } { x = 1; y = 2; } { x = 2; y = 0; } { x = 1; y = 1; } ]
+builtins.sort builtins.lessThan [ "b" "a" "" "ab" "B" ]
+builtins.sort builtins.lessThan [ 1 "a" ]
+builtins.elem 2 [ 1 2 3 ]
+builtins.elem 2 [ 1 2 (throw "x") ]
+builtins.elemAt [ 1 2 ] 2
+builtins.elemAt [ 1 2 ] 1
+builtins.head [ ]
+builtins.tail [ 1 2 3 ]
+builtins.length [ (throw "x") ]
+builtins.concatLists [ [ 1 ] [ ] [ 2 3 ] ]
+builtins.concatMap (x: [ x x ]) [ 1 2 ]
+builtins.concatStringsSep ", " [ "a" "b" ./foo-missing ]
+builtins.concatStringsSep ", " [ "a" "b" { outPath = "z"; } ]
+builtins.concatStringsSep ", " [ 1 ]
+builtins.any (x: x == 1) [ 1 (throw "x") ]
+builtins.all (x: x == 1) [ 2 (throw "x") ]
+builtins.partition (x: x > 1) [ 1 2 3 ]
+builtins.groupBy (x: if x > 1 then "big" else "small") [ 1 2 3 ]
+builtins.listToAttrs [ { name = "a"; value = 1; } { name = "a"; value = 2; } { name = "b"; value = 3; x = 1; } ]
+builtins.listToAttrs [ { name = "a"; value = 1; } { name = "a"; } ]
+builtins.listToAttrs [ { name = "a"; } ]
+builtins.intersectAttrs { a = 1; b = 2; } { b = 3; c = 4; }
+builtins.catAttrs "a" [ { a = 1; } { b = 2; } { a = 3; } ]
+builtins.mapAttrs (n: v: n + toString v) { a = 1; b = 2; }
+builtins.removeAttrs { a = 1; b = 2; c = 3; } [ "a" "z" "c" ]
+builtins.zipAttrsWith (n: vs: { inherit n vs; }) [ { a = 1; } { a = 2; b = 3; } ]
+builtins.functionArgs ({ a, b ? 1, ... }: a)
+builtins.functionArgs (x: x)
+builtins.functionArgs builtins.add
+builtins.functionArgs { __functor = self: { a }: a; }
+builtins.hasAttr "a" { a = 1; }
+builtins.getAttr "b" { a = 1; }
+builtins.genericClosure { startSet = [ { key = 1; } ]; operator = { key }: if key < 5 then [ { key = key + 1; } { key = key * 2; } ] else [ ]; }
+builtins.genericClosure { startSet = [ { key = "a"; } { key = 1; } ]; operator = x: [ ]; }
+builtins.genericClosure { startSet = [ { key = { }; } ]; operator = x: [ ]; }
+builtins.genericClosure { startSet = [ ]; }
+builtins.substring 1 2 "abcd"
+builtins.substring 1 (-1) "abcd"
+builtins.substring 10 2 "abcd"
+builtins.substring (-1) 2 "abcd"
+builtins.substring 0 0 1
+builtins.substring 0 0 { }
+builtins.stringLength "äb"
+builtins.replaceStrings [ "a" "b" ] [ "b" "a" ] "abc"
+builtins.replaceStrings [ "" ] [ "-" ] "abc"
+builtins.replaceStrings [ "" "a" ] [ "-" "x" ] "abc"
+builtins.replaceStrings [ "a" "" ] [ "x" "-" ] "abc"
+builtins.replaceStrings [ "z" "a" ] [ (throw "x") "y" ] "abc"
+builtins.replaceStrings [ "a" ] [ ] "abc"
+builtins.splitVersion "1.2.3pre4-5"
+builtins.splitVersion ""
+builtins.splitVersion "..a"
+map (x: builtins.compareVersions (builtins.elemAt x 0) (builtins.elemAt x 1)) [ [ "1.0" "1.1" ] [ "1.0pre" "1.0" ] [ "2.3a" "2.3.1" ] [ "2.3.1" "2.3a" ] [ "1" "1" ] [ "1.0" "1" ] [ "99999999999" "1" ] [ "a" "b" ] [ "1pre" "1a" ] [ "" "0" ] [ "" "a" ] ]
+map builtins.parseDrvName [ "a-1.2" "nix-0.12pre12876" "a-b-c" "a" "a-" "a--1" "x-ä" ]
+builtins.hashString "sha256" "a"
+map (a: builtins.hashString a "abc") [ "md5" "sha1" "sha256" "sha512" ]
+builtins.hashString "sha3" "abc"
+map (f: builtins.convertHash { hash = "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="; toHashFormat = f; }) [ "base16" "nix32" "base32" "base64" "sri" ]
+builtins.convertHash { hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; hashAlgo = "sha256"; toHashFormat = "sri"; }
+builtins.convertHash { hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; toHashFormat = "sri"; }
+builtins.convertHash { hash = "sha1:a9993e364706816aba3e25717850c26c9cd0d89d"; toHashFormat = "nix32"; }
+builtins.convertHash { hash = "sha1:a9993e"; toHashFormat = "nix32"; }
+builtins.match "a(b)?(c)" "ac"
+builtins.match "(a|ab)(c|bcd)(d*)" "abcd"
+builtins.match "(a(b)?)+" "aba"
+builtins.match "(a*)*" "aa"
+builtins.match "(a*)*" "b"
+builtins.match "(a*)+" "aab"
+builtins.match "[[:space:]]*([^[:space:]]*)[[:space:]]*" "  foo "
+builtins.match "([0-9]+)\\.([0-9]+)(\\.([0-9]+))?.*" "1.2"
+builtins.match "a{2,3}" "aa"
+builtins.match "a{2}" "aaa"
+builtins.match "a{2,}(a*)" "aaaa"
+builtins.match "(a|b|ab)*" "abab"
+builtins.match "[]a-]+" "]-a"
+builtins.match "[^]a]+" "b"
+builtins.match "[a-c-]+" "-b"
+builtins.match "[a-c-e]" "d"
+builtins.match "[z-a]" "d"
+builtins.match "\\d" "d"
+builtins.match "a**" "aa"
+builtins.match "*a" "a"
+builtins.match "a|*b" "a"
+builtins.match "(a" "a"
+builtins.match "a)" "a)"
+builtins.match "a{" "a{"
+builtins.match "a}" "a}"
+builtins.match "a]" "a]"
+builtins.match "()" ""
+builtins.match "" ""
+builtins.match "a||b" "b"
+builtins.match "^a$" "a"
+builtins.match "a^b" "a^b"
+builtins.match "[[:foo:]]" "a"
+builtins.match "[[.a.]b]" "a"
+builtins.match "[[=a=]b]" "a"
+builtins.match "." "ä"
+builtins.match ".." "ä"
+builtins.match "[ä]" "ä"
+builtins.match "a.b" "a\nb"
+builtins.match "[[:alnum:]_]+" "aZ_9"
+builtins.match "[[:alpha:]-z]" "b"
+builtins.match "[[:alpha:]-]" "-"
+builtins.match "(.*)\\.(tar|tgz|tar\\.gz)" "a.tar.gz"
+builtins.split "(a)|b" "xaybz"
+builtins.split "" "ab"
+builtins.split "" ""
+builtins.split "(x*)" "axb"
+builtins.split "(^b|x*)" "abxb"
+builtins.split "^a" "aaa"
+builtins.split "a$" "aaa"
+builtins.split "[.]" "a.b..c"
+builtins.split "a|ab" "xabx"
+builtins.split "z" "abc"
+builtins.toJSON { a = [ 1 1.5 null true "x\n\"\\\t\u0001é/" ]; "b c" = { outPath = "o"; }; d = { __toString = s: "s"; }; }
+builtins.toJSON [ 1.0 0.1 1.0e100 1.0e-5 123456789.0 1.0e15 1.0e16 (1.0 / 3) 1.0e14 0.0001 (-0.5) 1.5e300 1.25e-7 0.0 ]
+builtins.toJSON (x: x)
+builtins.toJSON "a"
+builtins.fromJSON ''{"a": [1, 1.5, -2, 1e3, null, true, "x\u00e9\n"], "b": {}, "b": 2}''
+builtins.fromJSON ''[1,]''
+builtins.fromJSON ''18446744073709551615''
+builtins.fromJSON ''99999999999999999999999''
+builtins.fromJSON ''[01]''
+builtins.fromJSON ''[1.]''
+builtins.fromJSON ''[-]''
+builtins.fromJSON ''[.5]''
+builtins.fromJSON "\"a\tb\""
+builtins.fromJSON ""
+builtins.toXML { a = 1.5; b = [ (x: x) ({ y, z ? 1, ... }@q: 1) "a<\"&\n\t'>" ./foo null true 3 ]; c = map; "e<" = { }; }
+builtins.fromTOML "a = 1\nb.c = \"x\"\n[t]\nx = [1, 2.5, 'y']\n[[l]]\nz = true\n[[l]]\nz = {q = 1}"
+builtins.fromTOML "a = 1\na = 2"
+builtins.fromTOML "a = 1979-05-27"
+builtins.fromTOML "a = 0x1F\nb = 1_000\nc = -inf\nd = 1e3\ne = 0o7\nf = 0b11"
+builtins.fromTOML "a = 01"
+builtins.fromTOML "[a]\n[a]"
+builtins.fromTOML "[a.b]\nx = 1\n[a]\ny = 2"
+builtins.fromTOML "a = \"\"\"\nx\\\n   y\"\"\""
+builtins.ceil 1.5
+builtins.floor (-1.5)
+builtins.ceil 5
+builtins.ceil 1.0e30
+builtins.ceil 9223372036854775807
+builtins.bitAnd 12 10 + builtins.bitOr 12 10 + builtins.bitXor 12 10
+builtins.baseNameOf "/a/b/"
+map baseNameOf [ "" "/" "a" "a/" "a//" "/a/b" ./foo ]
+map dirOf [ "" "/" "a" "a/" "a//" "/a/b" "/a" ./foo /a ]
+builtins.isFunction builtins.isFunction
+builtins.isFunction { __functor = 1; }
+builtins.seq (throw "x") 1
+builtins.seq { a = throw "x"; } 1
+builtins.deepSeq { a = throw "x"; } 1
+let x = { a = x; }; in builtins.deepSeq x 1
+builtins.getEnv "RHIZO_SURELY_UNSET"
+builtins.placeholder "out"
+builtins.placeholder "dev"
+builtins.pathExists ./parity.rs
+builtins.pathExists "/surely/not"
+builtins.pathExists (toString ./. + "/")
+builtins.pathExists (toString ./parity.rs + "/")
+builtins.pathExists "a"
+builtins.readFileType ./.
+builtins.readFile ./data/text
+builtins.readFile ./missing
+builtins.readDir ./data
+import ./data/a.nix
+import ./data
+import (./data + "/link.nix")
+(import ./data/fn.nix) { x = 2; }
+builtins.scopedImport { y = 7; } ./data/scoped.nix
+builtins.path { path = ./data; name = "x"; }
+builtins.path { path = ./data; filter = p: t: t == "regular"; }
+builtins.path { path = ./data/text; recursive = false; }
+builtins.path { path = ./data; sha256 = "0000000000000000000000000000000000000000000000000000"; }
+builtins.path { name = "a"; }
+builtins.path { path = ./data; foo = 1; }
+builtins.filterSource (p: t: baseNameOf p != "text") ./data
+"${./data}"
+builtins.toFile "x" "abc"
+builtins.toFile "x" "${builtins.toFile "y" "abc"}"
+builtins.getContext "${./data/text}"
+builtins.hasContext "${./data/text}"
+builtins.unsafeDiscardStringContext "${./data/text}"
+builtins.toFile "a b" "x"
+builtins.storePath "/nix/store"
+builtins.appendContext "a" { "/nix/store/00000000000000000000000000000000-x.drv" = { outputs = [ "out" ]; }; }
+builtins.getContext (builtins.appendContext "a" { "/nix/store/00000000000000000000000000000000-x.drv" = { outputs = [ "out" "dev" ]; path = true; allOutputs = true; }; })
+builtins.unsafeGetAttrPos "a" { b = 1; }
+(builtins.unsafeGetAttrPos "pos" (import ./data/a.nix)).line
+(import ./data/a.nix).pos
+builtins.unsafeGetAttrPos "a" { a = 1; }
+__curPos
+(derivation { name = "x"; system = "y"; builder = "z"; })
+(derivation { name = "x"; system = "y"; builder = "z"; }).drvPath
+builtins.getContext (derivation { name = "x"; system = "y"; builder = "z"; }).drvPath
+builtins.getContext "${derivation { name = "x"; system = "y"; builder = "z"; }}"
+(derivation { name = "x"; system = "y"; builder = "z"; outputHash = "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="; }).outPath
+(derivation { name = "x"; system = "y"; builder = "z"; outputHash = "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="; outputHashAlgo = "sha256"; outputHashMode = "recursive"; }).drvPath
+(derivation { name = "x"; system = "y"; builder = "z"; outputHash = ""; outputHashAlgo = "sha256"; }).drvPath
+(derivation { name = "x"; system = "y"; builder = "z"; outputHash = "a9993e364706816aba3e25717850c26c9cd0d89d"; outputHashAlgo = "sha1"; }).drvPath
+(derivation { name = "x"; system = "y"; builder = "z"; __structuredAttrs = true; a = { b = [ 1 1.5 null ]; }; outputs = [ "out" "lib" ]; p = ./data/text; }).drvPath
+(derivation { name = "x"; system = "y"; builder = "z"; __ignoreNulls = true; a = null; b = 1; }).drvPath
+(derivation { name = "x"; system = "y"; }).drvPath
+(derivation { name = "x y"; system = "y"; builder = "z"; }).drvPath
+(derivation { name = "x"; system = "y"; builder = "z"; a = { }; }).drvPath
+(derivation { name = "x"; system = "y"; builder = "z"; outputs = [ "out" "out" ]; }).drvPath
+(derivation { name = "x"; system = "y"; builder = "z"; outputs = [ ]; }).drvPath
+(import <nix/fetchurl.nix> { url = "http://x/y.tar"; sha256 = "0000000000000000000000000000000000000000000000000000"; }).drvPath
+<nosuch>
+builtins.tryEval <nosuch>
+builtins.langVersion
+builtins.storeDir
+builtins ? builtins.builtins.add
+builtins.fromJSON (builtins.toJSON { a = 9223372036854775807; })
+let f = n: if n == 0 then 0 else 1 + f (n - 1); in f 3000
+let f = n: f (n + 1); in f 0
+let l = builtins.genList (x: x) 100000; in builtins.foldl' (a: b: a + b) 0 l
+a
+{ a = b; }
+let a.b = 1; a.c = 2; in a
+{ a = { b = 1; }; a.c = 2; }
+{ a.b = 1; a.b = 2; }
+"\${a} $${b} $a"
+''$${a} ''${b} ''\n x''
+{ "a-b" = 1; "or" = 2; "1a" = 3; _a' = 4; "é" = 5; "in" = 6; }
+builtins.addErrorContext "x" 1
+builtins.unsafeDiscardOutputDependency (derivation { name = "x"; system = "y"; builder = "z"; }).drvPath
+builtins.getContext (builtins.unsafeDiscardOutputDependency (derivation { name = "x"; system = "y"; builder = "z"; }).drvPath)
+builtins.getContext (builtins.addDrvOutputDependencies (builtins.unsafeDiscardOutputDependency (derivation { name = "x"; system = "y"; builder = "z"; }).drvPath))
+builtins.addDrvOutputDependencies "a"
+builtins.split "([[:upper:]]+)" "abCDeF"
+let s = { f = x: x; }; in [ s.f ] == [ s.f ]
+let s = { f = x: x; }; t = s // { a = 1; }; u = s // { a = 1; }; in t == u
+let s = { f = x: x; }; inherit (s) f; g = f; in [ [ f ] ] == [ [ g ] ]
+let s = { f = x: x; }; a = { inherit (s) f; }; b = { inherit (s) f; }; in a == b
+let s = { f = x: x; }; a = { inherit (s) f; }; b = builtins.seq s.f { inherit (s) f; }; in a == b
+let s = { f = x: x; }; g = y: { inherit y; }; in g s.f == g s.f
+let f = x: x; g = y: { inherit y; }; in g f == g f
+let f = x: y: x; h = f 1; in [ h ] == [ h ]
+let f = x: y: x; in { a = f 1; } == { a = f 1; }
+[ map ] == [ map ]
+let m = map (x: x); in builtins.elem m [ m ]
+builtins.tryEval (let f = x: x; in f)
+let a = [ 1 2 ]; in [ a a { } { } [ ] [ ] ]
+let a = { x = 1; }; in { b = a; c = a; d = a // { }; }
+builtins.sort (a: b: a.x < b.x) [ ]
+[ (1 ? a) ("a" ? b.c) ]
+let a = { b = throw "x"; }; in a ? b
+let a = { b = throw "x"; }; in a ? b.c
+({ x ? y, y ? 1 }: x) { }
+({ x ? throw "x" }: 1) { }
+(args@{ x ? 1, ... }: args) { }
+({ x, ... }: x) [ ]
+"a" "b"
+{ a = 1; } 2
+throw 1
+throw { outPath = "p"; }
+builtins.throw
+builtins.trace "x" 1
+builtins.concatStringsSep "" [ ]
+builtins.fromJSON "{\"a\":1}"
+(derivation { name = "x"; system = "y"; builder = "z"; outputs = [ "dev" "out" ]; a = 1; b = true; c = null; d = [ 1 2 ]; e = ./data/text; args = [ "a" 1 ./data ]; }).drvPath
+let a = derivation { name = "a"; system = "y"; builder = "z"; outputs = [ "out" "dev" ]; }; in (derivation { name = "b"; system = "y"; builder = a; x = a.dev; }).drvPath

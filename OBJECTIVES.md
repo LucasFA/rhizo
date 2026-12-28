@@ -540,6 +540,18 @@ Open:
   bisection and reproducibility reports.
 - **M6. Own evaluator (C2, C2f).** Driven by the G1 metric, including
   `fetchTree` and flake locking.
+  - Progress: `rhizo-eval` gives the same `.drv` path as Nix 2.35.4 for every
+    top-level package of nixpkgs (23,434; the 2,645 others are sets or refused
+    by both), in about 1.2 times the CPU time. A test compares a sample of them and about 300 corner cases;
+    an ignored one compares them all.
+    - **It only reads.** Store paths are computed, and nothing is written,
+      fetched or built.
+    - **What Nix lets programs see is copied,** also where it is odd: `[ f ]`
+      equals `[ f ]`, but `[ s.f ]` doesn't equal `[ s.f ]`. `builtins.match`
+      follows the algorithm of libstdc++, which isn't what POSIX says.
+  - Open: a command for it; sets inside nixpkgs, such as `python3Packages`;
+    flakes and `fetchTree`; import from derivation; references of files that
+    `readFile` reads from the store.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer
   needed (S1).
 

@@ -440,6 +440,13 @@ where
         Ok(h)
     }
 
+    /// Takes `drv` as the derivation at `path`, which then need not be loaded.
+    pub fn remember(&mut self, path: &str, drv: &Derivation) -> Result<(), DrvError> {
+        let h = self.hash_modulo(drv, false)?;
+        self.memo.insert(path.to_owned(), h);
+        Ok(())
+    }
+
     /// The hash of `drv` with every input derivation replaced by its own
     /// modulo hash. With `mask_outputs`, the derivation's own output paths
     /// are blanked, which is how they are computed in the first place.

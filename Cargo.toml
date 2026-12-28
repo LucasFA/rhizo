@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rhizo-core", "crates/rhizo-nix", "crates/rhizo-cache", "crates/rhizo-build", "crates/rhizo"]
+members = ["crates/rhizo-core", "crates/rhizo-nix", "crates/rhizo-eval", "crates/rhizo-cache", "crates/rhizo-build", "crates/rhizo"]
 
 [workspace.package]
 version = "0.0.1"
@@ -11,6 +11,7 @@ rust-version = "1.87"
 rhizo-core = { path = "crates/rhizo-core" }
 rhizo-cache = { path = "crates/rhizo-cache" }
 rhizo-nix = { path = "crates/rhizo-nix" }
+rhizo-eval = { path = "crates/rhizo-eval" }
 rhizo-build = { path = "crates/rhizo-build" }
 sha2 = "0.10"
 
@@ -19,3 +20,7 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Nixpkgs is large, also for the tests.
+[profile.dev.package.rhizo-eval]
+opt-level = 1

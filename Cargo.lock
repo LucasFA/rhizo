@@ -315,6 +315,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rhizo-eval"
+version = "0.0.1"
+dependencies = [
+ "rhizo-core",
+ "rhizo-nix",
+]
+
+[[package]]
 name = "rhizo-nix"
 version = "0.0.1"
 
