@@ -205,10 +205,11 @@ fn passwords_as_in_nix() {
                 None => "200 OK".to_owned(),
             };
             let more = "Content-Length: 0\r\nConnection: close\r\n\r\n";
-            write!(stream, "HTTP/1.1 {answer}\r\n{more}").unwrap();
             let is_auth = |line: &&str| line.to_lowercase().starts_with("authorization:");
             let who = request.lines().find(is_auth).and_then(|line| line.split_once(' ')).map(|(_, v)| v);
+            // Before the answer, since whoever asked stops when it has that.
             heard.send(who.map(str::to_owned)).unwrap();
+            write!(stream, "HTTP/1.1 {answer}\r\n{more}").unwrap();
         }
     });
     let mut n = 0;
