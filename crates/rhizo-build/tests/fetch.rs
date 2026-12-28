@@ -3,6 +3,7 @@
 //! `RHIZO_NETWORK=0` skips the ones that download.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -286,4 +287,44 @@ fn downloads() {
     });
     compare(&shown, false);
     compare(&shown, true);
+}
+
+/// Archives of all kinds, with one directory at the top and with more.
+#[test]
+fn archives() {
+    if !have_nix() {
+        return;
+    }
+    let dir = TempDir::new("archives");
+    dir.write("top/a", "a");
+    dir.write("top/deep/run", "#!/bin/sh\n");
+    fs::set_permissions(dir.0.join("top/deep/run"), fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink("deep/run", dir.0.join("top/link")).unwrap();
+    dir.write("more/b", "b");
+    let mut calls = Vec::new();
+    for (name, line) in [
+        ("one.tar", "tar -cf one.tar top"),
+        ("one.tar.gz", "tar -czf one.tar.gz top"),
+        ("one.tar.xz", "tar -cJf one.tar.xz top"),
+        ("one.tar.bz2", "tar -cjf one.tar.bz2 top"),
+        ("one.zip", "zip -qry one.zip top"),
+        ("bare.zip", "cd top; zip -qry ../bare.zip ."),
+        ("two.zip", "zip -qry two.zip top more"),
+        ("old.zip", "zip -qryX old.zip top"),
+    ] {
+        let made = Command::new("sh").current_dir(&dir.0).args(["-c", line]).output().unwrap();
+        if !made.status.success() {
+            eprintln!("skipping: cannot make {name}: {}", String::from_utf8_lossy(&made.stderr));
+            continue;
+        }
+        let url = format!("file://{}", dir.0.join(name).display());
+        calls.push(about(&format!("builtins.fetchTree {{ type = \"tarball\"; url = \"{url}\"; }}")));
+        calls
+            .push(format!("let s = builtins.fetchTarball \"{url}\"; in [ \"${{s}}\" (builtins.readDir s) ]"));
+    }
+    compare(&calls, false);
+    for call in &calls {
+        let found = ours(&format!("builtins.toJSON ({call})"), false).unwrap();
+        assert!(found.contains("/nix/store/"), "{found}");
+    }
 }

@@ -10,7 +10,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rhizo_cache::{Body, CacheError, Client, decompress, tar};
+use rhizo_cache::{Body, CacheError, Client, decompress, tar, zip};
 use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use rhizo_core::{base64, flake_lock, nar};
@@ -189,7 +189,7 @@ fn download(locked: &Attrs, scratch: &Path, tree: &Path) -> Result<Option<u64>, 
     unpack(body, scratch, tree).map(Some).map_err(|e| failed(format!("cannot unpack it: {e}")))
 }
 
-/// Unpacks a tar file with any compression. If all of it is in a single
+/// Unpacks a zip file, or a tar file with any compression. If all of it is in a single
 /// directory, that is the source.
 fn unpack(mut from: Body, scratch: &Path, tree: &Path) -> Result<u64, BuildError> {
     let mut start = Vec::new();
@@ -198,13 +198,20 @@ fn unpack(mut from: Body, scratch: &Path, tree: &Path) -> Result<u64, BuildError
         [0x1f, 0x8b, ..] => "gzip",
         [0x28, 0xb5, 0x2f, 0xfd, ..] => "zstd",
         [0xfd, b'7', b'z', b'X', b'Z', 0] => "xz",
-        [b'B', b'Z', b'h', ..] => return Err(BuildError::Unsupported("bzip2".into())),
-        [b'P', b'K', 3, 4, ..] => return Err(BuildError::Unsupported("zip files".into())),
+        [b'B', b'Z', b'h', ..] => "bzip2",
+        [b'P', b'K', 3, 4, ..] => "zip",
         _ => "none",
     };
     let all = scratch.join("all");
     fs::create_dir(&all)?;
-    let time = tar::unpack(decompress(compression, Box::new(io::Cursor::new(start).chain(from)))?, &all)?;
+    let mut from = io::Cursor::new(start).chain(from);
+    let time = if compression == "zip" {
+        let mut contents = Vec::new();
+        from.read_to_end(&mut contents)?;
+        zip::unpack(&contents, &all)?
+    } else {
+        tar::unpack(decompress(compression, Box::new(from))?, &all)?
+    };
     let mut entries = fs::read_dir(&all)?;
     let single = match (entries.next().transpose()?, entries.next()) {
         (Some(only), None) if only.file_type()?.is_dir() => only.path(),

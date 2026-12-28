@@ -136,6 +136,8 @@ pub struct Gzip<R> {
     /// reader has had.
     out: Vec<u8>,
     given: usize,
+    /// Without what gzip has before and after the deflated data.
+    bare: bool,
     started: bool,
     done: bool,
 }
@@ -161,9 +163,15 @@ impl<R: Read> Gzip<R> {
             last: false,
             out: Vec::with_capacity(4 * WINDOW),
             given: 0,
+            bare: false,
             started: false,
             done: false,
         }
+    }
+
+    /// For the deflate format alone, as in zip files.
+    pub fn only_deflate(from: R) -> Gzip<R> {
+        Gzip { bare: true, block: Block::None(false), ..Gzip::new(from) }
     }
 
     fn header(&mut self) -> io::Result<()> {
@@ -251,7 +259,7 @@ impl<R: Read> Gzip<R> {
         let enough = self.out.len() + WINDOW;
         while self.out.len() < enough {
             match &mut self.block {
-                Block::None(true) if self.done => return Ok(()),
+                Block::None(true) if self.done || self.bare => return Ok(()),
                 Block::None(true) => {
                     if self.started {
                         self.bits.take(self.bits.count % 8)?;

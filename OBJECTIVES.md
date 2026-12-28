@@ -574,8 +574,8 @@ Open:
     - **Flakes** evaluate from their `flake.lock`. The sources it names are
       fetched without Nix (GitHub, GitLab, SourceHut, tarballs, Git) into
       `~/.cache/rhizo/sources`, and must have the locked NAR hash. nixpkgs takes
-      8 seconds from GitHub. Gzip and tar are our own code, about 400 lines
-      (G9).
+      8 seconds from GitHub. Gzip, bzip2, tar and zip are our own code, about
+      800 lines (G9).
     - **`rhizo flake lock`** writes `flake.lock`, byte for byte as Nix 2.35.4
       does: `follows`, overrides, relative inputs, updates of single inputs.
       Inputs only see the global registry, so a lock file doesn't depend on
@@ -624,8 +624,8 @@ Open:
       `pkgsCross.aarch64-multiplatform` (22,866). What Nix refuses there,
       rhizo refuses too. Only the nixpkgs manual differs in the last two.
   - Open:
-    - Git LFS and signatures, Mercurial, zip and bzip2; access tokens for
-      private repositories; `inputs.self.submodules`.
+    - Git LFS and signatures, Mercurial; access tokens for private
+      repositories; `inputs.self.submodules`.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer
   needed (S1).
   - Done: `rhizo run` and `rhizo shell`, which also work without Nix.

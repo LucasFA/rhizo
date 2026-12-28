@@ -76,7 +76,7 @@ pub fn inside(root: &Path, name: &[u8]) -> io::Result<PathBuf> {
 }
 
 /// Makes room for a file, since a later one with the same name wins.
-fn clear(path: &Path) -> io::Result<()> {
+pub(crate) fn clear(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path),
         Ok(_) => fs::remove_file(path),

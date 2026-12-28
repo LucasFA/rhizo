@@ -75,6 +75,7 @@
             clippy
             rustfmt
             rust-analyzer
+            zip # For tests.
           ];
           inherit (self.packages.${pkgs.stdenv.hostPlatform.system}.default) RHIZO_SANDBOX_SHELL;
         };
