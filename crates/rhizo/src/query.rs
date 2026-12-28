@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, ExitCode};
 
 use rhizo_build::query::{self, Sources};
-use rhizo_build::{BuildError, installable};
+use rhizo_build::{BuildError, import, installable};
 use rhizo_core::StorePath;
 use rhizo_core::drv_graph::DrvGraph;
 use rhizo_core::graph::{self, Graph};
@@ -245,7 +245,7 @@ pub fn rebuilds(o: &Opts) -> Result<ExitCode, String> {
     }
     let json = o.has("--json");
     let result = (|| {
-        let instances = installable::instantiate(installables)?;
+        let instances = installable::instantiate(installables, import::by_default())?;
         let roots = instances.targets.iter().map(|t| t.drv_path.to_string());
         let g = DrvGraph::load(roots, |path| instances.derivation(path))?;
         let changed = named(&g, target)?;

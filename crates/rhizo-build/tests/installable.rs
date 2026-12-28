@@ -22,7 +22,7 @@ fn nixpkgs_installables_as_in_nix() {
         "nixpkgs#python3Packages.numpy",
         "nixpkgs#legacyPackages.x86_64-linux.glibc",
     ];
-    let ours = installable::instantiate(&installables).unwrap();
+    let ours = installable::instantiate(&installables, None).unwrap();
     assert!(!ours.evaluated.drvs.is_empty(), "left to nix");
     for (i, target) in installables.iter().zip(&ours.targets) {
         assert_eq!(*target, host::resolve(i).unwrap(), "{i}");
@@ -32,7 +32,7 @@ fn nixpkgs_installables_as_in_nix() {
         assert_eq!(text, std::fs::read_to_string(&drv).unwrap(), "{i}");
     }
 
-    let code = |i: &str| installable::instantiate(&[i]).err().unwrap().code();
+    let code = |i: &str| installable::instantiate(&[i], None).err().unwrap().code();
     assert_eq!(code("nixpkgs#no-such-package"), "eval.no-attribute");
     assert_eq!(code("nixpkgs#lib"), "eval.error");
     assert_eq!(code("nixpkgs#a..b"), "build.usage");

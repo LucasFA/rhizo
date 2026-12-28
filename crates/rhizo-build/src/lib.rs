@@ -8,6 +8,7 @@ pub mod add;
 pub mod attrs_sh;
 mod export_graph;
 pub mod host;
+pub mod import;
 pub mod index;
 pub mod installable;
 pub mod kill;

@@ -566,7 +566,7 @@ Open:
     - **`rhizo build`, `closure`, `why`, `diff` and `rebuilds`** use it. A plan
       lists the sources that the evaluation refers to (`add`), and they go
       straight to the store root, so the host's store doesn't get them. What
-      needs import from derivation is left to `nix`, with a note.
+      cannot be evaluated yet is left to `nix`, with a note.
     - **References that aren't locked** are resolved as Nix does: registries,
       branches, tags, and channels that redirect to a release. An answer counts
       for an hour. `rhizo eval nixpkgs#hello.drvPath` needs no `nix` at all,
@@ -575,6 +575,10 @@ Open:
       SourceHut is untested: its archives answered 502 on 2026-12-28.
     - **`rhizo index` and `check`** use it. The index of nixpkgs has the same
       output paths as the one that `nix` evaluated, for all 170,613 attributes.
+    - **Import from derivation** builds with our own builder, in the store root
+      of the build, or else in one in rhizo's cache. What the host's store has
+      isn't built again. `readFile` keeps the references of what was built.
+      `rhizo index` builds nothing.
     - **Memory** is about 1.2 times what Nix needs for firefox. Unlike Nix we
       collect no garbage: values that refer to each other stay until the end.
     - **Sets inside nixpkgs** agree too: 89,442 attributes of 23 sets, among
@@ -583,8 +587,8 @@ Open:
       and nothing of `pkgsStatic`: an error that Nix cannot catch ends each
       run of 500 names.
   - Open:
-    - Import from derivation, and references of files that `readFile` reads
-      from the store.
+    - Nothing cleans up what was built for evaluations in
+      `~/.cache/rhizo/store`.
     - The rest of `pkgsStatic`, `pkgsMusl` and `pkgsCross`, compared with Nix.
     - Git submodules, LFS, Mercurial, zip and bzip2; access tokens for private
       repositories.

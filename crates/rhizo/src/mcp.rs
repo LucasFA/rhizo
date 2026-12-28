@@ -159,7 +159,8 @@ const TOOLS: &[Tool] = &[
         name: "eval",
         read_only: true,
         help: "Evaluate an attribute of a flake to JSON: a package's version, a list of names, a setting. \
-               A derivation comes with its drvPath. Nothing is built.",
+               A derivation comes with its drvPath. Nothing is built, unless the evaluation itself imports \
+               the result of a build; that goes to rhizo's cache.",
         params: &[
             param(
                 "flake",

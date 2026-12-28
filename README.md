@@ -24,8 +24,8 @@ replace Nix eventually. It is a research prototype for now. See
   --parse` for every file in nixpkgs) and checks types in it. The checker is
   young: most of nixpkgs has no types yet, and what has none isn't checked.
 - **`rhizo-eval`** evaluates Nix, without `nix`. Every top-level package of
-  nixpkgs gets the same derivation as from Nix. It cannot
-  yet build what an evaluation imports.
+  nixpkgs gets the same derivation as from Nix. What an evaluation imports from
+  a derivation, `rhizo-build` builds.
 
 ```console
 $ rhizo drv check --closure $(nix eval --raw nixpkgs#firefox.drvPath)

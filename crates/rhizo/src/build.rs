@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use rhizo_build::add;
 use rhizo_build::realise::{self, Event, Plan, Planner};
 use rhizo_build::sandbox::Sandbox;
-use rhizo_build::{BuildError, host, installable};
+use rhizo_build::{BuildError, host, import, installable};
 use rhizo_core::nixbase32;
 use rhizo_core::store_root::StoreRoot;
 
@@ -36,7 +36,11 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     // Plan.
     let planned = (|| {
         let sandbox = Sandbox::detect(host::settings()?)?;
-        let instances = installable::instantiate(&o.args)?;
+        // A dry run changes nothing in the store root.
+        let import_root = (!o.has("--dry-run")).then(|| root.into());
+        let (import_cache, import_keys) = cache_and_keys(o).map_err(BuildError::Usage)?;
+        let importer = import::builder(import_cache, import_keys, import_root);
+        let instances = installable::instantiate(&o.args, importer)?;
         let targets = &instances.targets;
         let mut planner = Planner::new(&cache, &keys, &store, &sandbox, &instances.evaluated);
         if o.has("--rebuild") {

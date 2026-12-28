@@ -49,9 +49,10 @@ impl Instances {
     }
 }
 
-/// What to build for installables, which are as for [`host::resolve`]. What
-/// rhizo cannot evaluate yet is left to the host's Nix.
-pub fn instantiate(installables: &[&str]) -> Result<Instances, BuildError> {
+/// What to build for installables, which are as for [`host::resolve`]. `build`
+/// builds what the evaluation imports. What rhizo cannot evaluate yet is left
+/// to the host's Nix.
+pub fn instantiate(installables: &[&str], build: Option<rhizo_eval::Build>) -> Result<Instances, BuildError> {
     let mut flakes = Vec::new();
     let mut targets = Vec::new();
     for installable in installables {
@@ -69,7 +70,7 @@ pub fn instantiate(installables: &[&str]) -> Result<Instances, BuildError> {
         flakes.push(source::find(flake, &source::directory()?)?);
         targets.push(Err((flakes.len() - 1, path, outputs, *installable)));
     }
-    let options = Options { pure: true, fetch: fetcher(), ..Options::default() };
+    let options = Options { pure: true, fetch: fetcher(), build, ..Options::default() };
     let system = system();
     let (targets, evaluated) = rhizo_eval::run(options, |eval| {
         let resolve = |target| {

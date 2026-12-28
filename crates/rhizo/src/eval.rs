@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 
 use rhizo_build::index::parse_attr;
-use rhizo_build::{BuildError, installable, source};
+use rhizo_build::{BuildError, import, installable, source};
 use rhizo_eval::{Error, Eval, Options, Value};
 
 use crate::query::fail;
@@ -31,6 +31,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     }
     let system = options.system.clone();
     options.fetch = installable::fetcher();
+    options.build = import::by_default();
 
     let (what, attr) = match (o.value("--file"), o.value("--expr"), &o.args[..]) {
         (Some(file), None, attr @ ([] | [_])) => (Ok(What::File(file.to_owned())), attr.first().copied()),
