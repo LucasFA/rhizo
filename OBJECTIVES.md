@@ -554,7 +554,13 @@ Open:
       `~/.cache/rhizo/sources`, and must have the locked NAR hash. nixpkgs takes
       8 seconds from GitHub. Gzip and tar are our own code, about 400 lines
       (G9).
+    - **`rhizo flake lock`** writes `flake.lock`, byte for byte as Nix 2.35.4
+      does: `follows`, overrides, relative inputs, updates of single inputs.
+      Inputs only see the global registry, so a lock file doesn't depend on
+      who makes it.
     - **A stale lock is an error.** Nix would lock changed inputs silently.
+      Only for a flake that isn't on this computer, where nobody can fix the
+      file, rhizo locks in memory, and says so.
     - **`rhizo eval`** prints values. For flakes in directories and Git trees,
       also with uncommitted changes, they are what `nix eval` gives.
     - **`rhizo build`, `closure`, `why`, `diff` and `rebuilds`** use it. A plan
@@ -573,7 +579,6 @@ Open:
       and nothing of `pkgsStatic`: an error that Nix cannot catch ends each
       run of 500 names.
   - Open:
-    - Writing `flake.lock`: a missing or stale one is an error.
     - `rhizo index` and `check` still evaluate with `nix`.
     - Import from derivation, and references of files that `readFile` reads
       from the store.

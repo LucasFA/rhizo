@@ -9,6 +9,7 @@ mod code;
 mod convert;
 mod eval;
 mod flake;
+mod lock;
 mod print;
 mod regex;
 mod store;
@@ -22,6 +23,7 @@ use std::rc::Rc;
 use value::{Env, Frame, FxMap};
 
 pub use flake::{Fetch, Source};
+pub use lock::{Change, Relocked, Resolve, Resolved, Update, input_path};
 pub use value::{Attr, Attrs, Closure, Ctx, CtxElem, Str, Sym, Value};
 
 pub type R<T = Value> = Result<T, Box<Error>>;

@@ -2,15 +2,19 @@
 //! files, evaluated by rhizo itself.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use rhizo_core::evaluated::Evaluated;
+use rhizo_core::flake_lock::{self, LockFile};
+use rhizo_core::flake_ref::Attrs;
 use rhizo_core::store::read_drv;
 use rhizo_core::{Derivation, DrvError, StorePath};
-use rhizo_eval::{Error, Eval, Options, Source, Value};
+use rhizo_eval::{Change, Error, Eval, Options, Relocked, Resolved, Source, Update, Value};
 
 use crate::host::{self, Target};
 use crate::index::parse_attr;
+use crate::resolve::{self, Registries};
 use crate::{BuildError, source};
 
 const STORE_DIR: &str = "/nix/store/";
@@ -113,20 +117,98 @@ fn default_outputs(eval: &Eval, v: &Value) -> Result<BTreeSet<String>, Box<Error
     Ok(outputs)
 }
 
+fn source_of(flake: &source::Flake) -> Source {
+    Source { store_path: flake.store_path.clone(), path: flake.path.clone(), locked: flake.locked.clone() }
+}
+
+fn lock_text(flake: &source::Flake) -> Result<Option<String>, Box<Error>> {
+    let file = flake.path.join(&flake.dir).join("flake.lock");
+    match std::fs::read_to_string(&file) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::new(format!("{}: {e}", file.display()))),
+    }
+}
+
 /// The outputs, inputs and so on of a flake.
 pub fn flake_value(eval: &Eval, flake: &source::Flake) -> Result<Value, Box<Error>> {
-    let source = Source {
-        store_path: flake.store_path.clone(),
-        path: flake.path.clone(),
-        locked: flake.locked.clone(),
+    let text = lock_text(flake)?;
+    match eval.flake(&source_of(flake), &flake.dir, text.as_deref()) {
+        // Nobody here can lock it for good.
+        Err(e) if e.code == "eval.flake-lock" && flake.here.is_none() => {
+            eprintln!(
+                "rhizo: using inputs as they are now, because {}",
+                e.message.replace("; `rhizo flake lock` updates it", "")
+            );
+            let lock = relock(eval, flake, &Update::default())?.lock.show();
+            eval.flake(&source_of(flake), &flake.dir, Some(&lock))
+        }
+        result => result,
+    }
+}
+
+/// The lock file that a flake should have.
+pub fn relock(eval: &Eval, flake: &source::Flake, update: &Update) -> Result<Relocked, Box<Error>> {
+    let bad_lock = |e: flake_lock::LockError| Error::with_code("eval.flake-lock", e.to_string());
+    let old = lock_text(flake)?.map(|text| LockFile::parse(&text)).transpose().map_err(bad_lock)?;
+    let resolve = |attrs: &Attrs| {
+        let found = source::directory().and_then(|dir| resolve::lock(attrs, Registries::Global, &dir));
+        let found = found.map_err(|e| e.to_string())?;
+        Ok(Resolved { locked: found.locked, path: found.path, dir: found.dir })
     };
-    let lock = flake.path.join(&flake.dir).join("flake.lock");
-    let lock = match std::fs::read_to_string(&lock) {
+    eval.lock(&source_of(flake), &flake.dir, old.as_ref(), update, Some(&resolve))
+}
+
+/// Brings the `flake.lock` of a flake on this computer up to date, or with
+/// `dry_run` only says what would change.
+pub fn write_lock(reference: &str, update: &Update, dry_run: bool) -> Result<Locking, BuildError> {
+    let flake = source::find(reference, &source::directory()?)?;
+    let Some(here) = &flake.here else {
+        return Err(BuildError::Usage(format!("{reference} is not on this computer")));
+    };
+    let options = Options { pure: true, fetch: fetcher(), ..Options::default() };
+    let relocked = rhizo_eval::run(options, |eval| {
+        relock(eval, &flake, update).map_err(|e| BuildError::Eval { code: e.code, message: eval.explain(&e) })
+    })?;
+    // What only this computer has now, nobody else can get.
+    for (name, node) in &relocked.lock.nodes {
+        let is_dirty = |locked: &Attrs| {
+            locked.contains_key("dirtyRev")
+                || !(locked.contains_key("rev") || locked["type"].as_str() != Some("git"))
+        };
+        if node.locked.as_ref().is_some_and(is_dirty) {
+            let message = format!("the input '{name}' has changes that are not committed");
+            return Err(BuildError::Eval { code: "eval.flake-lock", message });
+        }
+    }
+    let file = here.join("flake.lock");
+    let text = relocked.lock.show();
+    let before = match std::fs::read_to_string(&file) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(Error::new(format!("{}: {e}", lock.display()))),
+        Err(e) => return Err(e.into()),
     };
-    eval.flake(&source, &flake.dir, lock.as_deref())
+    // A flake without inputs needs none.
+    let is_needed = before.is_some() || relocked.lock.nodes.len() > 1 || !relocked.changes.is_empty();
+    let changed = is_needed && before.as_deref() != Some(&*text);
+    if changed && !dry_run {
+        let new = here.join(format!(".flake.lock-{}", std::process::id()));
+        std::fs::write(&new, text)?;
+        std::fs::rename(&new, &file)?;
+        // Nix, and `source::find`, only see files that Git knows of.
+        if before.is_none() && here.ancestors().any(|dir| dir.join(".git").exists()) {
+            source::git(&["add", "--intent-to-add", "--force", "--", "flake.lock"], here)?;
+        }
+    }
+    Ok(Locking { file, changed, changes: relocked.changes, warnings: relocked.warnings })
+}
+
+/// What [`write_lock`] did.
+pub struct Locking {
+    pub file: PathBuf,
+    pub changed: bool,
+    pub changes: Vec<Change>,
+    pub warnings: Vec<String>,
 }
 
 pub fn missing(attr: &str) -> Box<Error> {

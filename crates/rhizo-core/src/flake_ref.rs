@@ -119,6 +119,24 @@ pub fn to_url(attrs: &Attrs) -> Option<String> {
     Some(base + &show_query(&query))
 }
 
+/// The same reference without a `dir` in its address: old lock files have it
+/// both there and as an attribute.
+pub fn canonical(attrs: &Attrs) -> Attrs {
+    let mut attrs = attrs.clone();
+    let dir = attrs.get("dir").and_then(Json::as_str).filter(|dir| !dir.is_empty());
+    if let (Some(dir), Some((url, query))) =
+        (dir, attrs.get("url").and_then(Json::as_str).and_then(|url| url.split_once('?')))
+    {
+        let mut query = parse_query(query);
+        if query.get("dir").is_some_and(|d| d == dir) {
+            query.remove("dir");
+            let url = format!("{url}{}", show_query(&query));
+            attrs.insert("url".into(), Json::String(url));
+        }
+    }
+    attrs
+}
+
 type Query = BTreeMap<String, String>;
 
 fn parse_query(query: &str) -> Query {

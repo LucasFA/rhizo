@@ -128,6 +128,42 @@ impl LockFile {
         Ok(lock)
     }
 
+    /// The text of the file, as Nix writes it.
+    pub fn show(&self) -> String {
+        let text = |s: &String| Json::String(s.clone());
+        let list = |path: &Vec<String>| Json::Array(path.iter().map(text).collect());
+        let node = |node: &LockNode| {
+            let mut out = BTreeMap::new();
+            if !node.inputs.is_empty() {
+                let edge = |input: &InputRef| match input {
+                    InputRef::Node(name) => text(name),
+                    InputRef::Follows(path) => list(path),
+                };
+                let inputs = node.inputs.iter().map(|(name, input)| (name.clone(), edge(input)));
+                out.insert("inputs".to_owned(), Json::Object(inputs.collect()));
+            }
+            for (key, attrs) in [("locked", &node.locked), ("original", &node.original)] {
+                if let Some(attrs) = attrs {
+                    out.insert(key.to_owned(), Json::Object(attrs.clone()));
+                }
+            }
+            if !node.flake {
+                out.insert("flake".to_owned(), Json::Bool(false));
+            }
+            if let Some(path) = &node.parent {
+                out.insert("parent".to_owned(), list(path));
+            }
+            Json::Object(out)
+        };
+        let nodes = self.nodes.iter().map(|(name, n)| (name.clone(), node(n))).collect();
+        let file = BTreeMap::from([
+            ("nodes".to_owned(), Json::Object(nodes)),
+            ("root".to_owned(), text(&self.root)),
+            ("version".to_owned(), Json::Number(self.version.to_string())),
+        ]);
+        Json::Object(file).pretty() + "\n"
+    }
+
     /// The node an input path resolves to, following `follows`; `None` if
     /// the path leads nowhere.
     pub fn resolve(&self, path: &[String]) -> Result<Option<&str>, LockError> {

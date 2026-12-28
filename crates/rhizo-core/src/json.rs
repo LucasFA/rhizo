@@ -223,6 +223,43 @@ impl Json {
         out
     }
 
+    /// With line breaks, and two spaces for every level, as Nix writes files.
+    pub fn pretty(&self) -> String {
+        let mut out = String::new();
+        self.pretty_into(&mut out, 1);
+        out
+    }
+
+    fn pretty_into(&self, out: &mut String, level: usize) {
+        let next = |out: &mut String, i: usize, level: usize| {
+            out.push_str(if i > 0 { ",\n" } else { "\n" });
+            out.push_str(&"  ".repeat(level));
+        };
+        match self {
+            Json::Array(v) if !v.is_empty() => {
+                out.push('[');
+                for (i, x) in v.iter().enumerate() {
+                    next(out, i, level);
+                    x.pretty_into(out, level + 1);
+                }
+                next(out, 0, level - 1);
+                out.push(']');
+            }
+            Json::Object(m) if !m.is_empty() => {
+                out.push('{');
+                for (i, (k, v)) in m.iter().enumerate() {
+                    next(out, i, level);
+                    write_string(out, k);
+                    out.push_str(": ");
+                    v.pretty_into(out, level + 1);
+                }
+                next(out, 0, level - 1);
+                out.push('}');
+            }
+            _ => self.dump_into(out),
+        }
+    }
+
     fn dump_into(&self, out: &mut String) {
         match self {
             Json::Null => out.push_str("null"),

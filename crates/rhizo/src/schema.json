@@ -52,6 +52,9 @@
     "check": {"oneOf": [{"$ref": "#/$defs/diagnostic"}, {"$ref": "#/$defs/checkSummary"}, {"$ref": "#/$defs/error"}]},
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
+    },
+    "flake lock": {
+      "oneOf": [{"$ref": "#/$defs/lockChange"}, {"$ref": "#/$defs/lockSummary"}, {"$ref": "#/$defs/error"}]
     }
   },
   "$defs": {
@@ -455,6 +458,24 @@
         }
       },
       "required": ["summary"], "additionalProperties": false
+    },
+    "lockChange": {
+      "description": "A flake reference, or `follows '...'`. `before` is null for a new input, `after` for one that is gone.",
+      "type": "object",
+      "properties": {
+        "input": {"description": "The path of input names, joined by `/`.", "type": "string"},
+        "before": {"type": ["string", "null"]}, "after": {"type": ["string", "null"]}
+      },
+      "required": ["input", "before", "after"], "additionalProperties": false
+    },
+    "lockSummary": {
+      "type": "object",
+      "properties": {
+        "lockFile": {"type": "string"},
+        "changed": {"description": "The file was not up to date.", "type": "boolean"},
+        "written": {"type": "boolean"}
+      },
+      "required": ["lockFile", "changed", "written"], "additionalProperties": false
     },
     "flakeInput": {
       "type": "object",

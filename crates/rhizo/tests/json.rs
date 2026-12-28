@@ -197,6 +197,16 @@ fn every_kind_of_line_matches_the_schema() {
     let flake = format!("path:{}", c.dir.join("flake").display());
     let (app, before) = (&*format!("{flake}#app"), &*format!("{flake}#before"));
 
+    c.write("leaf/flake.nix", "{ outputs = _: { }; }");
+    let leaf = c.dir.join("leaf").display().to_string();
+    c.write("locks/flake.nix", &format!("{{ inputs.leaf.url = \"path:{leaf}\"; outputs = _: {{ }}; }}"));
+    let locks = format!("path:{}", c.dir.join("locks").display());
+    c.check("flake lock", &["--check", &locks], 1);
+    let lines = c.check("flake lock", &[&locks], 0);
+    assert_eq!(lines[0].get("input").and_then(Json::as_str), Some("leaf"));
+    c.check("flake lock", &["--check", &locks], 0);
+    assert_eq!(code(&c.check("flake lock", &["--update=nope", &locks], 1)), "eval.flake-lock");
+
     let drv = run(&["nix", "eval", "--raw", &format!("{app}.drvPath")]);
     c.check("drv check", &["--closure", &drv], 0);
     c.check("drv check", &["/nonexistent.drv"], 1);

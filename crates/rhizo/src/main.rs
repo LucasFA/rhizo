@@ -109,14 +109,19 @@ commands:
                                       evaluate Nix with rhizo's own evaluator and print
                                       the value. Nothing is built or written to a store.
                                       <attr> of a flake is looked for in its packages
-                                      first, as `nix eval` does. References to flakes that
-                                      are not on this computer are resolved by nix; what
-                                      flake.lock has is fetched without it
+                                      first, as `nix eval` does
   flake inputs [--json] [<dir>|<flake.lock>]
                                       list a flake's locked inputs from its flake.lock
                                       (default ./flake.lock): what each resolves to,
                                       `follows` included, and sources locked at more
                                       than one version; nothing is fetched
+  flake lock [--json] [--check] [--update=INPUT]... [--update-all] [<flake>]
+                                      bring the flake.lock of a flake on this computer up
+                                      to date (default: the one here), as `nix flake lock`
+                                      does. --update also locks an input again that did
+                                      not change in flake.nix (`a/b` is the input b of a).
+                                      --check changes nothing, and exits with 1 if the
+                                      file is not up to date
   schema                              print the JSON Schema of what every command prints
                                       with --json
   mcp [--read-only] [--store-root=DIR] [--cache=URL] [--trusted-key=NAME:KEY]...
@@ -273,6 +278,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             eval::run(&Opts::parse(rest, &["--json", "--impure", "--system=", "--file=", "--expr="])?)
         }
         ["flake", "inputs", rest @ ..] => flake::inputs(&Opts::parse(rest, &["--json"])?),
+        ["flake", "lock", rest @ ..] => {
+            flake::lock(&Opts::parse(rest, &["--json", "--check", "--update=", "--update-all"])?)
+        }
         ["index", rest @ ..] => {
             index::build(&Opts::parse(rest, &["--json", "--refresh", "--system=", "--jobs="])?)
         }

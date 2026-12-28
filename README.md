@@ -25,7 +25,7 @@ replace Nix eventually. It is a research prototype for now. See
   young: most of nixpkgs has no types yet, and what has none isn't checked.
 - **`rhizo-eval`** evaluates Nix, without `nix`. Every top-level package of
   nixpkgs gets the same derivation as from Nix. It cannot
-  yet build what an evaluation imports, or write a `flake.lock`.
+  yet build what an evaluation imports.
 
 ```console
 $ rhizo drv check --closure $(nix eval --raw nixpkgs#firefox.drvPath)
@@ -164,9 +164,14 @@ $ rhizo eval --expr='{ a = 1 + 1; b = throw "lazy"; }'
 { a = 2; b = «error: lazy»; }
 ```
 
-If `flake.nix` has changed since the inputs were locked, that is an error.
-References such as `nixpkgs`, which depend on when you ask, are still resolved
-by the host's `nix`.
+If `flake.nix` has changed since the inputs were locked, that is an error, and
+`rhizo flake lock` fixes it. It writes the same file as `nix flake lock`:
+
+```console
+$ rhizo flake lock --update=nixpkgs
+update  nixpkgs: … -> https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1152040.dc6ea0273c33/nixexprs.tar.zst?…
+wrote /home/me/project/flake.lock
+```
 
 `rhizo flake inputs` reads a `flake.lock` (no evaluation, no fetching),
 resolves `follows`, and flags sources locked at more than one version:
@@ -185,7 +190,7 @@ prints the JSON Schema of those lines, and errors carry a stable `code`.
 `rhizo mcp` serves the same commands as tools for agents, over the Model
 Context Protocol. For Claude Code: `claude mcp add rhizo -- rhizo mcp --read-only`.
 Without `--read-only` it can also build and install, into the
-`--store-root=DIR` that you give it.
+`--store-root=DIR` that you give it, and update lock files.
 
 `scripts/audit` checks rhizo's dependencies for known vulnerabilities, licences
 and sources, checks the CI workflows, and writes an SBOM. CI also runs it every

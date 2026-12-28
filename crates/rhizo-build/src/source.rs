@@ -17,7 +17,8 @@ use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use rhizo_core::{base64, flake_lock, nar};
 
-use crate::{BuildError, resolve};
+use crate::BuildError;
+use crate::resolve::{self, Registries};
 
 /// Where sources are kept: `~/.cache/rhizo/sources`.
 pub fn directory() -> Result<PathBuf, BuildError> {
@@ -344,6 +345,9 @@ pub struct Flake {
     /// that names no revision.
     pub locked: Attrs,
     pub dir: String,
+    /// The directory that has its `flake.nix`, if it is on this computer and
+    /// can be changed there.
+    pub here: Option<PathBuf>,
     /// Keeps a copy of uncommitted files as long as it is needed.
     _copy: Option<Scratch>,
 }
@@ -378,39 +382,80 @@ pub fn find(flake_ref: &str, sources: &Path) -> Result<Flake, BuildError> {
             let url = text("url").unwrap_or_default();
             from_repository(Path::new(url.trim_start_matches("file://")), dir, sources)
         }
-        _ => match resolve::lock(&attrs, sources) {
+        _ => match resolve::lock(&attrs, Registries::All, sources) {
             Ok(found) => {
                 let store_path = flake_lock::store_path(&found.locked).expect("it is locked").to_string();
                 let dir = found.dir.unwrap_or_else(|| dir.to_owned());
                 if !found.path.join(&dir).join("flake.nix").exists() {
                     return Err(BuildError::Usage(format!("{flake_ref} has no flake.nix")));
                 }
-                Ok(Flake { path: found.path, store_path, locked: found.locked, dir, _copy: None })
+                Ok(Flake { path: found.path, store_path, locked: found.locked, dir, here: None, _copy: None })
             }
             Err(BuildError::Unsupported(what)) => {
                 eprintln!("rhizo: leaving {flake_ref} to nix: {what}");
                 let (path, locked) = crate::host::flake_source(flake_ref)?;
                 let dir = locked.get("dir").and_then(Json::as_str).unwrap_or(dir).to_owned();
-                Ok(Flake { store_path: path.clone(), path: path.into(), locked, dir, _copy: None })
+                Ok(Flake {
+                    store_path: path.clone(),
+                    path: path.into(),
+                    locked,
+                    dir,
+                    here: None,
+                    _copy: None,
+                })
             }
             Err(e) => Err(e),
         },
     }
 }
 
-fn finish(path: PathBuf, mut locked: Attrs, dir: &str, copy: Option<Scratch>) -> Result<Flake, BuildError> {
-    let hash = base64::encode(&nar::hash_path(&path)?.0);
-    locked.insert("narHash".into(), Json::String(format!("sha256-{hash}")));
+/// Whether a Git reference means the files that are checked out.
+pub(crate) fn is_checkout(attrs: &Attrs) -> bool {
+    let url = attrs.get("url").and_then(Json::as_str).unwrap_or_default();
+    let path = url.strip_prefix("file://").map(Path::new);
+    path.is_some_and(|path| path.join(".git").exists())
+        && !attrs.contains_key("ref")
+        && !attrs.contains_key("rev")
+}
+
+/// Locks a directory, or the files that are checked out.
+pub(crate) fn local(attrs: &Attrs, dir: &Path) -> Result<(Attrs, PathBuf), BuildError> {
+    let text = |key: &str| attrs.get(key).and_then(Json::as_str).unwrap_or_default();
+    if text("type") == "path" {
+        return directory_as_is(Path::new(text("path")));
+    }
+    let repo = Path::new(text("url").trim_start_matches("file://"));
+    let (mut locked, scratch) = checked_out(repo, dir)?;
+    // What it says about how to get it.
+    for (key, value) in attrs {
+        locked.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    add(locked, None, &scratch.0.join("source"), dir)
+}
+
+fn finish(
+    path: PathBuf,
+    locked: Attrs,
+    dir: &str,
+    here: PathBuf,
+    copy: Option<Scratch>,
+) -> Result<Flake, BuildError> {
     let store_path = flake_lock::store_path(&locked).expect("it has a NAR hash").to_string();
     if !path.join(dir).join("flake.nix").exists() {
         let why = if copy.is_some() { "; Git doesn't have it yet, so `git add` it" } else { "" };
         return Err(BuildError::Usage(format!("no flake.nix in {store_path}/{dir}{why}")));
     }
-    Ok(Flake { path, store_path, locked, dir: dir.to_owned(), _copy: copy })
+    Ok(Flake { path, store_path, locked, dir: dir.to_owned(), here: Some(here), _copy: copy })
 }
 
 /// A directory with all that is in it, which isn't copied.
 fn from_directory(path: &Path, dir: &str) -> Result<Flake, BuildError> {
+    let (locked, path) = directory_as_is(path)?;
+    let here = path.join(dir);
+    finish(path, locked, dir, here, None)
+}
+
+fn directory_as_is(path: &Path) -> Result<(Attrs, PathBuf), BuildError> {
     fn newest(path: &Path) -> io::Result<i64> {
         let meta = fs::symlink_metadata(path)?;
         let mut time = std::os::unix::fs::MetadataExt::mtime(&meta);
@@ -426,13 +471,22 @@ fn from_directory(path: &Path, dir: &str) -> Result<Flake, BuildError> {
         ("type".to_owned(), Json::String("path".into())),
         ("path".to_owned(), Json::String(path.to_string_lossy().into_owned())),
         ("lastModified".to_owned(), Json::Number(newest(&path)?.max(0).to_string())),
+        ("narHash".to_owned(), Json::String(format!("sha256-{}", base64::encode(&nar::hash_path(&path)?.0)))),
     ]);
-    finish(path, locked, dir, None)
+    Ok((locked, path))
 }
 
 /// The files that Git knows of: those of the last commit, or if any of them
 /// was changed since, as they are now.
 fn from_repository(repo: &Path, dir: &str, sources: &Path) -> Result<Flake, BuildError> {
+    let (mut locked, scratch) = checked_out(repo, sources)?;
+    let hash = base64::encode(&nar::hash_path(&scratch.0.join("source"))?.0);
+    locked.insert("narHash".into(), Json::String(format!("sha256-{hash}")));
+    finish(scratch.0.join("source"), locked, dir, repo.join(dir), Some(scratch))
+}
+
+/// Copies those files to `source` in the directory that it gives.
+fn checked_out(repo: &Path, sources: &Path) -> Result<(Attrs, Scratch), BuildError> {
     let ask = |args: &[&str]| git(args, repo).map(|out| String::from_utf8_lossy(&out).trim().to_owned());
     let mut locked = Attrs::from([
         ("type".to_owned(), Json::String("git".into())),
@@ -451,6 +505,10 @@ fn from_repository(repo: &Path, dir: &str, sources: &Path) -> Result<Flake, Buil
                 locked.insert("revCount".into(), Json::Number(count));
             }
             write_tree(repo, &rev, &tree)?;
+            let branch = ask(&["symbolic-ref", "--quiet", "HEAD"]);
+            if let Ok(branch) = branch {
+                locked.insert("ref".into(), Json::String(branch));
+            }
             locked.insert("rev".into(), Json::String(rev));
         }
         head => {
@@ -461,7 +519,7 @@ fn from_repository(repo: &Path, dir: &str, sources: &Path) -> Result<Flake, Buil
             copy_known(repo, &tree)?;
         }
     }
-    finish(tree, locked, dir, Some(scratch))
+    Ok((locked, scratch))
 }
 
 /// Copies the files that are in Git's index, as they are now.

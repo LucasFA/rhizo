@@ -177,6 +177,24 @@ const TOOLS: &[Tool] = &[
         params: &[param("flake", Arg, true, "The flake's directory, or its flake.lock")],
     },
     Tool {
+        name: "flake_lock",
+        read_only: false,
+        help: "Bring the flake.lock of a flake on this computer up to date with its flake.nix, and list what \
+               changed. Inputs that were locked before stay as they are, unless you update them. Use \
+               check first to see what would change.",
+        params: &[
+            param("flake", Arg, true, "The flake's directory"),
+            param("check", Flag, false, "Only return the changes, writing nothing"),
+            param(
+                "update",
+                Text,
+                false,
+                "An input to lock again, such as `nixpkgs`, or `a/b` for one of a's",
+            ),
+            param("update-all", Flag, false, "Lock all inputs again"),
+        ],
+    },
+    Tool {
         name: "build",
         read_only: false,
         help: "Build packages into a store root: substitute what the cache has, and build the rest in a \

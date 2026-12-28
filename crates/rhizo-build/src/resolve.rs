@@ -39,17 +39,31 @@ fn set(attrs: &mut Attrs, key: &str, value: impl Into<String>) {
     attrs.insert(key.to_owned(), Json::String(value.into()));
 }
 
+/// Which registries count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Registries {
+    All,
+    /// Not those of the user and the system. A lock file must not depend on
+    /// who makes it.
+    Global,
+}
+
 /// Finds out what `attrs` means, and gets it into `dir` (see
 /// [`source::directory`]).
-pub fn lock(attrs: &Attrs, dir: &Path) -> Result<Locked, BuildError> {
+pub fn lock(attrs: &Attrs, which: Registries, dir: &Path) -> Result<Locked, BuildError> {
     let mut direct = attrs.clone();
     direct.remove("dir");
     let mut place = None;
     if text(attrs, "type") == Some("indirect") {
-        (direct, place) = look_up(direct, &registries(dir)?)?;
+        (direct, place) = look_up(direct, &registries(which, dir)?)?;
     }
     let wanted = direct.remove("narHash");
-    let (locked, path) = cached(&direct, dir)?;
+    let is_here = match text(&direct, "type") {
+        Some("path") => true,
+        Some("git") => source::is_checkout(&direct),
+        _ => false,
+    };
+    let (locked, path) = if is_here { source::local(&direct, dir)? } else { cached(&direct, dir)? };
     if let Some(wanted) = wanted.as_ref().and_then(Json::as_str)
         && text(&locked, "narHash") != Some(wanted)
     {
@@ -217,7 +231,7 @@ fn parse_registry(text: &str) -> Option<Vec<Entry>> {
 }
 
 /// The entries of the user, the system and the network, in that order.
-fn registries(dir: &Path) -> Result<Vec<Entry>, BuildError> {
+fn registries(which: Registries, dir: &Path) -> Result<Vec<Entry>, BuildError> {
     let mut entries = Vec::new();
     let mut read = |file: &Path| {
         if let Ok(text) = fs::read_to_string(file) {
@@ -228,8 +242,10 @@ fn registries(dir: &Path) -> Result<Vec<Entry>, BuildError> {
         }
     };
     let (system, user) = config_dirs();
-    user.iter().for_each(|dir| read(&dir.join("registry.json")));
-    read(&system.join("registry.json"));
+    if which == Registries::All {
+        user.iter().for_each(|dir| read(&dir.join("registry.json")));
+        read(&system.join("registry.json"));
+    }
     let global = setting("flake-registry").unwrap_or_else(|| REGISTRY.to_owned());
     if global.starts_with('/') {
         read(Path::new(&global));

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rhizo_build::resolve;
+use rhizo_build::resolve::{self, Registries};
 use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::{self, Json};
 use rhizo_core::nar;
@@ -53,7 +53,7 @@ fn compare(references: &[String], dir: &Path) {
             s.spawn(move || {
                 let attrs = flake_ref::parse(reference, true).unwrap();
                 let dir = dir.join(i.to_string());
-                match (from_nix(reference), resolve::lock(&attrs, &dir)) {
+                match (from_nix(reference), resolve::lock(&attrs, Registries::All, &dir)) {
                     (Some(nix), Ok(ours)) => {
                         let (nix, locked) =
                             (Json::Object(nix).dump(), Json::Object(ours.locked.clone()).dump());
@@ -61,7 +61,11 @@ fn compare(references: &[String], dir: &Path) {
                         let hash = rhizo_core::base64::encode(&nar::hash_path(&ours.path).unwrap().0);
                         assert_eq!(ours.locked["narHash"].as_str(), Some(&*format!("sha256-{hash}")));
                         // The second time from its cache.
-                        assert_eq!(resolve::lock(&attrs, &dir).unwrap(), ours, "{reference}");
+                        assert_eq!(
+                            resolve::lock(&attrs, Registries::All, &dir).unwrap(),
+                            ours,
+                            "{reference}"
+                        );
                     }
                     (None, Err(_)) if reference.contains("no-such") => {}
                     (nix, ours) => panic!("{reference}: nix has {nix:?}, we have {ours:?}"),
@@ -119,10 +123,13 @@ fn local_repositories_as_in_nix() {
         "ref=HEAD".into(),
         format!("ref=trunk&rev={first}"),
         format!("rev={first}"),
+        String::new(),
     ] {
         references.push(format!("git+file://{}?{query}", repo.display()));
         references.push(format!("git+file://{}?{query}", bare.display()));
     }
+    references.push(format!("path:{}", bare.join("hooks").display()));
+    fs::write(bare.join("hooks/flake.nix"), "{ outputs = _: { }; }").unwrap();
     compare(&references, &dir.0.join("sources"));
 }
 
@@ -145,7 +152,8 @@ fn downloads_as_in_nix() {
     ];
     compare(&references.map(str::to_owned), &dir.0);
 
-    let lock = |r: &str| resolve::lock(&flake_ref::parse(r, true).unwrap(), &dir.0).unwrap().locked;
+    let lock =
+        |r: &str| resolve::lock(&flake_ref::parse(r, true).unwrap(), Registries::All, &dir.0).unwrap().locked;
     let (github, git) =
         (lock("github:numtide/flake-utils"), lock("git+https://github.com/numtide/flake-utils"));
     assert_eq!((&github["rev"], &github["narHash"]), (&git["rev"], &git["narHash"]));

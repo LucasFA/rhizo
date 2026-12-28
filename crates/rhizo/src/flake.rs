@@ -1,14 +1,18 @@
 //! `rhizo flake inputs`: the locked inputs of a flake, read from its
-//! `flake.lock` without evaluating or fetching anything.
+//! `flake.lock` without evaluating or fetching anything. And `rhizo flake
+//! lock`, which writes that file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use rhizo_build::installable;
 use rhizo_core::flake_lock::{self, LockFile};
 use rhizo_core::flake_ref;
 use rhizo_core::json::Json;
+use rhizo_eval::{Change, Update, input_path};
 
+use crate::query::fail;
 use crate::{Opts, json_str};
 
 /// What makes two locked inputs "the same source at different versions":
@@ -143,4 +147,56 @@ pub fn inputs(o: &Opts) -> Result<ExitCode, String> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+pub fn lock(o: &Opts) -> Result<ExitCode, String> {
+    let json = o.has("--json");
+    let reference = match o.args[..] {
+        [] => ".",
+        [flake] => flake,
+        _ => return Err("flake lock: expected at most one flake; `--update=INPUT` names an input".into()),
+    };
+    let update = Update {
+        all: o.has("--update-all"),
+        inputs: o.values("--update").into_iter().map(input_path).collect(),
+    };
+    let check = o.has("--check");
+    let locking = match installable::write_lock(reference, &update, check) {
+        Ok(locking) => locking,
+        Err(e) => return fail(e, json),
+    };
+    for warning in &locking.warnings {
+        eprintln!("rhizo: warning: {warning}");
+    }
+    let file = locking.file.display().to_string();
+    for change in &locking.changes {
+        let Change { input, before, after } = change;
+        if json {
+            let text = |s: &Option<String>| s.as_deref().map_or("null".into(), json_str);
+            let (before, after) = (text(before), text(after));
+            outln!(r#"{{"input":{},"before":{before},"after":{after}}}"#, json_str(input));
+            continue;
+        }
+        match (before, after) {
+            (None, Some(is)) => outln!("add     {input}: {is}"),
+            (Some(was), None) => outln!("remove  {input}: {was}"),
+            (Some(was), Some(is)) => outln!("update  {input}: {was} -> {is}"),
+            (None, None) => {}
+        }
+    }
+    if json {
+        outln!(
+            r#"{{"lockFile":{},"changed":{},"written":{}}}"#,
+            json_str(&file),
+            locking.changed,
+            locking.changed && !check
+        );
+    } else if !locking.changed {
+        outln!("{file} is up to date");
+    } else if check {
+        outln!("{file} is not up to date");
+    } else {
+        outln!("wrote {file}");
+    }
+    Ok(ExitCode::from(u8::from(check && locking.changed)))
 }
