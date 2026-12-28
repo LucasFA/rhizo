@@ -48,6 +48,7 @@
         {"$ref": "#/$defs/lookupPath"}, {"$ref": "#/$defs/error"}
       ]
     },
+    "eval": {"oneOf": [{"$ref": "#/$defs/value"}, {"$ref": "#/$defs/error"}]},
     "check": {"oneOf": [{"$ref": "#/$defs/diagnostic"}, {"$ref": "#/$defs/checkSummary"}, {"$ref": "#/$defs/error"}]},
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
@@ -68,6 +69,15 @@
       "type": "object",
       "properties": {"error": {"$ref": "#/$defs/errorInfo"}},
       "required": ["error"], "additionalProperties": false
+    },
+    "value": {
+      "description": "As `builtins.toJSON` gives it: a derivation is the path of its output.",
+      "type": "object",
+      "properties": {
+        "value": {},
+        "drvPath": {"description": "If the value is a derivation.", "$ref": "#/$defs/storePath"}
+      },
+      "required": ["value"], "additionalProperties": false
     },
     "narHash": {
       "type": "object",

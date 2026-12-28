@@ -209,6 +209,9 @@ fn every_kind_of_line_matches_the_schema() {
     c.check("build", &[&root, nowhere, app, before], 0);
     assert_eq!(code(&c.check("build", &[&root, nowhere, &format!("{flake}#fails")], 1)), "build.failed");
     c.check("closure", &[&root, "--offline", app], 0);
+    let value = c.check("eval", &[app], 0);
+    assert_eq!(value[0].get("drvPath").and_then(Json::as_str), Some(&*drv));
+    assert_eq!(code(&c.check("eval", &[&format!("{flake}#aborts.drvPath")], 1)), "eval.abort");
     c.check("why", &[&root, "--offline", app, "rhizo-json-dep"], 0);
     c.check("why", &[&root, "--offline", app, "nothing-like-this"], 1);
     c.check("diff", &[&root, "--offline", before, app], 0);

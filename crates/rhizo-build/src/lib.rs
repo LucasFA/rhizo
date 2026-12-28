@@ -34,6 +34,11 @@ pub enum BuildError {
     Drv(DrvError),
     Io(io::Error),
     Unsupported(String),
+    /// From rhizo's own evaluator, which has its own codes.
+    Eval {
+        code: &'static str,
+        message: String,
+    },
     BuildFailed {
         drv: String,
         status: String,
@@ -57,6 +62,7 @@ impl BuildError {
             Self::Drv(e) => e.code(),
             Self::Io(_) => "build.io",
             Self::Unsupported(_) => "build.unsupported",
+            Self::Eval { code, .. } => code,
             Self::BuildFailed { .. } => "build.failed",
             Self::Output { .. } => "build.output",
         }
@@ -66,7 +72,7 @@ impl BuildError {
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Usage(m) | Self::Host(m) => f.write_str(m),
+            Self::Usage(m) | Self::Host(m) | Self::Eval { message: m, .. } => f.write_str(m),
             Self::NoIndex(what) => write!(f, "there is no index of {what} yet; build it with `rhizo index`"),
             Self::Cache(e) => e.fmt(f),
             Self::Drv(e) => e.fmt(f),

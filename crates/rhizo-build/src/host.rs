@@ -10,6 +10,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::process::Command;
 
+use rhizo_core::flake_ref::Attrs;
 use rhizo_core::json::{self, Json};
 use rhizo_core::narinfo::NarInfo;
 use rhizo_core::{StorePath, base64, nar};
@@ -86,6 +87,17 @@ pub fn lock_flake(flake_ref: &str) -> Result<LockedFlake, BuildError> {
     match (field("url"), field("fingerprint")) {
         (Some(url), Some(fingerprint)) => Ok(LockedFlake { url, fingerprint, rev: field("revision") }),
         _ => Err(BuildError::Host(format!("{flake_ref} cannot be locked (uncommitted changes?)"))),
+    }
+}
+
+/// Gets the source of a flake, and gives its store path and locked reference.
+pub fn flake_source(flake_ref: &str) -> Result<(String, Attrs), BuildError> {
+    let out = run("nix", &["flake", "metadata", "--json", "--", flake_ref])?;
+    let json = json::parse(&out).map_err(|e| BuildError::Host(format!("nix flake metadata: {e}")))?;
+    let path = json.get("path").and_then(Json::as_str);
+    match (path, json.get("locked").and_then(Json::as_object)) {
+        (Some(path), Some(locked)) => Ok((path.to_owned(), locked.clone())),
+        _ => Err(BuildError::Host(format!("nix flake metadata says nothing of the source of {flake_ref}"))),
     }
 }
 

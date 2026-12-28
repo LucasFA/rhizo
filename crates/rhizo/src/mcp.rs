@@ -156,6 +156,21 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "eval",
+        read_only: true,
+        help: "Evaluate an attribute of a flake to JSON: a package's version, a list of names, a setting. \
+               A derivation comes with its drvPath. Nothing is built.",
+        params: &[
+            param(
+                "flake",
+                Arg,
+                true,
+                "Such as `nixpkgs#hello.version`, or `.#packages` for the flake in the current directory",
+            ),
+            SYSTEM,
+        ],
+    },
+    Tool {
         name: "flake_inputs",
         read_only: true,
         help: "List the locked inputs of a flake from its flake.lock, and inputs locked at several versions.",

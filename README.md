@@ -24,8 +24,8 @@ replace Nix eventually. It is a research prototype for now. See
   --parse` for every file in nixpkgs) and checks types in it. The checker is
   young: most of nixpkgs has no types yet, and what has none isn't checked.
 - **`rhizo-eval`** evaluates Nix, without `nix`. Every top-level package of
-  nixpkgs gets the same derivation as from Nix. No command uses it yet, and it
-  cannot fetch, read flakes, or build what an evaluation imports.
+  nixpkgs gets the same derivation as from Nix. So far only `rhizo eval` uses
+  it, and it cannot build what an evaluation imports, or write a `flake.lock`.
 
 ```console
 $ rhizo drv check --closure $(nix eval --raw nixpkgs#firefox.drvPath)
@@ -149,6 +149,24 @@ imported with `import` or `callPackage` keep their types.
 Files without types are checked too, for names and for what is wrong whatever
 the values are. A `package.nix` is checked as `callPackage` would call it, and a
 `flake.nix` as a flake; `--as=Package` does so for other files.
+
+`rhizo eval` evaluates a flake, a file or an expression with rhizo's own
+evaluator. It fetches what `flake.lock` names, and builds and writes nothing:
+
+```console
+$ rhizo eval .
+«derivation /nix/store/vi3chi11srjsb9g3jjpsbd4z6vvrc36i-rhizo-0.0.1.drv»
+
+$ rhizo eval --json nixpkgs#hello.version
+{"value":"2.12.3"}
+
+$ rhizo eval --expr='{ a = 1 + 1; b = throw "lazy"; }'
+{ a = 2; b = «error: lazy»; }
+```
+
+If `flake.nix` has changed since the inputs were locked, that is an error.
+References such as `nixpkgs`, which depend on when you ask, are still resolved
+by the host's `nix`.
 
 `rhizo flake inputs` reads a `flake.lock` (no evaluation, no fetching),
 resolves `follows`, and flags sources locked at more than one version:

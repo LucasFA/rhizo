@@ -26,6 +26,7 @@ macro_rules! outln {
 
 mod build;
 mod check;
+mod eval;
 mod flake;
 mod index;
 mod mcp;
@@ -104,6 +105,14 @@ commands:
                                       (default Flake for flake.nix, and for package.nix
                                       Package, what callPackage takes); exit 1 if
                                       anything is wrong
+  eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]
+  eval [--json] [--system=SYSTEM] --file=FILE|--expr=NIX [<attr>]
+                                      evaluate Nix with rhizo's own evaluator and print
+                                      the value. Nothing is built or written to a store.
+                                      <attr> of a flake is looked for in its packages
+                                      first, as `nix eval` does. References to flakes that
+                                      are not on this computer are resolved by nix; what
+                                      flake.lock has is fetched without it
   flake inputs [--json] [<dir>|<flake.lock>]
                                       list a flake's locked inputs from its flake.lock
                                       (default ./flake.lock): what each resolves to,
@@ -261,6 +270,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             build::run(&o)
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--nixpkgs=", "--as="])?),
+        ["eval", rest @ ..] => {
+            eval::run(&Opts::parse(rest, &["--json", "--impure", "--system=", "--file=", "--expr="])?)
+        }
         ["flake", "inputs", rest @ ..] => flake::inputs(&Opts::parse(rest, &["--json"])?),
         ["index", rest @ ..] => {
             index::build(&Opts::parse(rest, &["--json", "--refresh", "--system=", "--jobs="])?)

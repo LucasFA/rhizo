@@ -11,6 +11,7 @@ rhizo-core.workspace = true
 rhizo-nix.workspace = true
 rhizo-cache.workspace = true
 rhizo-build.workspace = true
+rhizo-eval.workspace = true
 
 [lints]
 workspace = true

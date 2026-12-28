@@ -14,6 +14,73 @@ impl Eval {
         out
     }
 
+    /// All of a value for people, as `nix eval` prints it: evaluated as far as
+    /// possible, with only the paths of derivations.
+    pub fn present(&self, v: &Value) -> R<String> {
+        let mut out = String::new();
+        self.present_in(&self.force(v)?, &mut HashSet::new(), &mut out)?;
+        Ok(out)
+    }
+
+    fn present_in(&self, v: &Value, seen: &mut Seen, out: &mut String) -> R<()> {
+        let at = |pos| match self.locate(pos) {
+            Some((file, line, column)) => format!(" @ {file}:{line}:{column}"),
+            None => String::new(),
+        };
+        match v {
+            Value::List(list) if !list.is_empty() => {
+                if !seen.insert(Rc::as_ptr(list).cast()) {
+                    out.push_str("«repeated»");
+                    return Ok(());
+                }
+                out.push_str("[ ");
+                for v in list.iter() {
+                    self.present_item(v, seen, out)?;
+                    out.push(' ');
+                }
+                out.push(']');
+            }
+            Value::Attrs(set) if self.is_derivation(set).unwrap_or(false) => {
+                let path = set.get(Sym::new("drvPath")).map(|path| self.to_text(path));
+                let path = path.transpose()?.unwrap_or("???".into());
+                let _ = write!(out, "«derivation {path}»");
+            }
+            Value::Attrs(set) if !set.is_empty() => {
+                if !seen.insert(Rc::as_ptr(set).cast()) {
+                    out.push_str("«repeated»");
+                    return Ok(());
+                }
+                out.push_str("{ ");
+                for a in set.by_name() {
+                    show_name(a.name, out);
+                    out.push_str(" = ");
+                    self.present_item(&a.value, seen, out)?;
+                    out.push_str("; ");
+                }
+                out.push('}');
+            }
+            Value::Lambda(f) => {
+                let name = f.code.name.map_or(String::new(), |name| format!(" {}", name.name()));
+                let _ = write!(out, "«lambda{name}{}»", at(f.code.pos));
+            }
+            Value::Builtin(b) => drop(write!(out, "«primop {}»", b.name.trim_start_matches(['_', '=']))),
+            Value::Partial(_) => out.push_str("«partially applied primop»"),
+            v => show(v, usize::MAX, &mut HashSet::new(), out),
+        }
+        Ok(())
+    }
+
+    fn present_item(&self, v: &Value, seen: &mut Seen, out: &mut String) -> R<()> {
+        match self.force(v) {
+            Ok(v) => self.deeper(|| self.present_in(&v, seen, out)),
+            Err(e) if matches!(e.code, "eval.error" | "eval.throw" | "eval.assert" | "eval.abort") => {
+                let _ = write!(out, "«error: {}»", e.message);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// What it is, for messages: `an integer: 3`.
     pub fn describe(&self, v: &Value) -> String {
         let mut out = v.kind();

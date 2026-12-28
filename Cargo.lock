@@ -283,6 +283,7 @@ dependencies = [
  "rhizo-build",
  "rhizo-cache",
  "rhizo-core",
+ "rhizo-eval",
  "rhizo-nix",
 ]
 

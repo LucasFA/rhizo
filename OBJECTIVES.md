@@ -544,14 +544,29 @@ Open:
     top-level package of nixpkgs (23,434; the 2,645 others are sets or refused
     by both), in about 1.2 times the CPU time. A test compares a sample of them and about 300 corner cases;
     an ignored one compares them all.
-    - **It only reads.** Store paths are computed, and nothing is written,
-      fetched or built.
+    - **It only reads.** Store paths are computed, and nothing is written or
+      built.
     - **What Nix lets programs see is copied,** also where it is odd: `[ f ]`
       equals `[ f ]`, but `[ s.f ]` doesn't equal `[ s.f ]`. `builtins.match`
       follows the algorithm of libstdc++, which isn't what POSIX says.
-  - Open: a command for it; sets inside nixpkgs, such as `python3Packages`;
-    flakes and `fetchTree`; import from derivation; references of files that
-    `readFile` reads from the store.
+    - **Flakes** evaluate from their `flake.lock`. The sources it names are
+      fetched without Nix (GitHub, GitLab, SourceHut, tarballs, Git) into
+      `~/.cache/rhizo/sources`, and must have the locked NAR hash. nixpkgs takes
+      8 seconds from GitHub. Gzip and tar are our own code, about 400 lines
+      (G9).
+    - **A stale lock is an error.** Nix would lock changed inputs silently.
+    - **`rhizo eval`** prints values. For flakes in directories and Git trees,
+      also with uncommitted changes, they are what `nix eval` gives.
+  - Open:
+    - Locking: resolving references that aren't locked (the registry, branches,
+      tarballs that redirect) and writing `flake.lock`. Until then the host's
+      `nix` resolves them, also for `rhizo eval nixpkgs#hello`.
+    - `rhizo build`, `index` and `check` still evaluate with `nix`.
+    - Import from derivation, and references of files that `readFile` reads
+      from the store.
+    - Sets inside nixpkgs, such as `python3Packages`, compared with Nix.
+    - Git submodules, LFS, Mercurial, zip and bzip2; access tokens for private
+      repositories.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer
   needed (S1).
 

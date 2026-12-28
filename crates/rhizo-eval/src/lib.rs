@@ -225,6 +225,43 @@ impl Eval {
         self.call(f.clone(), std::slice::from_ref(arg), Pos::NONE)
     }
 
+    /// The value at a path of attributes, or `None` if there is none.
+    pub fn select_path<S: AsRef<str>>(&self, v: &Value, path: &[S]) -> R<Option<Value>> {
+        let mut v = self.force(v)?;
+        for name in path {
+            let next = match &v {
+                Value::Attrs(set) => set.get(Sym::new(name.as_ref())).cloned(),
+                _ => None,
+            };
+            let Some(next) = next else { return Ok(None) };
+            v = self.force(&next)?;
+        }
+        Ok(Some(v))
+    }
+
+    /// Calls a function whose arguments all have defaults, as Nix does with
+    /// what files and `--expr` give.
+    pub fn auto_call(&self, v: &Value) -> R {
+        match v {
+            Value::Lambda(f) if f.code.formals.is_some() => self.call_with(v, &Value::set([])),
+            v => Ok(v.clone()),
+        }
+    }
+
+    /// The path of its `.drv` file, if it is a derivation.
+    pub fn derivation_path(&self, v: &Value) -> R<Option<String>> {
+        match self.force(v)? {
+            Value::Attrs(set) if self.is_derivation(&set)? => {
+                set.get(Sym::new("drvPath")).map(|path| self.to_text(path)).transpose()
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub fn to_json_text(&self, v: &Value) -> R<String> {
+        Ok(self.to_json(v, &mut None)?.dump())
+    }
+
     /// File, line and column.
     pub fn locate(&self, pos: Pos) -> Option<(Rc<str>, usize, usize)> {
         let files = self.files.borrow();
