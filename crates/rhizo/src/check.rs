@@ -9,33 +9,45 @@ use rhizo_build::BuildError;
 use rhizo_build::host::{self, Eval};
 use rhizo_build::index;
 use rhizo_core::json::{self, Json};
-use rhizo_nix::{Prelude, Shape, position};
+use rhizo_nix::{Names, Prelude, Shape, position};
 
 use crate::query::fail;
 use crate::{Opts, USAGE, json_str};
 
-/// The names of what nixpkgs has, and what kind of thing each is.
+/// The names of what nixpkgs has, and what kind of thing each is. A package is
+/// a list of its attributes, without those that every derivation has.
 const NAMES: &str = r#"pkgs: let
   try = v: let r = builtins.tryEval v; in if r.success then r.value else "error";
+  common = builtins.attrNames (derivation { name = "a"; system = "b"; builder = "c"; }
+    // (pkgs.stdenvNoCC.mkDerivation or (_: { })) { name = "a"; });
   # The version of Ruby is a set.
-  package = v: if builtins.isString (v.version or "") then "drv" else "any";
+  package = v: if !builtins.isString (v.version or "") then "any" else
+    map (n: if builtins.elem n (v.outputs or [ ]) then "^${n}" else n) (builtins.attrNames (removeAttrs v common));
   shape = depth: v: let
-    kind = try (if v.type or null == "derivation" then package v else builtins.typeOf v);
+    kind = try (if v.type or null == "derivation" then let p = package v; in builtins.deepSeq p p
+      else builtins.typeOf v);
   in if kind != "set" then kind else if depth == 0 then "any" else builtins.mapAttrs (_: shape (depth - 1)) v;
   inside = depth: builtins.mapAttrs (_: shape depth);
-in { pkgs = inside 0 pkgs; lib = inside 1 pkgs.lib; stdenv = inside 1 pkgs.stdenv; }"#;
+in { inherit common; pkgs = inside 0 pkgs; lib = inside 1 pkgs.lib; stdenv = inside 1 pkgs.stdenv; }"#;
 
 /// Changes when [`NAMES`] does.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// A type checker needs more stack than a thread has, but only for files that
 /// are nested deeply. What isn't used costs nothing.
 const STACK: usize = 256 << 20;
 
-type Names = BTreeMap<String, Shape>;
+/// Attributes that this many packages have are not listed for each. This keeps
+/// the list small.
+const COMMON: usize = 100;
+
+fn strings(v: &Json) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned)).collect()
+}
 
 fn shape(v: &Json) -> Shape {
     match v {
+        Json::Array(_) => Shape::Package(strings(v)),
         Json::Object(o) => Shape::Set(o.iter().map(|(n, v)| (n.clone(), shape(v))).collect()),
         v => Shape::Kind(v.as_str().unwrap_or("any").to_owned()),
     }
@@ -56,7 +68,7 @@ fn names(flake_ref: &str) -> Result<Names, BuildError> {
                 json_str(&system)
             );
             let v = match host::eval(&expr)? {
-                Eval::Value(v) => v,
+                Eval::Value(v) => shorten(v),
                 Eval::Failed(e) => return Err(BuildError::Host(format!("{flake_ref}: {e}"))),
             };
             fs::create_dir_all(index::directory()?)?;
@@ -66,10 +78,31 @@ fn names(flake_ref: &str) -> Result<Names, BuildError> {
             v
         }
     };
-    match shape(&v) {
-        Shape::Set(names) => Ok(names),
-        Shape::Kind(_) => Err(BuildError::Host(format!("{} is not an object", file.display()))),
+    let get = |k: &str| v.get(k).unwrap_or(&Json::Null);
+    let [pkgs, lib, stdenv] = ["pkgs", "lib", "stdenv"].map(|k| shape(get(k)));
+    Ok(Names { pkgs, lib, stdenv, common: strings(get("common")) })
+}
+
+/// Moves attributes that many packages have from each package to `common`.
+/// Not outputs: which packages have a `dev` output matters.
+fn shorten(mut v: Json) -> Json {
+    let Json::Object(root) = &mut v else { return v };
+    let Some(Json::Object(pkgs)) = root.get_mut("pkgs") else { return v };
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for name in pkgs.values().flat_map(strings) {
+        *counts.entry(name).or_default() += 1;
     }
+    let outputs: Vec<String> = counts.keys().filter_map(|n| n.strip_prefix('^')).map(str::to_owned).collect();
+    counts.retain(|n, count| *count >= COMMON && !n.starts_with('^') && !outputs.contains(n));
+    for package in pkgs.values_mut() {
+        if let Json::Array(names) = package {
+            names.retain(|n| !n.as_str().is_some_and(|n| counts.contains_key(n)));
+        }
+    }
+    if let Some(Json::Array(common)) = root.get_mut("common") {
+        common.extend(counts.into_keys().map(Json::String));
+    }
+    v
 }
 
 /// What is printed for one file, and how many errors it has.

@@ -8,6 +8,9 @@ type Drv = {
     type : "derivation", name : String, pname : String, version : String,
     outPath : String, drvPath : String, system : String,
     override : Any, overrideAttrs : Any, meta : { ... }, passthru : { ... }, ... }
+# What `fetchFromGitHub` and others give.
+type DrvFetched = Drv & {
+    rev : Any, tag : Any, owner : Any, repo : Any, url : Any, urls : Any, hash : Any, gitRepoUrl : Any, ... }
 # What environment variables and flags can be.
 type DrvEnv = String | Path | Drv | Int | Bool | Null | [Any]
 type DrvInput = Drv | String | Path | Null | [Any]
@@ -322,8 +325,8 @@ stdenv.shell : String
 stdenv.isLinux : Bool
 stdenv.isDarwin : Bool
 pkgs.stdenvNoCC : Stdenv
-pkgs.fetchurl : Fix FetchurlArgs -> Drv
-pkgs.fetchFromGitHub : Fix FetchForgeArgs -> Drv
+pkgs.fetchurl : Fix FetchurlArgs -> DrvFetched
+pkgs.fetchFromGitHub : Fix FetchForgeArgs -> DrvFetched
 pkgs.clangStdenv : Stdenv
 pkgs.gccStdenv : Stdenv
 pkgs.buildGoModule : Fix GoArgs -> Drv
@@ -340,14 +343,14 @@ pkgs.writeShellApplication : {
     meta? : DrvMeta, passthru? : { ... }, checkPhase? : String | Null, excludeShellChecks? : [String],
     extraShellCheckFlags? : [String], bashOptions? : [String], derivationArgs? : { ... },
     inheritPath? : Bool, shellOptions? : [String] } -> Drv
-pkgs.fetchpatch : Fix FetchpatchArgs -> Drv
-pkgs.fetchpatch2 : Fix FetchpatchArgs -> Drv
-pkgs.fetchzip : Fix FetchzipArgs -> Drv
-pkgs.fetchgit : Fix FetchgitArgs -> Drv
-pkgs.fetchFromGitLab : Fix FetchGitLabArgs -> Drv
-pkgs.fetchFromCodeberg : Fix FetchForgeArgs -> Drv
-pkgs.fetchFromSourcehut : Fix FetchForgeArgs -> Drv
-pkgs.fetchFromGitea : Fix (FetchForgeArgs & { domain : String, ... }) -> Drv
+pkgs.fetchpatch : Fix FetchpatchArgs -> DrvFetched
+pkgs.fetchpatch2 : Fix FetchpatchArgs -> DrvFetched
+pkgs.fetchzip : Fix FetchzipArgs -> DrvFetched
+pkgs.fetchgit : Fix FetchgitArgs -> DrvFetched
+pkgs.fetchFromGitLab : Fix FetchGitLabArgs -> DrvFetched
+pkgs.fetchFromCodeberg : Fix FetchForgeArgs -> DrvFetched
+pkgs.fetchFromSourcehut : Fix FetchForgeArgs -> DrvFetched
+pkgs.fetchFromGitea : Fix (FetchForgeArgs & { domain : String, ... }) -> DrvFetched
 pkgs.runCommand : (String | Path) -> { ... : DrvEnv | { ... } } -> String -> Drv
 pkgs.writeText : String -> String -> Drv
 pkgs.writeShellScript : String -> String -> Drv

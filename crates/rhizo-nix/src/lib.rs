@@ -11,7 +11,7 @@ pub mod types;
 
 pub use check::{Diagnostic, check};
 pub use parse::{File, parse};
-pub use prelude::{Prelude, Shape};
+pub use prelude::{Names, Prelude, Shape};
 pub use show::show;
 
 /// A range of bytes in the source.

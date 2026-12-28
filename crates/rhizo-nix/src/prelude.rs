@@ -11,14 +11,37 @@ use std::collections::BTreeMap;
 /// What kind of value something is, and for a set also what is in it.
 #[derive(Debug, Clone)]
 pub enum Shape {
-    /// `drv` for a package, `error` if it can't be evaluated, `any` if nobody
-    /// looked, or else what `builtins.typeOf` says.
+    /// `error` if it can't be evaluated, `any` if nobody looked, or else what
+    /// `builtins.typeOf` says.
     Kind(String),
+    /// A package's attributes, without those that all packages may have.
+    /// Outputs start with `^`.
+    Package(Vec<String>),
     Set(BTreeMap<String, Shape>),
+}
+
+/// The names in a version of nixpkgs.
+#[derive(Debug, Clone)]
+pub struct Names {
+    pub pkgs: Shape,
+    pub lib: Shape,
+    pub stdenv: Shape,
+    /// Attributes that all packages may have.
+    pub common: Vec<String>,
+}
+
+/// What is known about a package.
+#[derive(Debug, Clone, Default)]
+struct Package {
+    own: Vec<String>,
+    /// From `nixpkgs.types`.
+    typed: Record,
 }
 
 #[derive(Debug, Clone)]
 pub struct Prelude {
+    packages: BTreeMap<Name, Package>,
+    common: Vec<Name>,
     pub(crate) globals: BTreeMap<Name, Type>,
     pub(crate) aliases: BTreeMap<Name, Type>,
 }
@@ -53,11 +76,11 @@ const GLOBALS: [&str; 22] = [
 ];
 
 impl Shape {
-    fn to_type(&self) -> Type {
+    fn to_type(&self, name: &str) -> Type {
         match self {
             Shape::Set(attrs) => Type::record(Record { fields: fields(attrs), rest: None }),
+            Shape::Package(_) => Type::Package(name.into()),
             Shape::Kind(kind) => match kind.as_str() {
-                "drv" => Type::Named("Drv".into()),
                 "bool" => Type::Bool,
                 "int" => Type::Int,
                 "float" => Type::Float,
@@ -71,7 +94,7 @@ impl Shape {
 }
 
 fn fields(attrs: &BTreeMap<String, Shape>) -> BTreeMap<Name, Field> {
-    attrs.iter().map(|(n, s)| (n.as_str().into(), Field::required(s.to_type()))).collect()
+    attrs.iter().map(|(n, s)| (n.as_str().into(), Field::required(s.to_type(n)))).collect()
 }
 
 /// Of a type in `nixpkgs.types`, where `&` only uses types above it.
@@ -80,7 +103,7 @@ fn settle(ty: &Type, aliases: &BTreeMap<Name, Type>) -> Type {
 }
 
 /// Gives the attribute at `path` a type.
-fn set(record: &mut Record, path: &[&str], ty: Type) {
+fn set(record: &mut Record, packages: &mut BTreeMap<Name, Package>, path: &[&str], ty: Type) {
     let [name, rest @ ..] = path else { return };
     let field = record.fields.entry((*name).into()).or_insert(Field::required(Type::Never));
     if rest.is_empty() {
@@ -89,9 +112,15 @@ fn set(record: &mut Record, path: &[&str], ty: Type) {
     }
     let mut inner = match &field.ty {
         Type::Record(r) => (**r).clone(),
+        Type::Package(p) => {
+            let mut package = packages.remove(p).unwrap_or_default();
+            set(&mut package.typed, packages, rest, ty);
+            packages.insert(p.clone(), package);
+            return;
+        }
         _ => Record { rest: Some(Type::Any), ..Record::default() },
     };
-    set(&mut inner, rest, ty);
+    set(&mut inner, packages, rest, ty);
     field.ty = Type::record(inner);
 }
 
@@ -108,14 +137,48 @@ impl Prelude {
         }
     }
 
-    /// `nixpkgs` has the attributes `pkgs`, `lib` and `stdenv`. Without it,
-    /// attributes that `nixpkgs.types` doesn't have are not checked.
-    pub fn new(nixpkgs: Option<&BTreeMap<String, Shape>>) -> Prelude {
-        let open = |name: &str| match nixpkgs.and_then(|n| n.get(name)) {
+    /// The attributes of a package.
+    pub(crate) fn package(&self, name: &Name) -> Record {
+        let mut r = match self.aliases.get("Drv") {
+            Some(Type::Record(r)) => (**r).clone(),
+            _ => Record::default(),
+        };
+        r.rest = None;
+        let any = Field::required(Type::Any);
+        for name in &self.common {
+            r.fields.entry(name.clone()).or_insert_with(|| any.clone());
+        }
+        let Some(package) = self.packages.get(name) else { return r };
+        for name in &package.own {
+            match name.strip_prefix('^') {
+                Some(output) => r.fields.insert(output.into(), Field::required(Type::Named("Drv".into()))),
+                None => r.fields.insert(name.as_str().into(), any.clone()),
+            };
+        }
+        r.fields.extend(package.typed.fields.clone());
+        r
+    }
+
+    /// Without the names in nixpkgs, only what `nixpkgs.types` has is checked.
+    pub fn new(names: Option<&Names>) -> Prelude {
+        let open = |shape: Option<&Shape>| match shape {
             Some(Shape::Set(attrs)) => Record { fields: fields(attrs), rest: None },
             _ => Record { fields: BTreeMap::new(), rest: Some(Type::Any) },
         };
-        let mut roots: BTreeMap<&str, Record> = ["lib", "stdenv", "pkgs"].map(|n| (n, open(n))).into();
+        let mut packages = BTreeMap::new();
+        if let Some(Names { pkgs: Shape::Set(pkgs), .. }) = names {
+            for (name, shape) in pkgs {
+                if let Shape::Package(own) = shape {
+                    let package = Package { own: own.clone(), typed: Record::default() };
+                    packages.insert(name.as_str().into(), package);
+                }
+            }
+        }
+        let mut roots = BTreeMap::from([
+            ("lib", open(names.map(|n| &n.lib))),
+            ("stdenv", open(names.map(|n| &n.stdenv))),
+            ("pkgs", open(names.map(|n| &n.pkgs))),
+        ]);
         roots.insert("builtins", Record::default());
         let mut aliases = BTreeMap::new();
 
@@ -148,7 +211,7 @@ impl Prelude {
             let root = roots.get_mut(path[0]).expect("a known root");
             // Something that this nixpkgs doesn't have stays an error.
             if root.rest.is_some() || path[0] == "builtins" || root.fields.contains_key(path[1]) {
-                set(root, &path[1..], ty);
+                set(root, &mut packages, &path[1..], ty);
             }
         }
 
@@ -180,6 +243,7 @@ impl Prelude {
         }
         aliases.insert("Nixpkgs".into(), Type::record(pkgs));
         aliases.insert("Package".into(), Type::fun(Type::Named("Nixpkgs".into()), Type::Any));
-        Prelude { globals, aliases }
+        let common = names.iter().flat_map(|n| &n.common).map(|n| n.as_str().into()).collect();
+        Prelude { packages, common, globals, aliases }
     }
 }

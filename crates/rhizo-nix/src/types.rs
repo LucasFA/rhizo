@@ -41,6 +41,8 @@ pub enum Type {
     Var(Name),
     /// A type by its name.
     Named(Name),
+    /// A package in nixpkgs, by its name there: a `Drv` with known attributes.
+    Package(Name),
     /// `T`, or a function from the final `T` to `T`, as `mkDerivation` takes.
     Fix(Rc<Type>),
     /// `A & B`. [`settle`](Type::settle) turns it into a record.
@@ -108,6 +110,11 @@ impl Type {
                     out.push(t);
                 }
             }
+        }
+        // Which packages they are doesn't matter if they are many.
+        if out.iter().filter(|t| matches!(t, Type::Package(_))).count() > 8 {
+            out.retain(|t| !matches!(t, Type::Package(_)) && *t != Type::Named("Drv".into()));
+            out.push(Type::Named("Drv".into()));
         }
         // Lists of data can have thousands of different elements.
         if out.iter().filter(|t| matches!(t, Type::Text(_))).count() > 40 {
@@ -247,6 +254,7 @@ impl fmt::Display for Type {
                 f.write_str(if parts.len() > 8 { " | …" } else { "" })
             }
             Type::Var(v) | Type::Named(v) => f.write_str(v),
+            Type::Package(p) => write!(f, "the package {p}"),
             Type::Fix(t) => write!(f, "Fix {}", atom(t)),
             Type::Both(t) => write!(f, "{} & {}", atom(&t.0), atom(&t.1)),
             Type::Lazy(_) => f.write_str("_"),

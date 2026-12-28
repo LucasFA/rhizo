@@ -82,6 +82,9 @@ enum Lazy<'a> {
 
 pub struct Checker<'a> {
     file: &'a File,
+    prelude: &'a Prelude,
+    /// Of packages that were looked at.
+    packages: BTreeMap<Name, Type>,
     aliases: BTreeMap<Name, Type>,
     comments: Vec<Comment>,
     lazies: Vec<Lazy<'a>>,
@@ -102,6 +105,8 @@ pub fn check(
     let expected = expected.map(|t| prelude.parse(t)).transpose()?;
     let mut c = Checker {
         file,
+        prelude,
+        packages: BTreeMap::new(),
         aliases: prelude.aliases.clone(),
         comments: Vec::new(),
         lazies: Vec::new(),
@@ -211,7 +216,7 @@ fn predicate(name: &str) -> Option<fn(&Type) -> bool> {
         "isPath" => |t| *t == Type::Path,
         "isList" => |t| matches!(t, Type::List(_)),
         "isFunction" => |t| matches!(t, Type::Fun(_)),
-        "isAttrs" => |t| matches!(t, Type::Record(_) | Type::Named(_)),
+        "isAttrs" => |t| matches!(t, Type::Record(_) | Type::Named(_) | Type::Package(_)),
         _ => return None,
     })
 }
@@ -342,7 +347,13 @@ impl<'a> Checker<'a> {
                     Some(next) => t = self.resolve(&next),
                     None => return t,
                 },
-                Type::Union(parts) if parts.iter().any(|p| matches!(p, Type::Named(_))) => {
+                Type::Package(n) => {
+                    let new = || Type::record(self.prelude.package(n));
+                    return self.packages.entry(n.clone()).or_insert_with(new).clone();
+                }
+                Type::Union(parts)
+                    if parts.iter().any(|p| matches!(p, Type::Named(_) | Type::Package(_))) =>
+                {
                     let parts: Vec<_> = parts.iter().map(|p| self.expand(p)).collect();
                     return Type::union(parts);
                 }
@@ -423,6 +434,10 @@ impl<'a> Checker<'a> {
         match (&s, &t) {
             (Type::Any | Type::Never, _) | (_, Type::Any) => return Ok(()),
             (Type::Named(a), Type::Named(b)) if a == b => return Ok(()),
+            // What fits one package fits all.
+            (Type::Package(_), Type::Package(_)) => return Ok(()),
+            (Type::Package(_), Type::Named(n)) if &**n == "Drv" => return Ok(()),
+            (Type::Named(n), Type::Package(_)) if &**n == "Drv" => return Ok(()),
             (Type::Union(parts), _) => {
                 for p in parts.iter() {
                     self.assignable(p, &t, depth + 1)?;
@@ -632,6 +647,11 @@ impl<'a> Checker<'a> {
                     found.push(self.resolve(&f.ty));
                 }
                 (None, Some(rest)) => {
+                    // Allowed, but more likely a mistake.
+                    if let Some(n) = r.fields.keys().filter(|n| !may_miss && slip(name, n)).min() {
+                        let message = format!("'{name}' looks like a misspelt '{n}'");
+                        self.error(span, "type.misspelt", message);
+                    }
                     missing = true;
                     found.push(rest.clone());
                 }
@@ -639,7 +659,7 @@ impl<'a> Checker<'a> {
                 (None, None) => {
                     let hint = did_you_mean(name, r.fields.keys());
                     let set = match &shown {
-                        Type::Named(n) => format!("{n} has"),
+                        t @ (Type::Named(_) | Type::Package(_)) => format!("{t} has"),
                         _ => "this set has".into(),
                     };
                     errors.push(format!("{set} no attribute '{name}'{hint}"));
@@ -728,6 +748,13 @@ impl<'a> Checker<'a> {
                 Some(p) => self.only(&args[0], holds, p, env),
                 None => vec![],
             },
+            Kind::Call(f, args) if holds && last_name(f) == Some("hasAttr") => {
+                let [Expr { kind: Kind::Str(name), .. }, from] = &**args else { return vec![] };
+                let Some((k, _)) = key(from) else { return vec![] };
+                let t = self.infer(from, env);
+                let t = self.attr_or(&t, name, from.span, true).0;
+                vec![(format!("{k}.{name}"), if t == Type::Never { Type::Any } else { t })]
+            }
             Kind::HasAttr(from, path) if holds => {
                 let Some((mut k, _)) = key(from) else { return vec![] };
                 let mut t = self.infer(from, env);
@@ -736,7 +763,7 @@ impl<'a> Checker<'a> {
                     let AttrNameKind::Static(attr) = &name.kind else { return all };
                     (t, _) = self.attr_or(&t, attr, name.span, true);
                     if t == Type::Never {
-                        return all;
+                        t = Type::Any; // It isn't known to have it, but it was asked.
                     }
                     k.push('.');
                     k.push_str(attr);

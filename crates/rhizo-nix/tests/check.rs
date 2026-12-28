@@ -1,10 +1,13 @@
 //! What the type checker finds, and what it must accept.
 
-use rhizo_nix::{Prelude, Shape, check, parse};
-use std::collections::BTreeMap;
+use rhizo_nix::{Names, Prelude, Shape, check, parse};
 
 fn set(names: &[(&str, &str)]) -> Shape {
-    Shape::Set(names.iter().map(|(n, k)| ((*n).to_owned(), Shape::Kind((*k).to_owned()))).collect())
+    let shape = |k: &str| match k {
+        "drv" => Shape::Package(vec!["^dev".into(), "tests".into()]),
+        k => Shape::Kind(k.to_owned()),
+    };
+    Shape::Set(names.iter().map(|(n, k)| ((*n).to_owned(), shape(k))).collect())
 }
 
 /// A small nixpkgs.
@@ -17,17 +20,14 @@ fn prelude() -> Prelude {
             .map(|n| (n, "lambda")))
         {
             Shape::Set(lib) => lib,
-            Shape::Kind(_) => unreachable!(),
+            _ => unreachable!(),
         };
     lib.insert("licenses".into(), set(&[("mit", "any"), ("gpl3Plus", "any")]));
     lib.insert("maintainers".into(), set(&[("eelco", "any")]));
     let stdenv =
         set(&[("mkDerivation", "lambda"), ("cc", "drv"), ("isLinux", "bool"), ("hostPlatform", "any")]);
-    Prelude::new(Some(&BTreeMap::from([
-        ("pkgs".to_owned(), set(&pkgs)),
-        ("lib".to_owned(), Shape::Set(lib)),
-        ("stdenv".to_owned(), stdenv),
-    ])))
+    let common = vec!["buildInputs".to_owned()];
+    Prelude::new(Some(&Names { pkgs: set(&pkgs), lib: Shape::Set(lib), stdenv, common }))
 }
 
 /// The errors in a file, as `code: marked text: message`.
@@ -80,6 +80,10 @@ mkTool {
 #[test]
 fn a_typed_file() {
     good(TOOL);
+    good(
+        &TOOL
+            .replace("pkgs.hello}", "pkgs.hello.dev}${pkgs.hello.version}${toString pkgs.hello.buildInputs}"),
+    );
     for (from, to, parts) in [
         ("deps = [ p", "dpes = [ p", ["type.unexpected: dpes", "did you mean 'deps'?"]),
         (
@@ -94,6 +98,11 @@ fn a_typed_file() {
         ),
         ("pkgs.ripgrep", "pkgs.ripgerp", ["type.no-attribute: ripgerp", "did you mean 'ripgrep'?"]),
         ("pkgs.hello", "pkgs.helo", ["type.no-attribute: helo", "did you mean 'hello'?"]),
+        (
+            "pkgs.hello}",
+            "pkgs.hello.dve}",
+            ["type.no-attribute: dve", "the package hello has no attribute 'dve'; did you mean 'dev'?"],
+        ),
         ("arch system", "arch sytsem", ["type.undefined: sytsem", "did you mean 'system'?"]),
         (
             "  name = \"greeting-${arch system}\";",
@@ -140,7 +149,7 @@ fn an_untyped_package() {
         ),
         ("owner =", "onwer =", ["type.misspelt: onwer", "looks like a misspelt 'owner'"]),
         ("finalAttrs.pname", "finalAttrs.pnmae", ["type.no-attribute: pnmae", "did you mean 'pname'?"]),
-        ("[ zlib ] ++", "zlib ++", ["type.mismatch: zlib", "expected [DrvInput], found Drv"]),
+        ("[ zlib ] ++", "zlib ++", ["type.mismatch: zlib", "expected [DrvInput], found the package zlib"]),
         ("version = \"1.0\"", "version = 1", ["type.mismatch: 1", "expected String | Null, found Int"]),
         ("gpl3Plus", "gpl3plus", ["type.undefined: gpl3plus", "did you mean 'gpl3Plus'?"]),
         ("maintainers.eelco", "maintainers.elco", ["type.no-attribute: elco", "did you mean 'eelco'?"]),
@@ -169,6 +178,9 @@ fn conditions_narrow_types() {
         "if builtins.isString a then \"${a}\" else \"\"",
         "if r ? x then r.x + 1 else 0",
         "(r.x or 1) + 1",
+        "if builtins.hasAttr \"x\" r then r.x + 1 else 0",
+        "if builtins.hasAttr \"y\" r then r.y else 0",
+        "if r ? y then r.y else 0",
     ] {
         good(&with(body));
     }
