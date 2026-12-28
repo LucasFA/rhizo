@@ -3,6 +3,7 @@
 //! which agrees with everything, so untyped code passes.
 
 use crate::ast::*;
+use crate::nixos;
 use crate::parse::File;
 use crate::prelude::{Prelude, is_scope};
 use crate::types::{Comment, Field, Import, PRIMITIVES, Record, Type, is_name, parse_comment};
@@ -1527,6 +1528,9 @@ impl<'a> Checker<'a> {
             if let (Some(scope), Kind::Lambda(l)) = (self.scope_of(n), &e.kind) {
                 return self.check_lambda(l, &scope, &Type::Any, env);
             }
+            if self.check_module(e, n, env) {
+                return;
+            }
         }
         let expanded = self.expand(&expected);
         let one = |f: &dyn Fn(&Type) -> bool| {
@@ -1534,7 +1538,13 @@ impl<'a> Checker<'a> {
             all.next().filter(|_| all.next().is_none()).cloned()
         };
         match &e.kind {
-            Kind::Attrs(set) => match one(&|t| matches!(t, Type::Record(_) | Type::Fix(_))) {
+            // Rather a set of options than a derivation, if it may be either.
+            Kind::Attrs(set) => match one(&|t| match t {
+                Type::Record(r) => !r.fields.contains_key("drvPath"),
+                t => matches!(t, Type::Fix(_)),
+            })
+            .or_else(|| one(&|t| matches!(t, Type::Record(_) | Type::Fix(_))))
+            {
                 Some(Type::Fix(t)) => return self.check(e, &t, env),
                 Some(Type::Record(r)) => return self.check_attrs(e, set, &r, env),
                 _ => {}
@@ -1568,6 +1578,35 @@ impl<'a> Checker<'a> {
                 let (env, _) = self.condition(cond, env);
                 return self.check(body, &expected, &env);
             }
+            // What modules define can be wrapped in these.
+            Kind::Call(f, args) => match (last_name(f), &args[..]) {
+                (Some("mkIf"), [cond, value]) => {
+                    self.infer(f, env);
+                    let (env, _) = self.condition(cond, env);
+                    return self.check(value, &expected, &env);
+                }
+                (Some("mkMerge"), [values]) => {
+                    self.infer(f, env);
+                    return self.check(values, &Type::list(expected), env);
+                }
+                (Some("mkOverride" | "mkOrder"), [_, value])
+                | (
+                    Some(
+                        "mkDefault"
+                        | "mkForce"
+                        | "mkBefore"
+                        | "mkAfter"
+                        | "mkOptionDefault"
+                        | "mkVMOverride"
+                        | "mkImageMediaOverride",
+                    ),
+                    [value],
+                ) => {
+                    self.infer(f, env);
+                    return self.check(value, &expected, env);
+                }
+                _ => {}
+            },
             Kind::Bin(Op::Concat, sides) if matches!(expanded, Type::List(_)) => {
                 return sides.iter().for_each(|e| self.check(e, &expected, env));
             }
@@ -1575,6 +1614,28 @@ impl<'a> Checker<'a> {
         }
         let found = self.infer(e, env);
         self.expect(e.span, &found, &expected);
+    }
+
+    /// Checks a function or a set as a module of NixOS, if `ty` is the type of
+    /// one. Other expressions, such as `import ./x.nix`, may give anything.
+    fn check_module(&mut self, e: &'a Expr, ty: &Name, env: &Env) -> bool {
+        match &e.kind {
+            Kind::Lambda(l) => {
+                let Some(arguments) = nixos::arguments(ty) else { return false };
+                self.check_lambda(l, &arguments, &Type::Named(ty.clone()), env);
+            }
+            Kind::Attrs(set) => {
+                let split = set.attrs.contains_key("config") || set.attrs.contains_key("options");
+                let Some((mut all, options)) = nixos::definitions(ty, split) else { return false };
+                if let Some(options) = options.and_then(|t| self.as_record(&t)) {
+                    all.rest = options.rest.clone();
+                    all.fields.extend(options.fields.iter().map(|(n, f)| (n.clone(), f.clone())));
+                }
+                self.check_attrs(e, set, &all, env);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Checks `finalAttrs: { … }`, where `finalAttrs` is the set itself with

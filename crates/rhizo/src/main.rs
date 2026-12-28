@@ -33,6 +33,7 @@ mod follows;
 mod index;
 mod lsp;
 mod mcp;
+mod options;
 mod plan;
 mod profile;
 mod query;

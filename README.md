@@ -221,6 +221,24 @@ the values are. A `package.nix` is checked as `callPackage` would call it, and a
 names that nixpkgs doesn't, a `ScopePackage`. `--fix` corrects misspelt names in
 the files, where it is clear what was meant.
 
+Modules of NixOS are checked against the options of the nixpkgs they are for:
+
+```console
+$ rhizo check configuration.nix
+configuration.nix:3:3: 'hostNme' looks like a misspelt 'hostName' [type.misspelt]
+    networking.hostNme = "nixos";
+    ^^^^^^^^^^^^^^^^^^
+configuration.nix:4:43: expected Int, found "80" [type.mismatch]
+    networking.firewall.allowedTCPPorts = [ "80" 443 ];
+                                            ^^^^
+1 files, 2 errors
+```
+
+This is so for `hardware-configuration.nix`, the `configuration.nix` next to it,
+the modules in a `nixosSystem` of a `flake.nix`, the machines of NixOS tests, and
+files that start with `#: NixosModule`. Options that nixpkgs doesn't have are
+allowed, since other modules may add them, unless they look misspelt.
+
 `rhizo lsp` is a language server: an editor that starts it for Nix files shows
 these errors and their fixes, types, and the names that could be somewhere. In
 Neovim:

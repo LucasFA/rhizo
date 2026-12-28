@@ -5,6 +5,7 @@
 
 use crate::Span;
 use crate::ast::Name;
+use crate::nixos::{self, LazyOptions};
 use crate::types::{Field, Record, Type, parse_comment};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -31,6 +32,8 @@ pub struct Names {
     pub stdenv: Shape,
     /// Attributes that all packages may have.
     pub common: Vec<String>,
+    /// Of NixOS.
+    pub options: Option<LazyOptions>,
 }
 
 /// What is known about a package.
@@ -90,6 +93,7 @@ fn called_in(scope: &str) -> Type {
 pub struct Prelude {
     known: Known,
     common: Vec<Name>,
+    options: Option<LazyOptions>,
     pub(crate) globals: BTreeMap<Name, Type>,
     pub(crate) aliases: BTreeMap<Name, Type>,
 }
@@ -229,6 +233,9 @@ impl Prelude {
         if let Some(set) = name.strip_prefix(SCOPE) {
             return self.scope(set);
         }
+        if let Some(set) = nixos::set(self.options.as_ref(), name) {
+            return Some(set);
+        }
         let (names, typed) = self.known.sets.get(name)?;
         let any = Field::required(Type::Any);
         let mut fields: BTreeMap<Name, Field> = names.lines().map(|n| (n.into(), any.clone())).collect();
@@ -295,6 +302,8 @@ impl Prelude {
             aliases.insert(package.into(), called_in(&format!("{SCOPE}{set}")));
         }
         aliases.insert("Package".into(), called_in("Nixpkgs"));
+        // The checker knows more about these.
+        aliases.extend(nixos::MODULES.map(|name| (name.into(), Type::Any)));
         aliases.insert("ScopePackage".into(), called_in(&format!("{SCOPE}another set")));
         // Types with `&` of a type that isn't there yet, such as `Lib`.
         let mut later = Vec::new();
@@ -378,6 +387,7 @@ impl Prelude {
             aliases.insert(name, ty);
         }
         let common = names.iter().flat_map(|n| &n.common).map(|n| n.as_str().into()).collect();
-        Prelude { known, common, globals, aliases }
+        let options = names.and_then(|n| n.options.clone());
+        Prelude { known, common, options, globals, aliases }
     }
 }

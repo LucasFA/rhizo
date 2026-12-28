@@ -1,6 +1,7 @@
 //! What the type checker finds, and what it must accept.
 
-use rhizo_nix::{Names, Prelude, Session, Shape, parse};
+use rhizo_nix::{Names, OptionType, Options, Prelude, Session, Shape, parse};
+use std::sync::{Arc, LazyLock};
 
 fn set(names: &[(&str, &str)]) -> Shape {
     let shape = |k: &str| match k {
@@ -12,7 +13,7 @@ fn set(names: &[(&str, &str)]) -> Shape {
 }
 
 /// A small nixpkgs.
-fn prelude() -> Prelude {
+fn names() -> Names {
     let drvs = ["hello", "ripgrep", "zlib", "openssl", "python3"].map(|n| (n, "drv"));
     let functions = [
         "fetchurl",
@@ -28,19 +29,33 @@ fn prelude() -> Prelude {
         .chain(functions.map(|n| (n, "lambda")))
         .chain([("python3Packages", "names"), ("php", "drv"), ("php_8_4", "drv"), ("phpstan", "drv")])
         .collect();
-    let mut lib =
-        match set(&["optional", "optionals", "optionalString", "concatStringsSep", "genAttrs"]
-            .map(|n| (n, "lambda")))
-        {
-            Shape::Set(lib) => lib,
-            _ => unreachable!(),
-        };
+    let mut lib = match set(&[
+        "optional",
+        "optionals",
+        "optionalString",
+        "concatStringsSep",
+        "genAttrs",
+        "mkIf",
+        "mkMerge",
+        "mkForce",
+        "mkDefault",
+        "mkEnableOption",
+    ]
+    .map(|n| (n, "lambda")))
+    {
+        Shape::Set(lib) => lib,
+        _ => unreachable!(),
+    };
     lib.insert("licenses".into(), set(&[("mit", "any"), ("gpl3Plus", "any")]));
     lib.insert("maintainers".into(), set(&[("eelco", "any")]));
     let stdenv =
         set(&[("mkDerivation", "lambda"), ("cc", "drv"), ("isLinux", "bool"), ("hostPlatform", "any")]);
     let common = vec!["buildInputs".to_owned()];
-    Prelude::new(Some(&Names { pkgs: set(&pkgs), lib: Shape::Set(lib), stdenv, common }))
+    Names { pkgs: set(&pkgs), lib: Shape::Set(lib), stdenv, common, options: None }
+}
+
+fn prelude() -> Prelude {
+    Prelude::new(Some(&names()))
 }
 
 /// The errors in a file, as `code: marked text: message`.
@@ -494,6 +509,107 @@ fn versions_of_a_package() {
     bad(&typo("php"), &["type.misspelt", "vendorHash"]);
     bad(&typo("php_8_4"), &["type.misspelt", "vendorHash"]);
     bad(&typo("phpstan"), &["type.no-attribute", "buildComposerProject2"]);
+}
+
+/// Options as rhizo gets them from NixOS.
+fn options() -> Options {
+    use OptionType::*;
+    let set =
+        |all: Vec<(&str, Options)>| Options::Set(all.into_iter().map(|(n, o)| (n.to_owned(), o)).collect());
+    let is = |ty| Options::Option { ty, applied: false };
+    let simple = |name: &str| Simple(name.to_owned());
+    let optional = |name: &str| Either(vec![simple("null"), simple(name)]);
+    let host = set(vec![("forceSSL", is(simple("bool"))), ("root", is(optional("path")))]);
+    let settings = set(vec![("server", set(vec![("port", is(simple("int")))]))]);
+    let web = set(vec![
+        ("enable", is(simple("bool"))),
+        ("package", is(simple("drv"))),
+        ("ports", is(List(Box::new(simple("int"))))),
+        ("level", is(Enum(vec!["low".into(), "high".into()]))),
+        ("dates", is(Coerced(Box::new([simple("str"), List(Box::new(simple("str")))])))),
+        ("hosts", is(Attrs(Box::new(Submodule(Box::new(host), false))))),
+        ("settings", is(Submodule(Box::new(settings), true))),
+        ("user", Options::Option { ty: optional("str"), applied: true }),
+    ]);
+    let etc = is(Attrs(Box::new(simple("str"))));
+    set(vec![("services", set(vec![("web", web)])), ("environment", set(vec![("etc", etc)]))])
+}
+
+/// The errors in the body of a module of NixOS.
+fn module(ty: &str, body: &str) -> Vec<String> {
+    let src = format!("{{ config, lib, pkgs, ... }}:\nlet cfg = config.services.web; in {{ {body} }}");
+    let file = parse(&src).unwrap_or_else(|e| panic!("{}: {src}", e.message));
+    let options = Arc::new(LazyLock::new(Box::new(|| Some(options())) as Box<dyn FnOnce() -> _ + Send>));
+    let names = Names { options: Some(options), ..names() };
+    let found = Session::new(Prelude::new(Some(&names))).check(&file, &src, None, Some(ty)).unwrap();
+    found.iter().map(|d| format!("{}: {}", d.code, d.message)).collect()
+}
+
+#[test]
+fn modules() {
+    let good = [
+        "services.web = { enable = true; package = pkgs.hello; ports = [ 80 ]; level = \"low\"; };",
+        "services.web = lib.mkIf cfg.enable { ports = lib.mkForce [ 80 ]; };",
+        "services.web = lib.mkMerge [ { enable = true; } (lib.mkIf cfg.enable { ports = [ 1 ]; }) ];",
+        "services.web.hosts.\"a.b\" = { forceSSL = true; root = ./.; };",
+        "services.web.hosts.a = { name, ... }: { root = name; };",
+        // One value may be turned into another.
+        "services.web.dates = \"weekly\"; environment.etc.a = lib.concatStringsSep \",\" cfg.dates;",
+        // Settings that have no option, at any depth.
+        "services.web.settings = { other = 1; server.name = \"a\"; server.port = 1; };",
+        // It isn't known what `apply` makes of it.
+        "environment.etc.a = cfg.user.name;",
+        "options.services.new.enable = lib.mkEnableOption \"new\"; config = lib.mkIf cfg.enable { };",
+        "imports = [ ./other.nix { services.web.enable = true; } ]; _module.args.a = 1;",
+        "environment.etc.a = if cfg.hosts.a.root == null then \"\" else \"${cfg.hosts.a.root}\";",
+    ];
+    let bad = [
+        ("services.web.ports = [ \"80\" ];", "expected Int, found \"80\""),
+        ("services.web.enable = lib.mkDefault \"yes\";", "expected Bool, found \"yes\""),
+        ("services.web = lib.mkIf cfg.enable { ports = 80; };", "expected [Int], found Int"),
+        ("services.web = lib.mkMerge [ { ports = 80; } ];", "expected [Int], found Int"),
+        ("services.web = lib.mkIf cfg.enabel { };", "config.services.web has no attribute 'enabel'"),
+        ("services.web.level = \"middle\";", "expected \"low\" | \"high\", found \"middle\""),
+        ("services.web.hosts.a.forceSLL = true;", "'forceSLL' is not expected; did you mean 'forceSSL'?"),
+        ("services.web.settings.server.port = \"1\";", "expected Int, found \"1\""),
+        ("environment.etc.a = \"${cfg.ports}\";", "can't be put in a string"),
+        ("services.web.package = pkgs.helo;", "did you mean 'hello'?"),
+        ("imports = [ { services.web.ports = 80; } ];", "expected [Int], found Int"),
+        ("config = { services.web.ports = 80; };", "expected [Int], found Int"),
+    ];
+    for ty in ["NixosModule", "NixpkgsModule"] {
+        for body in good {
+            assert_eq!(module(ty, body), [""; 0], "{body}");
+        }
+    }
+    for (body, part) in bad {
+        let found = module("NixpkgsModule", body);
+        assert!(found.len() == 1 && found[0].contains(part), "{body}: {found:#?}");
+    }
+    // Modules of other people have options and packages that we don't know.
+    let own = "services.mine.enable = true; services.web.new = pkgs.mine; environment.etc.a = config.mine;";
+    assert_eq!(module("NixosModule", own), [""; 0]);
+    assert_eq!(module("NixpkgsModule", own).len(), 4);
+    let found = module("NixosModule", "services.web.enabel = true; services.web.ports = 80;");
+    assert!(
+        found.len() == 2 && found[0].contains("misspelt 'enable'") && found[1].contains("expected [Int]")
+    );
+}
+
+#[test]
+fn modules_in_flakes_and_tests() {
+    let flake = |body: &str| {
+        format!(
+            "{{ outputs = {{ self, nixpkgs }}: {{ nixosConfigurations.a = nixpkgs.lib.nixosSystem {{
+              modules = [ ./a.nix {{ {body} }} ({{ lib, ... }}: {{ }}) ]; }}; }}; }}"
+        )
+    };
+    assert_eq!(errors(&flake("a.b = 1; imports = [ ./b.nix ];"), Some("Flake")), [""; 0]);
+    one(&flake("imports = 1;"), Some("Flake"), &["expected [NixosModule], found Int"]);
+    let test = "{ lib, ... }: { name = \"a\"; nodes.a = { pkgs, ... }: { }; testScript = \"\"; }";
+    assert_eq!(errors(test, Some("Any -> NixosTest")), [""; 0]);
+    let wrong = test.replace("{ };", "{ imports = 1; };");
+    one(&wrong, Some("Any -> NixosTest"), &["expected [NixosModule], found Int"]);
 }
 
 /// In files without types, only what is wrong whatever the values are.

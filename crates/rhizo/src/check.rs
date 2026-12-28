@@ -12,6 +12,7 @@ use rhizo_build::installable::{self, Pinned};
 use rhizo_core::flake_lock::LockFile;
 use rhizo_core::flake_ref;
 use rhizo_core::json::{self, Json};
+use rhizo_nix::ast::{Expr, Kind};
 use rhizo_nix::{Diagnostic, Names, Prelude, Session, Shape, position};
 
 use crate::query::fail;
@@ -79,26 +80,32 @@ pub fn nixpkgs_for(file: &Path) -> Result<String, String> {
     Ok(locked.and_then(flake_ref::to_url).unwrap_or_else(registry))
 }
 
+/// What a file in the index directory has, or else what `find` gives, which is
+/// kept there.
+pub fn cached(name: &str, find: impl FnOnce() -> Result<Json, BuildError>) -> Result<Json, BuildError> {
+    let file = index::directory()?.join(name);
+    if let Some(v) = fs::read_to_string(&file).ok().and_then(|s| json::parse(&s).ok()) {
+        return Ok(v);
+    }
+    let v = find()?;
+    fs::create_dir_all(index::directory()?)?;
+    let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+    fs::write(&tmp, v.dump())?;
+    fs::rename(&tmp, &file)?;
+    Ok(v)
+}
+
 /// Evaluated once for each version of a flake, which takes about 15 seconds.
 pub fn names(flake_ref: &str) -> Result<Names, BuildError> {
     let (flake, system) = (Pinned::find(flake_ref)?, installable::system());
-    let file = index::directory()?.join(format!("{}-{system}.names{FORMAT}.json", flake.fingerprint()));
-    let cached = fs::read_to_string(&file).ok().and_then(|s| json::parse(&s).ok());
-    let v = match cached {
-        Some(v) => v,
-        None => {
-            eprintln!("rhizo: listing what {flake_ref} has (once for each version)");
-            let v = shorten(crate::index::ask(&flake, &system, Ask::Apply(NAMES))?);
-            fs::create_dir_all(index::directory()?)?;
-            let tmp = file.with_extension(format!("tmp{}", std::process::id()));
-            fs::write(&tmp, v.dump())?;
-            fs::rename(&tmp, &file)?;
-            v
-        }
-    };
+    let v = cached(&format!("{}-{system}.names{FORMAT}.json", flake.fingerprint()), || {
+        eprintln!("rhizo: listing what {flake_ref} has (once for each version)");
+        Ok(shorten(crate::index::ask(&flake, &system, Ask::Apply(NAMES))?))
+    })?;
     let get = |k: &str| v.get(k).unwrap_or(&Json::Null);
     let [pkgs, lib, stdenv] = ["pkgs", "lib", "stdenv"].map(|k| shape(get(k)));
-    Ok(Names { pkgs, lib, stdenv, common: strings(get("common")) })
+    let options = Some(crate::options::lazy(flake, system, flake_ref.to_owned()));
+    Ok(Names { pkgs, lib, stdenv, common: strings(get("common")), options })
 }
 
 /// Moves attributes that many packages have from each package to `common`.
@@ -138,9 +145,35 @@ const HOMES: [(&str, &str); 11] = [
     ("libretroPackages/cores", "LibretroPackage"),
 ];
 
+/// Whether this is a function that gives a test with virtual machines.
+fn is_test(mut e: &Expr) -> bool {
+    if let Kind::Lambda(l) = &e.kind {
+        e = &l.body;
+    }
+    loop {
+        e = match &e.kind {
+            Kind::Let(_, body) | Kind::With(_, body) | Kind::Assert(_, body) => body,
+            Kind::Attrs(set) => return ["nodes", "testScript"].iter().all(|n| set.attrs.contains_key(*n)),
+            _ => return false,
+        }
+    }
+}
+
+/// Whether nixpkgs lists this file as a module of NixOS. The others in that
+/// directory are parts of modules, or only used by some configurations.
+fn is_listed(file: &Path) -> bool {
+    let list = |dir: &Path| {
+        let list = fs::read_to_string(dir.join("module-list.nix")).ok()?;
+        let file = file.strip_prefix(dir).ok()?.to_str()?;
+        let names = [Some(file), file.strip_suffix("/default.nix")];
+        Some(list.lines().filter_map(|l| l.trim().strip_prefix("./")).any(|l| names.contains(&Some(l))))
+    };
+    let modules = file.ancestors().find(|d| d.ends_with("nixos/modules"));
+    modules.and_then(list).unwrap_or(false)
+}
+
 /// The type that a file should have, going by its name, if it doesn't say.
 pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
-    use rhizo_nix::ast::Kind;
     // Files that aren't packages often take other arguments, such as `lib: …`.
     let takes_a_set = matches!(&parsed.root.kind, Kind::Lambda(l) if l.formals.is_some());
     if matches!(parsed.root.kind, Kind::Typed(..)) {
@@ -158,6 +191,11 @@ pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
         ("package.nix", _) => Some("Package"),
         // `pkgs/kde/gear/kate/default.nix`
         ("default.nix", _) if dir.ancestors().nth(2)?.ends_with("pkgs/kde") => Some("KdePackage"),
+        ("hardware-configuration.nix", _) => Some("NixosModule"),
+        // nix-darwin has this too, but no file for the hardware.
+        ("configuration.nix", _) if dir.join("hardware-configuration.nix").exists() => Some("NixosModule"),
+        _ if takes_a_set && is_test(&parsed.root) => Some("Any -> NixosTest"),
+        _ if is_listed(file) => Some("NixpkgsModule"),
         ("default.nix", _) => home(dir.parent()?),
         _ if takes_a_set => home(dir),
         _ => None,
@@ -345,5 +383,28 @@ mod tests {
             assert_eq!(usual(Path::new(file), &package), ty, "{file}");
         }
         assert_eq!(usual(Path::new("pkgs/shells/fish/plugins/aliases.nix"), &other), None);
+
+        let test = parse("{ lib }: let a = 1; in { name = a; nodes = { }; testScript = lib; }");
+        assert_eq!(usual(Path::new("tests/vm.nix"), &test), Some("Any -> NixosTest"));
+        let modules = std::env::temp_dir().join(format!("rhizo-list-{}/nixos/modules", std::process::id()));
+        fs::create_dir_all(&modules).unwrap();
+        fs::write(
+            modules.join("module-list.nix"),
+            "[\n  ./services/web\n  ./programs/git.nix\n  ./system/default.nix\n]",
+        )
+        .unwrap();
+        for (file, ty) in [
+            ("services/web/default.nix", Some("NixpkgsModule")),
+            ("services/web/options.nix", None),
+            ("programs/git.nix", Some("NixpkgsModule")),
+            ("system/default.nix", Some("NixpkgsModule")),
+            ("hardware-configuration.nix", Some("NixosModule")),
+            ("configuration.nix", None),
+        ] {
+            assert_eq!(usual(&modules.join(file), &package), ty, "{file}");
+        }
+        fs::write(modules.join("hardware-configuration.nix"), "").unwrap();
+        assert_eq!(usual(&modules.join("configuration.nix"), &package), Some("NixosModule"));
+        fs::remove_dir_all(modules.ancestors().nth(2).unwrap()).unwrap();
     }
 }

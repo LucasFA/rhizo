@@ -551,7 +551,22 @@ Open:
       of these sets have no errors.
     - A file is checked against the nixpkgs in the nearest `flake.lock` above
       it, unless `--nixpkgs` names one.
-  - Open: types for the options of NixOS modules.
+    - **Modules of NixOS** are checked against the options of their nixpkgs:
+      the type of each option, what `config` has, and through `mkIf`, `mkMerge`
+      and the like. The options are evaluated once for each version of nixpkgs
+      (3 seconds) and only when a file needs them. In nixpkgs, the files in
+      `module-list.nix` may only use options that exist; elsewhere, unknown ones
+      are allowed unless they look misspelt. NixOS tests and the modules in a
+      `nixosSystem` are checked too. All 2,153 modules take 2.5 seconds and
+      have 41 errors, and 1,685 files of tests have 12, nearly all of them
+      mistakes in nixpkgs. Of 1,879 typos planted in names that modules set,
+      1,345 are noticed; most others are in names that the module chooses
+      itself, such as that of a service. Of 1,423 lists that were replaced by
+      their only element, 1,338 are.
+    - Not known to it: the options of Home Manager and nix-darwin, and what
+      settings that are passed on to a program may contain.
+  - Open: nothing that is planned. Types for the options of Home Manager would
+    work the same way.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

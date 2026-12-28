@@ -37,6 +37,27 @@ fn real_packages() {
     let (code, out) = check(&["--as=Package", file.to_str().unwrap()]);
     std::fs::remove_file(&file).unwrap();
     assert!(code == Some(1) && out.contains("did you mean 'version'?"), "{out}");
+
+    // The options of NixOS, and files that nixpkgs lists as modules.
+    let module = |name: &str| format!("{}/nixos/modules/{name}.nix", path.trim());
+    let (code, out) = check(&[&module("services/networking/ssh/sshd"), &module("programs/git")]);
+    assert_eq!(code, Some(0), "{out}");
+    std::fs::write(
+        &file,
+        "{ config, lib, ... }: {
+          services.openssh.enable = lib.mkDefault true;
+          networking.firewall.allowedTCPPorts = lib.mkIf config.services.openssh.enable [ \"22\" ];
+          users.users.me = { isNormalUser = true; extraGroups = \"wheel\"; };
+          networking.hostNme = \"a\";
+          services.mine.enable = true;
+        }",
+    )
+    .unwrap();
+    let (code, out) = check(&["--as=NixosModule", file.to_str().unwrap()]);
+    std::fs::remove_file(&file).unwrap();
+    for part in ["expected Int, found", "expected [String], found", "misspelt 'hostName'", r#""errors":3"#] {
+        assert!(code == Some(1) && out.contains(part), "{part}: {out}");
+    }
 }
 
 /// Files of two flakes, each checked against the nixpkgs that it is locked to.

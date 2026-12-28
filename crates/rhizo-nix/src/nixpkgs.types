@@ -275,7 +275,13 @@ type MelpaArgs = DrvArgs & {
 type Import = Any -> Any
 type CallPackage = Any -> { ... } -> Any
 # flake.nix. `FlakeInputs` only has what `outputs` asks for.
-type FlakeLib = Lib & { nixosSystem : Any, nixos : Any, ... }
+type FlakeLib = Lib & {
+    nixosSystem : { modules : [NixosModule], specialArgs? : { ... }, system? : Null | String, ... } -> { ... },
+    nixos : Any, ... }
+type NixosTest = {
+    name? : String, nodes? : { ... : NixosModule }, containers? : { ... : NixosModule }, defaults? : NixosModule,
+    testScript? : String | Path | Drv | (Any -> Any), meta? : { ... }, enableOCR? : Bool, skipLint? : Bool,
+    skipTypeCheck? : Bool, globalTimeout? : Int, interactive? : { ... }, imports? : [Any], ... }
 type NixpkgsFlake = {
     legacyPackages : { ... : Nixpkgs }, lib : FlakeLib, nixosModules : { ... }, outPath : String,
     rev? : String, shortRev? : String, lastModifiedDate? : String, ... }
@@ -430,6 +436,8 @@ lib.length : [Any] -> Int
 lib.unique : [a] -> [a]
 lib.genAttrs : [String] -> (String -> a) -> { ... : a }
 lib.mapAttrs : (String -> a -> b) -> { ... : a } -> { ... : b }
+lib.mapAttrs' : (String -> a -> { name : String, value : b, ... }) -> { ... : a } -> { ... : b }
+lib.nameValuePair : String -> a -> { name : String, value : a }
 lib.mapAttrsToList : (String -> a -> b) -> { ... : a } -> [b]
 lib.filterAttrs : (String -> a -> Bool) -> { ... : a } -> { ... : a }
 lib.attrNames : { ... } -> [String]
