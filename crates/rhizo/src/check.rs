@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rhizo_build::BuildError;
 use rhizo_build::index::{self, Ask};
 use rhizo_build::installable::{self, Pinned};
+use rhizo_core::flake_lock::LockFile;
+use rhizo_core::flake_ref;
 use rhizo_core::json::{self, Json};
 use rhizo_nix::{Diagnostic, Names, Prelude, Session, Shape, position};
 
@@ -57,6 +59,23 @@ fn shape(v: &Json) -> Shape {
         Json::Object(o) => Shape::Set(o.iter().map(|(n, v)| (n.clone(), shape(v))).collect()),
         v => Shape::Kind(v.as_str().unwrap_or("any").to_owned()),
     }
+}
+
+/// The nixpkgs that a file is for: the one that the nearest `flake.lock` above
+/// it names, or that of the registry.
+pub fn nixpkgs_for(file: &Path) -> Result<String, String> {
+    let file = std::path::absolute(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let registry = || "nixpkgs".to_owned();
+    let Some(dir) = file.ancestors().skip(1).find(|d| d.join("flake.nix").exists()) else {
+        return Ok(registry());
+    };
+    let lock = dir.join("flake.lock");
+    let Ok(text) = fs::read_to_string(&lock) else { return Ok(registry()) };
+    let wrong = |e| format!("{}: {e}", lock.display());
+    let lock = LockFile::parse(&text).map_err(wrong)?;
+    let node = lock.resolve(&["nixpkgs".to_owned()]).map_err(wrong)?;
+    let locked = node.and_then(|n| lock.nodes[n].locked.as_ref());
+    Ok(locked.and_then(flake_ref::to_url).unwrap_or_else(registry))
 }
 
 /// Evaluated once for each version of a flake, which takes about 15 seconds.
@@ -172,16 +191,29 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         return Err(format!("check: expected a file\n\n{USAGE}"));
     }
     let expected = o.value("--as");
-    let names = match names(o.value("--nixpkgs").unwrap_or("nixpkgs")) {
-        Ok(n) => n,
-        Err(e) => return fail(e, json),
-    };
+    let mut files = Vec::new();
+    let mut known = BTreeMap::new();
+    for file in &o.args {
+        let nixpkgs = match o.value("--nixpkgs") {
+            Some(flake) => flake.to_owned(),
+            None => nixpkgs_for(Path::new(file))?,
+        };
+        if !known.contains_key(&nixpkgs) {
+            match names(&nixpkgs) {
+                Ok(n) => known.insert(nixpkgs.clone(), n),
+                Err(e) => return fail(e, json),
+            };
+        }
+        files.push((*file, nixpkgs));
+    }
     let next = AtomicUsize::new(0);
     let work = || {
-        let session = Session::new(Prelude::new(Some(&names)));
+        let mut sessions = BTreeMap::new();
         let mut done = Vec::new();
-        while let Some(file) = o.args.get(next.fetch_add(1, Ordering::Relaxed)) {
-            done.push((*file, check_file(file, &session, expected, json)));
+        while let Some((file, nixpkgs)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let new = || Session::new(Prelude::new(Some(&known[nixpkgs])));
+            let session = sessions.entry(nixpkgs).or_insert_with(new);
+            done.push((*file, check_file(file, session, expected, json)));
         }
         done
     };

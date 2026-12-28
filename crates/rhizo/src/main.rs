@@ -101,7 +101,8 @@ commands:
                                       the index; exit 1 if any has no answer
   check [--json] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...
                                       check the types in the `#:` comments of Nix files,
-                                      and names, against a nixpkgs (default nixpkgs);
+                                      and names, against a nixpkgs (default: the one in
+                                      the nearest flake.lock, or else nixpkgs);
                                       --as is the type of files that don't declare one
                                       (default Flake for flake.nix, and for package.nix
                                       Package, what callPackage takes); exit 1 if

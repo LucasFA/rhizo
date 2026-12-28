@@ -24,7 +24,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     if let Some(a) = o.args.first() {
         return Err(format!("lsp: unexpected argument {a:?}\n\n{USAGE}"));
     }
-    let nixpkgs = o.value("--nixpkgs").unwrap_or("nixpkgs").to_owned();
+    let nixpkgs = o.value("--nixpkgs").map(str::to_owned);
     let (send, messages) = mpsc::channel();
     // Reading goes on during a check, which is not worth much if the file has
     // changed again.
@@ -36,7 +36,8 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
             }
         }
     });
-    let serve = move || Server { nixpkgs, prelude: None, files: BTreeMap::new() }.serve(&messages);
+    let serve =
+        move || Server { nixpkgs, preludes: BTreeMap::new(), files: BTreeMap::new() }.serve(&messages);
     let thread = std::thread::Builder::new().stack_size(STACK).spawn(serve);
     let thread = thread.map_err(|e| format!("cannot start a thread: {e}"))?;
     Ok(thread.join().expect("the language server panicked"))
@@ -73,9 +74,10 @@ struct File {
 }
 
 struct Server {
-    nixpkgs: String,
-    /// Made when it is needed.
-    prelude: Option<Rc<Prelude>>,
+    /// For all files, if it was given.
+    nixpkgs: Option<String>,
+    /// By the nixpkgs that they are for, made when they are needed.
+    preludes: BTreeMap<String, Rc<Prelude>>,
     /// Those that are open, by their URI.
     files: BTreeMap<String, File>,
 }
@@ -149,10 +151,15 @@ impl Server {
     }
 
     /// Files on the disk can have changed, so a session isn't kept.
-    fn session(&mut self) -> Session {
-        let prelude = self.prelude.get_or_insert_with(|| {
-            let names = check::names(&self.nixpkgs).map_err(|e| {
-                let text = format!("rhizo can't find out what {} has: {e}", self.nixpkgs);
+    fn session(&mut self, file: &Path) -> Session {
+        let nixpkgs = match &self.nixpkgs {
+            Some(flake) => flake.clone(),
+            // A lock file that is being written may be wrong for a moment.
+            None => check::nixpkgs_for(file).unwrap_or_else(|_| "nixpkgs".into()),
+        };
+        let prelude = self.preludes.entry(nixpkgs).or_insert_with_key(|nixpkgs| {
+            let names = check::names(nixpkgs).map_err(|e| {
+                let text = format!("rhizo can't find out what {nixpkgs} has: {e}");
                 let params = object([("type", Json::Number("1".into())), ("message", string(&text))]);
                 notify("window/showMessage", params);
             });
@@ -162,24 +169,22 @@ impl Server {
     }
 
     fn check_changed(&mut self) {
-        if self.files.values().all(|file| !file.changed) {
-            return;
-        }
-        let session = self.session();
-        for (uri, file) in self.files.iter_mut().filter(|(_, file)| file.changed) {
+        let mut files = std::mem::take(&mut self.files);
+        for (uri, file) in files.iter_mut().filter(|(_, file)| file.changed) {
             file.changed = false;
             let path = path(uri);
             // Only a wrong type for the file would be an error.
-            let found = check::find(&file.text, &path, &session, None).unwrap_or_default();
+            let found = check::find(&file.text, &path, &self.session(&path), None).unwrap_or_default();
             publish(uri, found.iter().map(|d| diagnostic(&file.text, d)).collect());
         }
+        self.files = files;
     }
 
     fn probe(&mut self, uri: &str, src: &str, at: usize) -> Option<Probe> {
         let path = path(uri);
         let parsed = rhizo_nix::parse(src).ok()?;
         let expected = check::usual(&path, &parsed);
-        self.session().probe(&parsed, src, Some(&path), expected, u32::try_from(at).ok()?).ok()
+        self.session(&path).probe(&parsed, src, Some(&path), expected, u32::try_from(at).ok()?).ok()
     }
 
     fn hover(&mut self, params: &Json) -> Option<Json> {

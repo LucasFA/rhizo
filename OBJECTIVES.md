@@ -515,8 +515,9 @@ Open:
     - **`rhizo lsp`** is a language server: editors show the errors of `check`
       as one types, the type of a name, and the names that could be somewhere
       (packages, attributes, a builder's arguments). A check takes 2 to 20 ms.
-  - Open: types for more builders; going to a definition; which nixpkgs a file
-    is for, from the `flake.lock` near it.
+    - A file is checked against the nixpkgs in the nearest `flake.lock` above
+      it, unless `--nixpkgs` names one.
+  - Open: types for more builders; going to a definition.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines

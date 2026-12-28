@@ -152,7 +152,12 @@ const TOOLS: &[Tool] = &[
                 false,
                 "The type of files that don't declare one, such as `Package` for what callPackage takes",
             ),
-            param("nixpkgs", Text, false, "The flake to check names against; default `nixpkgs`"),
+            param(
+                "nixpkgs",
+                Text,
+                false,
+                "The flake to check names against; default: what the nearest `flake.lock` names, or `nixpkgs`",
+            ),
         ],
     },
     Tool {

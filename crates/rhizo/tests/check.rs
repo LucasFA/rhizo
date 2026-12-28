@@ -4,8 +4,11 @@
 use std::process::Command;
 
 fn check(args: &[&str]) -> (Option<i32>, String) {
-    let out =
-        Command::new(env!("CARGO_BIN_EXE_rhizo")).args(["check", "--json"]).args(args).output().unwrap();
+    answer(Command::new(env!("CARGO_BIN_EXE_rhizo")).args(["check", "--json"]).args(args))
+}
+
+fn answer(command: &mut Command) -> (Option<i32>, String) {
+    let out = command.output().unwrap();
     (out.status.code(), String::from_utf8(out.stdout).unwrap() + &String::from_utf8_lossy(&out.stderr))
 }
 
@@ -34,4 +37,40 @@ fn real_packages() {
     let (code, out) = check(&["--as=Package", file.to_str().unwrap()]);
     std::fs::remove_file(&file).unwrap();
     assert!(code == Some(1) && out.contains("did you mean 'version'?"), "{out}");
+}
+
+/// Files of two flakes, each checked against the nixpkgs that it is locked to.
+#[test]
+fn locked_nixpkgs() {
+    let dir = std::env::temp_dir().join(format!("rhizo-check-locked-{}", std::process::id()));
+    let write = |name: &str, text: &str| {
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        file.display().to_string()
+    };
+    let system = format!("{}-linux", std::env::consts::ARCH);
+    let mut files = Vec::new();
+    for (flake, has) in [("a", "old"), ("b", "new")] {
+        let set = format!("{{ lib = {{ }}; stdenv = {{ }}; {has} = {{ }}; }}");
+        let nixpkgs = format!("{{ outputs = _: {{ legacyPackages.{system} = {set}; }}; }}");
+        write(&format!("nixpkgs-{flake}/flake.nix"), &nixpkgs);
+        let path = dir.join(format!("nixpkgs-{flake}")).display().to_string();
+        write(&format!("{flake}/flake.nix"), "{ outputs = _: { }; }");
+        write(
+            &format!("{flake}/flake.lock"),
+            &format!(
+                r#"{{"version":7,"root":"root","nodes":{{"root":{{"inputs":{{"nixpkgs":"n"}}}},
+                  "n":{{"locked":{{"type":"path","path":"{path}"}},"original":{{"type":"indirect","id":"nixpkgs"}}}}}}}}"#
+            ),
+        );
+        files.push(write(&format!("{flake}/pkgs/package.nix"), "{ old }: old"));
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rhizo"));
+    command.args(["check", "--json"]).args(&files).env("XDG_CACHE_HOME", dir.join("cache"));
+    let (code, out) = answer(&mut command);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(out.matches("nixpkgs has no 'old'").count(), 1, "{out}");
+    assert!(out.contains("b/pkgs/package.nix"), "{out}");
 }
