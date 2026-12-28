@@ -184,7 +184,11 @@ fn every_kind_of_line_matches_the_schema() {
       drv = name: script: extra: derivation ({
         inherit name; system = "SYSTEM"; builder = "/bin/sh"; args = [ "-c" script ];
       } // extra);
-      dep = drv "rhizo-json-dep-1" "echo dep > $out" { };
+      src = drv "rhizo-json-src" "echo src > $out" {
+        url = "https://example.org/dep-1.tar"; outputHashAlgo = "sha256"; outputHashMode = "flat";
+        outputHash = "ef8aed55fba64258003f3479ff60a060ddb8301d170110a0d2dfa0ce4ea04eb3";
+      };
+      dep = drv "rhizo-json-dep-1" "echo dep > $out" { inherit src; patches = [ ./fix-CVE-2024-12345.patch ]; };
       old = drv "rhizo-json-dep-2" "echo old > $out" { };
       app = d: drv "rhizo-json-app" "echo building; echo ${d} > $out" { };
     in { packages.SYSTEM = {
@@ -194,6 +198,7 @@ fn every_kind_of_line_matches_the_schema() {
       aborts = dep // { drvPath = abort "no"; };
     }; }; }"#;
     c.write("flake/flake.nix", &flake.replace("SYSTEM", &system));
+    c.write("flake/fix-CVE-2024-12345.patch", "");
     let flake = format!("path:{}", c.dir.join("flake").display());
     let (app, before) = (&*format!("{flake}#app"), &*format!("{flake}#before"));
 
@@ -249,6 +254,27 @@ fn every_kind_of_line_matches_the_schema() {
     c.check("build", &[&root, nowhere, app, before], 0);
     assert_eq!(code(&c.check("build", &[&root, nowhere, &format!("{flake}#fails")], 1)), "build.failed");
     c.check("closure", &[&root, "--offline", app], 0);
+    let packages = c.check("sbom", &[&root, "--offline", app], 0);
+    let dep = packages.iter().find(|p| p.get("root").map(Json::dump) == Some("false".into())).unwrap();
+    let field = |k: &str| dep.get(k).unwrap().dump();
+    assert_eq!(
+        [field("name"), field("version"), field("fixes")],
+        [r#""rhizo-json-dep""#, r#""1""#, r#"["CVE-2024-12345"]"#]
+    );
+    assert_eq!(field("patches"), r#"[{"name":"fix-CVE-2024-12345.patch","url":null}]"#);
+    assert_eq!(
+        field("sources"),
+        r#"[{"hash":"sha256:ef8aed55fba64258003f3479ff60a060ddb8301d170110a0d2dfa0ce4ea04eb3","rev":null,"url":"https://example.org/dep-1.tar"}]"#
+    );
+    let bom = Command::new(RHIZO).args(["sbom", &root, "--offline", app]).output().unwrap().stdout;
+    let bom = json::parse(&String::from_utf8(bom).unwrap()).unwrap();
+    let part = &bom.get("components").and_then(Json::as_array).unwrap()[0];
+    assert_eq!(part.get("name").and_then(Json::as_str), Some("rhizo-json-dep"));
+    let app_uses = bom.get("dependencies").unwrap().dump();
+    assert!(
+        app_uses.contains(&format!(r#""dependsOn":[{}]"#, part.get("bom-ref").unwrap().dump())),
+        "{app_uses}"
+    );
     let value = c.check("eval", &[app], 0);
     assert_eq!(value[0].get("drvPath").and_then(Json::as_str), Some(&*drv));
     assert_eq!(code(&c.check("eval", &[&format!("{flake}#aborts.drvPath")], 1)), "eval.abort");

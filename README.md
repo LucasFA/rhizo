@@ -81,6 +81,16 @@ $ rhizo rebuilds nixpkgs#git zlib | sed -n 5,7p
    2  glibc-2.44  (uses python-3.14.6)
 ```
 
+`rhizo sbom` lists what a package consists of: every program and library in its
+closure, with the addresses and hashes of the sources and with the patches,
+those for CVEs marked. It is a CycloneDX document, which vulnerability scanners
+read, or one line for each package with `--json`. Libraries that a package
+brings along in its own sources, such as Rust crates, are not listed.
+
+```console
+$ rhizo sbom nixpkgs#git > git.cdx.json
+```
+
 `rhizo run` and `rhizo shell` do what `nix run` and `nix shell` do, also on
 machines that don't have Nix. What they need is downloaded or built into rhizo's
 cache, and only the program itself sees it in `/nix/store`:

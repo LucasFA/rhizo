@@ -20,6 +20,7 @@ pub mod realise;
 pub mod resolve;
 pub mod run;
 pub mod sandbox;
+pub mod sbom;
 pub mod scan;
 pub mod source;
 mod tokens;

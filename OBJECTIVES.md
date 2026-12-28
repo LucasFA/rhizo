@@ -550,10 +550,14 @@ Open:
     queries, and `--store-root`, `--cache` and `--trusted-key` fix those
     options for every call, so an agent cannot pick another store or trust
     another key.
-  - Later: `rhizo sbom <installable>` (CycloneDX of a closure, from the
-    derivations' names, versions and sources) and `rhizo audit`, which looks
-    its packages up in a vulnerability database. The graph queries of M2 have
-    what both need.
+  - Done: `rhizo sbom <installable>...`, CycloneDX 1.6 of a closure from its
+    derivations: names, versions, sources with hashes, patches with the CVEs
+    they are named after, and package URLs (`pkg:nix/nixpkgs/<attribute>`) if
+    the index of that nixpkgs is there. For `git`: 84 packages besides itself,
+    all with a source, 82 with a package URL, valid against the schema.
+  - Later: what a package brings along in its sources (the vendored crates of
+    Rust programs, Go and npm modules); licences, which only `meta` has; and
+    `rhizo audit`, which looks packages up in a vulnerability database.
   - Open:
     - Finer capabilities. `--read-only` and the fixed options bound what
       rhizo does, but evaluating a caller's flake still lets Nix fetch into

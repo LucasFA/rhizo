@@ -29,6 +29,9 @@
       "oneOf": [{"$ref": "#/$defs/closurePath"}, {"$ref": "#/$defs/closureSummary"}, {"$ref": "#/$defs/error"}]
     },
     "why": {"oneOf": [{"$ref": "#/$defs/whyFound"}, {"$ref": "#/$defs/whyNotFound"}, {"$ref": "#/$defs/error"}]},
+    "sbom": {
+      "oneOf": [{"$ref": "#/$defs/sbomPackage"}, {"$ref": "#/$defs/sbomSummary"}, {"$ref": "#/$defs/error"}]
+    },
     "rebuilds": {
       "oneOf": [
         {"$ref": "#/$defs/rebuild"}, {"$ref": "#/$defs/rebuildsSummary"}, {"$ref": "#/$defs/rebuildsNotFound"},
@@ -340,6 +343,68 @@
             "missing": {"type": "array", "items": {"$ref": "#/$defs/storePath"}}
           },
           "required": ["before", "after", "missing"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
+    "sbomPackage": {
+      "description": "All that comes from one derivation in the closure, or a file that comes from none.",
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"}, "version": {"type": "string"}, "drv": {"type": ["string", "null"]},
+        "paths": {"type": "array", "items": {"$ref": "#/$defs/storePath"}},
+        "root": {"description": "Whether it was asked for.", "type": "boolean"},
+        "purl": {
+          "description": "Its package URL, if there is an index of the nixpkgs it is from.",
+          "type": ["string", "null"]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": {"type": "string"}, "rev": {"type": ["string", "null"]},
+              "hash": {
+                "description": "Of the file, as `sha256:<hex>`; null for what was unpacked.",
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["url", "rev", "hash"], "additionalProperties": false
+          }
+        },
+        "patches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "url": {"type": ["string", "null"]}},
+            "required": ["name", "url"], "additionalProperties": false
+          }
+        },
+        "fixes": {
+          "description": "The CVEs that patches are named after.",
+          "type": "array", "items": {"type": "string"}
+        },
+        "uses": {
+          "description": "The `drv` of the packages it refers to, or the path of a file without one.",
+          "type": "array", "items": {"type": "string"}
+        }
+      },
+      "required": ["name", "version", "drv", "paths", "root", "purl", "sources", "patches", "fixes", "uses"],
+      "additionalProperties": false
+    },
+    "sbomSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "packages": {"type": "integer"}, "patches": {"type": "integer"},
+            "missing": {
+              "description": "Paths that no source knows. What they refer to may be missing from the list.",
+              "type": "array", "items": {"$ref": "#/$defs/storePath"}
+            }
+          },
+          "required": ["packages", "patches", "missing"], "additionalProperties": false
         }
       },
       "required": ["summary"], "additionalProperties": false

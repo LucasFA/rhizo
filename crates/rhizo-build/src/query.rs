@@ -16,8 +16,9 @@ use rhizo_core::narinfo::NarInfo;
 
 use rhizo_core::store_root::StoreRoot;
 
+use crate::host::Target;
 use crate::index::{self, Entry, Index};
-use crate::installable::{self, Pinned};
+use crate::installable::{self, Instances, Pinned};
 use crate::{BuildError, host, import};
 
 /// Answers for a layer of paths, one per path asked.
@@ -162,7 +163,11 @@ pub fn indexed_roots(dir: &Path, installable: &str) -> Option<Vec<StorePath>> {
 /// [`roots`] of a `.drv` path or flake reference, by evaluating it.
 pub fn evaluated_roots(installable: &str) -> Result<Vec<StorePath>, BuildError> {
     let instances = installable::instantiate(&[installable], import::by_default())?;
-    let target = &instances.targets[0];
+    outputs_of(&instances, &instances.targets[0])
+}
+
+/// The paths of the outputs that a target names.
+pub fn outputs_of(instances: &Instances, target: &Target) -> Result<Vec<StorePath>, BuildError> {
     let drv = instances.derivation(&target.drv_path.to_string())?;
     let mut out = Vec::new();
     for (name, o) in &drv.outputs {

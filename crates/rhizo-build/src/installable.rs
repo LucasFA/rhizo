@@ -237,6 +237,11 @@ impl Pinned {
         flake_ref::to_url(&attrs).unwrap_or_else(|| Json::Object(attrs).dump())
     }
 
+    /// The text of its lock file.
+    pub fn lock(&self) -> Option<&str> {
+        self.lock.as_deref()
+    }
+
     pub fn rev(&self) -> Option<String> {
         self.flake.locked.get("rev").and_then(Json::as_str).map(str::to_owned)
     }

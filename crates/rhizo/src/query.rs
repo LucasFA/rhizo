@@ -45,7 +45,7 @@ fn signed(n: i128) -> String {
 
 /// Runs `body` with the sources the options name, turning errors into the
 /// usual error output.
-fn with_sources(
+pub fn with_sources(
     o: &Opts,
     body: impl FnOnce(&Sources) -> Result<ExitCode, BuildError>,
 ) -> Result<ExitCode, String> {
@@ -73,7 +73,7 @@ fn roots_of(installables: &[&str]) -> Result<Vec<StorePath>, BuildError> {
     Ok(roots)
 }
 
-fn warn_missing(g: &Graph, json: bool) {
+pub fn warn_missing(g: &Graph, json: bool) {
     if json || g.missing().is_empty() {
         return;
     }

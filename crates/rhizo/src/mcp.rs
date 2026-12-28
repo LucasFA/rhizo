@@ -46,6 +46,7 @@ const fn param(name: &'static str, kind: Kind, required: bool, help: &'static st
 
 const INSTALLABLE: &str =
     "A flake reference such as `nixpkgs#hello` or `nixpkgs#git^doc`, a .drv path, or a store path";
+const FLAKE_OR_DRV: &str = "A flake reference such as `nixpkgs#hello`, or a .drv path";
 const STORE_ROOT: Param =
     param("store-root", Text, false, "A directory with rhizo's own store, to look in first");
 const INTO: Param =
@@ -141,6 +142,14 @@ const TOOLS: &[Tool] = &[
             CACHE,
             KEY,
         ],
+    },
+    Tool {
+        name: "sbom",
+        read_only: true,
+        help: "List what a package consists of at run time: each program and library with its version, \
+               the addresses of its sources, its patches, and the CVEs those are named after. Nothing \
+               has to be installed.",
+        params: &[param("installables", Args, true, FLAKE_OR_DRV), STORE_ROOT, OFFLINE, CACHE, KEY],
     },
     Tool {
         name: "rebuilds",
