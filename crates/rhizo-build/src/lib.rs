@@ -14,7 +14,6 @@ pub mod query;
 pub mod realise;
 pub mod sandbox;
 pub mod scan;
-mod weak_hash;
 
 use std::fmt;
 use std::io;

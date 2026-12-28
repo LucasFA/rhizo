@@ -1,4 +1,5 @@
-//! SHA-1 and MD5, only for checking fixed outputs that still declare them.
+//! SHA-1 and MD5, only for fixed outputs that still declare them and for
+//! `builtins.hashString`.
 //! Both are broken against deliberate collisions, so nothing else may rely
 //! on them; old sources in nixpkgs pin them, and Nix accepts them.
 
@@ -129,7 +130,7 @@ fn md5_block(state: &mut [u32; 5], block: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rhizo_core::hash::hex;
+    use crate::hash::hex;
     use std::io::Write as _;
 
     #[test]

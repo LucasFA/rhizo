@@ -1,11 +1,55 @@
-//! Hash helpers: SHA-256, hex, and Nix's XOR hash compression.
+//! Hash helpers: the algorithms of fixed outputs, hex, and Nix's XOR hash
+//! compression.
 
-use sha2::{Digest, Sha256};
+use crate::weak_hash::WeakHash;
+use sha2::{Digest, Sha256, Sha512};
+use std::io;
 
 pub type Sha256Hash = [u8; 32];
 
 pub fn sha256(data: impl AsRef<[u8]>) -> Sha256Hash {
     Sha256::digest(data.as_ref()).into()
+}
+
+/// Any of the algorithms that Nix has without experimental features.
+pub enum Hasher {
+    Sha256(Sha256),
+    Sha512(Sha512),
+    Weak(WeakHash),
+}
+
+impl Hasher {
+    pub fn new(algo: &str) -> Option<Self> {
+        Some(match algo {
+            "sha256" => Hasher::Sha256(Sha256::new()),
+            "sha512" => Hasher::Sha512(Sha512::new()),
+            "sha1" => Hasher::Weak(WeakHash::sha1()),
+            "md5" => Hasher::Weak(WeakHash::md5()),
+            _ => return None,
+        })
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        match self {
+            Hasher::Sha256(h) => h.finalize().to_vec(),
+            Hasher::Sha512(h) => h.finalize().to_vec(),
+            Hasher::Weak(h) => h.finish(),
+        }
+    }
+}
+
+impl io::Write for Hasher {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        match self {
+            Hasher::Sha256(h) => h.write(data),
+            Hasher::Sha512(h) => h.write(data),
+            Hasher::Weak(h) => h.write(data),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 pub fn hex(bytes: &[u8]) -> String {

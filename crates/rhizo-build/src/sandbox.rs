@@ -24,7 +24,6 @@ use rhizo_core::narinfo::NarInfo;
 use rhizo_core::store_path::IngestionMethod;
 use rhizo_core::store_root::StoreRoot;
 use rhizo_core::{StorePath, hash, nar, nixbase32};
-use sha2::{Digest, Sha256, Sha512};
 
 use crate::BuildError;
 use crate::host::Settings;
@@ -34,7 +33,6 @@ use rhizo_core::json::{self, Json};
 use crate::attrs_sh::attrs_sh;
 use crate::export_graph;
 use crate::scan::RefScanner;
-use crate::weak_hash::WeakHash;
 
 /// The sandbox's fixed facts, which go into provenance.
 #[derive(Debug, Clone)]
@@ -512,33 +510,17 @@ fn check_fixed_output(
     algo: &str,
     want_hex: &str,
 ) -> Result<(), String> {
-    fn digest<D: Digest + Write>(path: &Path, method: IngestionMethod) -> io::Result<Vec<u8>> {
-        let mut d = D::new();
-        feed(path, method, &mut d)?;
-        Ok(d.finalize().to_vec())
-    }
-    fn weak(path: &Path, method: IngestionMethod, mut h: WeakHash) -> io::Result<Vec<u8>> {
-        feed(path, method, &mut h)?;
-        Ok(h.finish())
-    }
-    fn feed(path: &Path, method: IngestionMethod, to: &mut impl Write) -> io::Result<()> {
-        match method {
-            IngestionMethod::Recursive => nar::dump(path, to),
-            _ => io::copy(&mut File::open(path)?, to).map(|_| ()),
-        }
-    }
     if method == IngestionMethod::Flat && !fs::symlink_metadata(path).map_err(|e| e.to_string())?.is_file() {
         return Err("flat fixed output is not a regular file".into());
     }
-    let got = match algo {
-        "sha256" => digest::<Sha256>(path, method),
-        "sha512" => digest::<Sha512>(path, method),
-        "sha1" => weak(path, method, WeakHash::sha1()),
-        "md5" => weak(path, method, WeakHash::md5()),
-        other => return Err(format!("unsupported fixed-output hash algorithm {other}")),
+    let unsupported = || format!("unsupported fixed-output hash algorithm {algo}");
+    let mut hasher = hash::Hasher::new(algo).ok_or_else(unsupported)?;
+    match method {
+        IngestionMethod::Recursive => nar::dump(path, &mut hasher),
+        _ => File::open(path).and_then(|mut f| io::copy(&mut f, &mut hasher)).map(|_| ()),
     }
     .map_err(|e| e.to_string())?;
-    let got = hash::hex(&got);
+    let got = hash::hex(&hasher.finish());
     if got != want_hex {
         let m = match method {
             IngestionMethod::Recursive => "r:",

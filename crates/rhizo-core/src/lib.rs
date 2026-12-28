@@ -20,6 +20,7 @@ pub mod store;
 pub mod store_path;
 pub mod store_root;
 pub mod tasks;
+mod weak_hash;
 
 pub use derivation::{Derivation, DrvError, DrvHasher};
 pub use store_path::StorePath;
