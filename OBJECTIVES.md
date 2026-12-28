@@ -277,6 +277,11 @@ Open:
     of every line each command prints with `--json`. A test runs the commands,
     checks every line, and fails if a kind of line in the schema is never
     printed.
+  - Done: auditing. `scripts/audit` checks dependencies against RustSec, their
+    licences and sources (`deny.toml`, cargo-deny), and the CI workflows
+    (zizmor), and writes a CycloneDX SBOM. CI runs it on every push and once
+    a week, because advisories appear without a change here. The first run
+    found RUSTSEC-2026-0344 in `ruzstd`.
 - **M1. Store and derivations (C0, C1).**
   - Done:
     - Nix base 32, store paths (text, source, output, fixed output), NAR
@@ -471,6 +476,10 @@ Open:
     queries, and `--store-root`, `--cache` and `--trusted-key` fix those
     options for every call, so an agent cannot pick another store or trust
     another key.
+  - Later: `rhizo sbom <installable>` (CycloneDX of a closure, from the
+    derivations' names, versions and sources) and `rhizo audit`, which looks
+    its packages up in a vulnerability database. The graph queries of M2 have
+    what both need.
   - Open:
     - Finer capabilities. `--read-only` and the fixed options bound what
       rhizo does, but evaluating a caller's flake still lets Nix fetch into
@@ -488,6 +497,11 @@ Open:
 - D2: whether types are comments, so that a file stays plain Nix, or new syntax
   that is compiled away.
 - D7: how a typed language and flakes meet.
+- **Licence.** The repository is public but has none, so nobody else may use
+  or change rhizo.
+- **xz decoder.** `lzma-rs` keeps its output in memory without a limit: an xz
+  file of 87 KB makes rhizo use 1.2 GB, before any hash can be checked. No
+  advisory covers it. `lzma-rust2` would replace it, one crate for another.
 - Does "typed" need soundness guarantees? A Lean model of the type system could
   prove it, while the implementation stays in Rust.
 

@@ -108,6 +108,10 @@ Context Protocol. For Claude Code: `claude mcp add rhizo -- rhizo mcp --read-onl
 Without `--read-only` it can also build and install, into the
 `--store-root=DIR` that you give it.
 
+`scripts/audit` checks rhizo's dependencies for known vulnerabilities, licences
+and sources, checks the CI workflows, and writes an SBOM. CI also runs it every
+week.
+
 Until rhizo has its own daemon, it writes to a separate *store root*
 (`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
 therefore hashes, are unchanged.

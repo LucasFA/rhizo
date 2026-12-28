@@ -1,0 +1,38 @@
+# What dependencies may be, checked by scripts/audit (cargo-deny).
+
+[graph]
+# The systems in flake.nix.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+# Vulnerable, unsound, unmaintained and yanked crates all fail. To accept an
+# advisory, list it in `ignore` with a reason.
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[licenses]
+# Permissive licences only. A new one has to be added here on purpose.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    # Mozilla's list of root certificates, in webpki-roots.
+    "CDLA-Permissive-2.0",
+    # Unicode's tables, in unicode-ident.
+    "Unicode-3.0",
+]
+# rhizo's own crates: rhizo has no licence yet (OBJECTIVES.md §9).
+private = { ignore = true }
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Our own crates depend on each other by path.
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io: no git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"

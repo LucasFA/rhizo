@@ -2,6 +2,7 @@
 name = "rhizo-build"
 description = "Realising derivations: planning, substitution, and building in a sandbox"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 

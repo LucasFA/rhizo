@@ -48,6 +48,15 @@
             rust-analyzer
           ];
         };
+        # For scripts/audit.
+        audit = pkgs.mkShell {
+          packages = with pkgs; [
+            cargo
+            cargo-cyclonedx
+            cargo-deny
+            zizmor
+          ];
+        };
       });
 
       formatter = forAll (pkgs: pkgs.nixfmt);

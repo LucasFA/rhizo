@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Audits what rhizo is made of:
+#   - dependencies: known vulnerabilities, licences and sources (deny.toml)
+#   - the CI workflows (zizmor)
+# and writes an SBOM of the `rhizo` binary (CycloneDX) to target/rhizo.cdx.json.
+#
+# Needs the network, for the RustSec advisory database.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 2
+if [ "${1:-}" != --in-shell ]; then
+  exec nix develop .#audit -c "$0" --in-shell
+fi
+
+failed=0
+cargo deny --locked check || failed=1
+zizmor --offline .github/workflows || failed=1
+
+# The same commit gives the same SBOM, wherever it is checked out. (The
+# shell sets a date of its own, in 1980.)
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+export SOURCE_DATE_EPOCH
+mkdir -p target
+if cargo cyclonedx -q --manifest-path crates/rhizo/Cargo.toml --format json --spec-version 1.5 \
+  --override-filename rhizo.cdx; then
+  # It writes one next to each Cargo.toml. That of the binary has them all.
+  sed "s|file://$PWD/|file:///rhizo/|g" crates/rhizo/rhizo.cdx.json >target/rhizo.cdx.json || failed=1
+  rm -f crates/*/rhizo.cdx.json
+  echo "SBOM: target/rhizo.cdx.json"
+else
+  failed=1
+fi
+exit "$failed"

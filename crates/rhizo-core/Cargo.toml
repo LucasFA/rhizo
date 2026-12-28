@@ -2,6 +2,7 @@
 name = "rhizo-core"
 description = "Store paths, derivations and NAR: the data model rhizo shares with Nix"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 

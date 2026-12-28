@@ -2,6 +2,7 @@
 name = "rhizo"
 description = "The rhizo command-line interface"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 

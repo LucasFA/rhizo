@@ -2,6 +2,7 @@
 name = "rhizo-cache"
 description = "Binary cache client: narinfo signatures, NAR download and substitution"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 
