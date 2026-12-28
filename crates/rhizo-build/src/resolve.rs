@@ -166,8 +166,8 @@ fn now(attrs: &Attrs, before: Option<&Attrs>, dir: &Path) -> Result<(Attrs, Path
         Some("git") => {
             let url = text(attrs, "url").unwrap_or_default();
             let (name, rev) = match text(attrs, "rev") {
-                Some(rev) if text(attrs, "ref").is_some() => (String::new(), rev.to_owned()),
-                Some(rev) => (remote_ref(url, None)?.0, rev.to_owned()),
+                // As Nix does since 2.36. Before, it asked for the default branch.
+                Some(rev) => ("HEAD".to_owned(), rev.to_owned()),
                 None => remote_ref(url, text(attrs, "ref"))?,
             };
             if text(attrs, "ref").is_none() {

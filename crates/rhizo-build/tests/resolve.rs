@@ -34,6 +34,13 @@ fn have_nix() -> bool {
     ok
 }
 
+fn is_old_nix() -> bool {
+    let out = Command::new("nix").arg("--version").output().unwrap().stdout;
+    let version = String::from_utf8(out).unwrap().split(' ').next_back().unwrap().to_owned();
+    let mut parts = version.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+    (parts.next(), parts.next()) < (Some(2), Some(36))
+}
+
 /// The locked reference from Nix, or `None` if it refuses.
 fn from_nix(reference: &str) -> Option<Attrs> {
     let out = Command::new("nix")
@@ -54,7 +61,11 @@ fn compare(references: &[String], dir: &Path) {
                 let attrs = flake_ref::parse(reference, true).unwrap();
                 let dir = dir.join(i.to_string());
                 match (from_nix(reference), resolve::lock(&attrs, Registries::All, &dir)) {
-                    (Some(nix), Ok(ours)) => {
+                    (Some(mut nix), Ok(ours)) => {
+                        // Before Nix 2.36, that was the default branch.
+                        if ours.locked.get("ref").and_then(Json::as_str) == Some("HEAD") && is_old_nix() {
+                            nix.insert("ref".into(), ours.locked["ref"].clone());
+                        }
                         let (nix, locked) =
                             (Json::Object(nix).dump(), Json::Object(ours.locked.clone()).dump());
                         assert_eq!(locked, nix, "{reference}");
