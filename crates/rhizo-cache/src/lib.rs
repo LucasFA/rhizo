@@ -5,8 +5,10 @@
 //! names. Only the narinfo's fingerprint is signed, so everything downloaded
 //! is checked against the signed NAR hash before it becomes valid.
 
+pub mod gzip;
 pub mod keys;
 pub mod substitute;
+pub mod tar;
 
 use std::fmt;
 use std::io::{self, Read};
@@ -235,12 +237,13 @@ impl BinaryCache {
 /// Memory for decoding xz, which the file itself asks for. `xz -9` needs 65 MiB.
 const XZ_MEMORY_KIB: u32 = 128 * 1024;
 
-/// Wraps `r` in a decoder for `compression` (`none`, `zstd` or `xz`).
+/// Wraps `r` in a decoder for `compression` (`none`, `zstd`, `xz` or `gzip`).
 pub fn decompress(compression: &str, r: Box<dyn Read + Send>) -> Result<Box<dyn Read + Send>, CacheError> {
     match compression {
         "none" | "" => Ok(r),
         "zstd" => Ok(Box::new(ZstdFrames { decoder: None, source: Some(r) })),
         "xz" => Ok(Box::new(lzma_rust2::XzReader::new_mem_limit(r, true, XZ_MEMORY_KIB))),
+        "gzip" => Ok(Box::new(gzip::Gzip::new(r))),
         other => Err(CacheError::Unsupported(format!("compression {other:?}"))),
     }
 }
