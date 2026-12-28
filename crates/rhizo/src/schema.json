@@ -56,6 +56,9 @@
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
     },
+    "flake follows": {
+      "oneOf": [{"$ref": "#/$defs/replacedInput"}, {"$ref": "#/$defs/followsSummary"}, {"$ref": "#/$defs/error"}]
+    },
     "clean": {
       "oneOf": [{"$ref": "#/$defs/cleanedItem"}, {"$ref": "#/$defs/cleanSummary"}, {"$ref": "#/$defs/error"}]
     },
@@ -572,6 +575,38 @@
           },
           "required": ["inputs", "lockVersion", "duplicates"],
           "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
+    "replacedInput": {
+      "description": "An input of an input that isn't what a flake that has it was locked with.",
+      "type": "object",
+      "properties": {
+        "input": {"type": "string"},
+        "follows": {
+          "description": "null if it is replaced by another reference.",
+          "type": ["array", "null"], "items": {"type": "string"}
+        },
+        "change": {"enum": ["newer", "older", "other-version", "other-source"]},
+        "url": {"type": "string"}, "lastModified": {"type": ["integer", "null"]},
+        "lockedBy": {"description": "The input whose own flake.lock has `was`.", "type": "string"},
+        "was": {
+          "type": "object",
+          "properties": {"url": {"type": "string"}, "lastModified": {"type": ["integer", "null"]}},
+          "required": ["url", "lastModified"], "additionalProperties": false
+        }
+      },
+      "required": ["input", "follows", "change", "url", "lastModified", "lockedBy", "was"],
+      "additionalProperties": false
+    },
+    "followsSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {"inputs": {"type": "integer"}, "replaced": {"type": "integer"}},
+          "required": ["inputs", "replaced"], "additionalProperties": false
         }
       },
       "required": ["summary"], "additionalProperties": false

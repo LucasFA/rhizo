@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rhizo_build::installable;
-use rhizo_core::flake_lock::{self, LockFile};
+use rhizo_core::flake_lock::{self, Input, LockFile};
 use rhizo_core::flake_ref;
 use rhizo_core::json::Json;
 use rhizo_eval::{Change, Update, input_path};
@@ -17,7 +17,7 @@ use crate::{Opts, json_str};
 
 /// What makes two locked inputs "the same source at different versions":
 /// the repository, URL or path, without revision or hash.
-fn identity(locked: &BTreeMap<String, Json>) -> Option<String> {
+pub(crate) fn identity(locked: &BTreeMap<String, Json>) -> Option<String> {
     let s = |k: &str| locked.get(k).and_then(Json::as_str);
     Some(match s("type")? {
         t @ ("github" | "gitlab" | "sourcehut") => format!(
@@ -33,28 +33,43 @@ fn identity(locked: &BTreeMap<String, Json>) -> Option<String> {
     })
 }
 
-pub fn inputs(o: &Opts) -> Result<ExitCode, String> {
+/// The lock file that the arguments name, or how to exit if it is wrong.
+pub(crate) fn read(o: &Opts, command: &str) -> Result<Result<(LockFile, Vec<Input>), ExitCode>, String> {
     let json = o.has("--json");
     let arg = match o.args[..] {
         [] => ".",
         [a] => a,
-        _ => return Err("flake inputs: expected at most one flake directory or flake.lock".into()),
+        _ => return Err(format!("flake {command}: expected at most one flake directory or flake.lock")),
     };
     let file: PathBuf =
         if Path::new(arg).is_dir() { Path::new(arg).join("flake.lock") } else { PathBuf::from(arg) };
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let lock = match LockFile::parse(&text).and_then(|l| l.inputs().map(|i| (l, i))) {
-        Ok(x) => x,
+    match LockFile::parse(&text).and_then(|l| l.inputs().map(|i| (l, i))) {
+        Ok(found) => Ok(Ok(found)),
         Err(e) => {
             if json {
                 outln!(r#"{{"error":{{"code":"{}","message":{}}}}}"#, e.code(), json_str(&e.to_string()));
             } else {
                 eprintln!("rhizo: {}: {e}", file.display());
             }
-            return Ok(ExitCode::from(2));
+            Ok(Err(ExitCode::from(2)))
         }
+    }
+}
+
+/// Without the NAR hash, which makes lines unreadable. `--json` has it.
+pub(crate) fn short(url: &str) -> String {
+    let (base, q) = url.split_once('?').unwrap_or((url, ""));
+    let q: Vec<&str> = q.split('&').filter(|kv| !kv.is_empty() && !kv.starts_with("narHash=")).collect();
+    if q.is_empty() { base.to_owned() } else { format!("{base}?{}", q.join("&")) }
+}
+
+pub fn inputs(o: &Opts) -> Result<ExitCode, String> {
+    let json = o.has("--json");
+    let (lock, inputs) = match read(o, "inputs")? {
+        Ok(found) => found,
+        Err(code) => return Ok(code),
     };
-    let (lock, inputs) = lock;
 
     let width = inputs.iter().map(|i| i.path.join("/").chars().count()).max().unwrap_or(0);
     for i in &inputs {
@@ -90,15 +105,9 @@ pub fn inputs(o: &Opts) -> Result<ExitCode, String> {
             (Some(f), Some(_)) => format!("follows {}", f.join("/")),
             (Some(f), None) => format!("follows {} (which does not exist)", f.join("/")),
             (None, _) => {
-                // The NAR hash makes lines unreadable; --json has it.
-                let short = url.map(|u| {
-                    let (base, q) = u.split_once('?').unwrap_or((&u, ""));
-                    let q: Vec<&str> =
-                        q.split('&').filter(|kv| !kv.is_empty() && !kv.starts_with("narHash=")).collect();
-                    if q.is_empty() { base.to_owned() } else { format!("{base}?{}", q.join("&")) }
-                });
-                let mut s =
-                    short.unwrap_or_else(|| locked.map_or("?".into(), |l| Json::Object(l.clone()).dump()));
+                let mut s = url
+                    .map(|url| short(&url))
+                    .unwrap_or_else(|| locked.map_or("?".into(), |l| Json::Object(l.clone()).dump()));
                 if let Some(m) = modified {
                     s.push_str(&format!(" ({})", flake_lock::date(m)));
                 }

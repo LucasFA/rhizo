@@ -196,6 +196,14 @@ const TOOLS: &[Tool] = &[
         params: &[param("flake", Arg, true, "The flake's directory, or its flake.lock")],
     },
     Tool {
+        name: "flake_follows",
+        read_only: true,
+        help: "List the inputs of inputs that aren't what the flakes that have them were locked with, because \
+               of `follows` or another reference. If something of an input fails to build, one of these may \
+               be why. Downloads the flakes to see their flake.lock.",
+        params: &[param("flake", Arg, true, "The flake's directory, or its flake.lock")],
+    },
+    Tool {
         name: "flake_lock",
         read_only: false,
         help: "Bring the flake.lock of a flake on this computer up to date with its flake.nix, and list what \

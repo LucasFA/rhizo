@@ -207,6 +207,36 @@ fn every_kind_of_line_matches_the_schema() {
     c.check("flake lock", &["--check", &locks], 0);
     assert_eq!(code(&c.check("flake lock", &["--update=nope", &locks], 1)), "eval.flake-lock");
 
+    // `mid` was locked with `leaf`, and `far` with that `mid`.
+    let path = |name: &str| format!("path:{}", c.dir.join(name).display());
+    let with = |inputs: &str| format!("{{ inputs = {{ {inputs} }}; outputs = _: {{ }}; }}");
+    c.write("mid/flake.nix", &with(&format!("leaf.url = \"{}\";", path("leaf"))));
+    c.check("flake lock", &[&path("mid")], 0);
+    c.write("far/flake.nix", &with(&format!("mid.url = \"{}\";", path("mid"))));
+    c.check("flake lock", &[&path("far")], 0);
+    c.write("other/flake.nix", "{ outputs = _: { other = 1; }; }");
+    let far = format!("far.url = \"{}\"; other.url = \"{}\";", path("far"), path("other"));
+    let replaced = |more: &str| {
+        c.write("top/flake.nix", &with(&format!("{far} {more}")));
+        c.check("flake lock", &[&path("top")], 0);
+        let lines = c.check("flake follows", &[&c.dir.join("top").display().to_string()], 0);
+        let (summary, lines) = lines.split_last().unwrap();
+        assert!(summary.dump().contains(&format!("\"replaced\":{}", lines.len())), "{}", summary.dump());
+        let text = |l: &Json, key: &str| l.get(key).and_then(Json::as_str).unwrap().to_owned();
+        let show = |l: &Json| [text(l, "input"), text(l, "change"), text(l, "lockedBy")].join(" ");
+        lines.iter().map(show).collect::<Vec<_>>()
+    };
+    assert_eq!(replaced(""), [""; 0]);
+    let leaf = "far.inputs.mid.inputs.leaf.follows = \"other\";";
+    assert_eq!(replaced(leaf), ["far/mid/leaf other-source far"]);
+    // The new `mid` has a lock file, which says what it had.
+    c.write("mid2/flake.nix", &with(&format!("leaf.url = \"{}\";", path("other"))));
+    c.check("flake lock", &[&path("mid2")], 0);
+    let mid = format!("far.inputs.mid.url = \"{}\";", path("mid2"));
+    assert_eq!(replaced(&mid), ["far/mid other-source far"]);
+    let both = format!("{mid} far.inputs.mid.inputs.leaf.url = \"{}\";", path("leaf"));
+    assert_eq!(replaced(&both), ["far/mid other-source far", "far/mid/leaf other-source far/mid"]);
+
     let drv = run(&["nix", "eval", "--raw", &format!("{app}.drvPath")]);
     c.check("drv check", &["--closure", &drv], 0);
     c.check("drv check", &["/nonexistent.drv"], 1);

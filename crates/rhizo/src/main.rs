@@ -29,6 +29,7 @@ mod check;
 mod clean;
 mod eval;
 mod flake;
+mod follows;
 mod index;
 mod lsp;
 mod mcp;
@@ -142,6 +143,11 @@ commands:
                                       (default ./flake.lock): what each resolves to,
                                       `follows` included, and sources locked at more
                                       than one version; nothing is fetched
+  flake follows [--json] [<dir>|<flake.lock>]
+                                      list the inputs of inputs that aren't what the flakes
+                                      that have them were locked with, because of `follows`
+                                      or another reference, and how much newer or older
+                                      they are; downloads the flakes to see their flake.lock
   flake lock [--json] [--check] [--update=INPUT]... [--update-all] [<flake>]
                                       bring the flake.lock of a flake on this computer up
                                       to date (default: the one here), as `nix flake lock`
@@ -324,6 +330,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             eval::run(&Opts::parse(rest, &["--json", "--impure", "--system=", "--file=", "--expr="])?)
         }
         ["flake", "inputs", rest @ ..] => flake::inputs(&Opts::parse(rest, &["--json"])?),
+        ["flake", "follows", rest @ ..] => follows::follows(&Opts::parse(rest, &["--json"])?),
         ["flake", "lock", rest @ ..] => {
             flake::lock(&Opts::parse(rest, &["--json", "--check", "--update=", "--update-all"])?)
         }

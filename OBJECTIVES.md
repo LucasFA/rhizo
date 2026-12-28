@@ -286,8 +286,8 @@ Open:
 - **Typed flake outputs:** use the output schema as the first typed interface,
   since `packages.<system>.<name>` is a derivation and `devShells` the same.
 - **`follows` safety:** a `follows` can silently swap an input's dependency.
-  Surface the effect in plans, and warn when the substituted input differs
-  from the one locked upstream (§10, "How safe is follows?").
+  `rhizo flake follows` lists those that differ from what is locked upstream
+  (§10, "How safe is follows?"). Open: show the effect in plans.
 
 ## 8. Milestones
 
