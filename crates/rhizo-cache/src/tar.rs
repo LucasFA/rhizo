@@ -84,21 +84,22 @@ fn clear(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Unpacks into `dest`, an empty directory.
-pub fn unpack(mut from: impl Read, dest: &Path) -> io::Result<()> {
+/// Unpacks into `dest`, an empty directory. Gives the time (in seconds since
+/// 1970) of what was changed last.
+pub fn unpack(mut from: impl Read, dest: &Path) -> io::Result<u64> {
     // Of the next file, from headers before its own.
-    let (mut long_name, mut long_link, mut long_size) = (None, None, None);
-    let mut any = false;
+    let (mut long_name, mut long_link, mut long_size, mut long_time) = (None, None, None, None);
+    let (mut any, mut newest) = (false, 0);
     loop {
         let mut header = [0u8; BLOCK];
         match from.read(&mut header)? {
             // Some don't end with the empty blocks that they should.
-            0 if any => return Ok(()),
+            0 if any => return Ok(newest),
             n => from.read_exact(&mut header[n..])?,
         }
         if header == [0; BLOCK] {
             // Read to the end, so that a broken compressed file is noticed.
-            return io::copy(&mut from, &mut io::sink()).map(drop);
+            return io::copy(&mut from, &mut io::sink()).map(|_| newest);
         }
         let sum: u64 = header.iter().map(|b| u64::from(*b)).sum();
         let own: u64 = header[148..156].iter().map(|b| u64::from(*b)).sum();
@@ -134,6 +135,13 @@ pub fn unpack(mut from: impl Read, dest: &Path) -> io::Result<()> {
                                 let n = std::str::from_utf8(&value).ok().and_then(|n| n.parse().ok());
                                 long_size = Some(n.ok_or_else(|| bad("a wrong size"))?);
                             }
+                            b"mtime" => {
+                                // It can have a fraction.
+                                let whole = value.split(|b| *b == b'.').next().unwrap_or_default();
+                                let n = std::str::from_utf8(whole).ok().and_then(|n| n.parse::<i64>().ok());
+                                let n = n.ok_or_else(|| bad("a wrong time"))?;
+                                long_time = Some(u64::try_from(n).unwrap_or(0));
+                            }
                             _ => {}
                         }
                     }
@@ -148,6 +156,10 @@ pub fn unpack(mut from: impl Read, dest: &Path) -> io::Result<()> {
             let name = long_name.take().unwrap_or(name);
             let link = long_link.take().unwrap_or_else(|| text(&header[157..257]));
             long_size = None;
+            newest = newest.max(match long_time.take() {
+                Some(time) => time,
+                None => number(&header[136..148])?,
+            });
             let path = inside(dest, &name)?;
             match kind {
                 b'5' => {

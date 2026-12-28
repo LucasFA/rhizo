@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rhizo_cache::{CacheError, Client, decompress, tar};
+use rhizo_cache::{Body, CacheError, Client, decompress, tar};
 use rhizo_core::flake_ref::{self, Attrs};
 use rhizo_core::json::Json;
 use rhizo_core::{base64, flake_lock, nar};
 
-use crate::BuildError;
+use crate::{BuildError, resolve};
 
 /// Where sources are kept: `~/.cache/rhizo/sources`.
 pub fn directory() -> Result<PathBuf, BuildError> {
@@ -74,6 +74,69 @@ pub fn fetch(locked: &Attrs, dir: &Path) -> Result<PathBuf, BuildError> {
     }
     let scratch = Scratch::new(dir)?;
     let tree = scratch.0.join("source");
+    download(locked, &scratch.0, &tree)?;
+    check(&tree)?;
+    keep(&tree, &kept)
+}
+
+/// Gets the source for a reference that names a commit, or an address, but
+/// has no NAR hash yet. Gives it with the hash and the like.
+pub fn get(attrs: &Attrs, dir: &Path) -> Result<(Attrs, PathBuf), BuildError> {
+    let scratch = Scratch::new(dir)?;
+    let tree = scratch.0.join("source");
+    let time = download(attrs, &scratch.0, &tree)?;
+    let mut locked = attrs.clone();
+    let text = |key: &str| attrs.get(key).and_then(Json::as_str);
+    if let (Some("git"), Some(url), Some(rev)) = (text("type"), text("url"), text("rev")) {
+        let shallow = attrs.get("shallow") == Some(&Json::Bool(true));
+        let (time, count) = git_history(url, text("ref"), rev, shallow, &scratch.0)?;
+        locked.entry("lastModified".into()).or_insert(Json::Number(time));
+        if let Some(count) = count {
+            locked.entry("revCount".into()).or_insert(Json::Number(count));
+        }
+    }
+    add(locked, time, &tree, dir)
+}
+
+/// As `get`, from a tarball that is being downloaded.
+pub fn get_from(body: Body, attrs: &Attrs, dir: &Path) -> Result<(Attrs, PathBuf), BuildError> {
+    let scratch = Scratch::new(dir)?;
+    let tree = scratch.0.join("source");
+    let time = unpack(body, &scratch.0, &tree)?;
+    add(attrs.clone(), Some(time), &tree, dir)
+}
+
+fn add(
+    mut locked: Attrs,
+    time: Option<u64>,
+    tree: &Path,
+    dir: &Path,
+) -> Result<(Attrs, PathBuf), BuildError> {
+    if let Some(time) = time.filter(|t| *t > 0) {
+        locked.entry("lastModified".into()).or_insert(Json::Number(time.to_string()));
+    }
+    let hash = base64::encode(&nar::hash_path(tree)?.0);
+    locked.insert("narHash".into(), Json::String(format!("sha256-{hash}")));
+    let store_path = flake_lock::store_path(&locked).expect("it has a NAR hash");
+    let path = keep(tree, &dir.join(store_path.base_name()))?;
+    Ok((locked, path))
+}
+
+fn keep(tree: &Path, kept: &Path) -> Result<PathBuf, BuildError> {
+    // Another process may have been faster.
+    match fs::rename(tree, kept) {
+        Err(e) if fs::symlink_metadata(kept).is_err() => Err(e.into()),
+        _ => Ok(kept.to_owned()),
+    }
+}
+
+/// Downloads to `tree`, and gives the time of the last change if the files
+/// say so.
+fn download(locked: &Attrs, scratch: &Path, tree: &Path) -> Result<Option<u64>, BuildError> {
+    let name = || flake_ref::to_url(locked).unwrap_or_else(|| Json::Object(locked.clone()).dump());
+    let failed = |what: String| BuildError::Host(format!("{}: {what}", name()));
+    let text = |key: &str| locked.get(key).and_then(Json::as_str);
+    let need = |key: &str| text(key).ok_or_else(|| failed(format!("it has no '{key}'")));
     let path = |key: &str| need(key).map(|s| flake_ref::encode(s, ""));
     let url = match need("type")? {
         "github" => match text("host") {
@@ -113,32 +176,23 @@ pub fn fetch(locked: &Attrs, dir: &Path) -> Result<PathBuf, BuildError> {
             {
                 return Err(BuildError::Unsupported(format!("submodules and LFS, for {}", name())));
             }
-            git_tree(need("url")?, text("ref"), need("rev")?, &scratch.0, &tree)?;
-            String::new()
+            git_tree(need("url")?, text("ref"), need("rev")?, scratch, tree)?;
+            return Ok(None);
         }
         kind => return Err(BuildError::Unsupported(format!("flake inputs of type {kind:?}"))),
     };
-    if !url.is_empty() {
-        let missing = || CacheError::Http { url: url.clone(), reason: "not found".into() };
-        let body = Client::default().get(&url)?.ok_or_else(missing)?;
-        if text("type") == Some("file") {
-            let mut body = body;
-            io::copy(&mut body, &mut fs::File::create_new(&tree)?)?;
-        } else {
-            unpack(body, &scratch.0, &tree).map_err(|e| failed(format!("cannot unpack it: {e}")))?;
-        }
+    let missing = || CacheError::Http { url: url.clone(), reason: "not found".into() };
+    let mut body = Client::default().get(&url)?.ok_or_else(missing)?;
+    if text("type") == Some("file") {
+        io::copy(&mut body, &mut fs::File::create_new(tree)?)?;
+        return Ok(None);
     }
-    check(&tree)?;
-    // Another process may have been faster.
-    match fs::rename(&tree, &kept) {
-        Err(e) if fs::symlink_metadata(&kept).is_err() => Err(e.into()),
-        _ => Ok(kept),
-    }
+    unpack(body, scratch, tree).map(Some).map_err(|e| failed(format!("cannot unpack it: {e}")))
 }
 
 /// Unpacks a tar file with any compression. If all of it is in a single
 /// directory, that is the source.
-fn unpack(mut from: Box<dyn Read + Send>, scratch: &Path, tree: &Path) -> Result<(), BuildError> {
+fn unpack(mut from: Body, scratch: &Path, tree: &Path) -> Result<u64, BuildError> {
     let mut start = Vec::new();
     (&mut from).take(6).read_to_end(&mut start)?;
     let compression = match &start[..] {
@@ -151,17 +205,18 @@ fn unpack(mut from: Box<dyn Read + Send>, scratch: &Path, tree: &Path) -> Result
     };
     let all = scratch.join("all");
     fs::create_dir(&all)?;
-    tar::unpack(decompress(compression, Box::new(io::Cursor::new(start).chain(from)))?, &all)?;
+    let time = tar::unpack(decompress(compression, Box::new(io::Cursor::new(start).chain(from)))?, &all)?;
     let mut entries = fs::read_dir(&all)?;
     let single = match (entries.next().transpose()?, entries.next()) {
         (Some(only), None) if only.file_type()?.is_dir() => only.path(),
         _ => all,
     };
-    Ok(fs::rename(single, tree)?)
+    fs::rename(single, tree)?;
+    Ok(time)
 }
 
 /// Runs Git without its configuration, and gives what it prints.
-fn git(args: &[&str], dir: &Path) -> Result<Vec<u8>, BuildError> {
+pub(crate) fn git(args: &[&str], dir: &Path) -> Result<Vec<u8>, BuildError> {
     let out = git_command(dir)
         .args(args)
         .stdin(Stdio::null())
@@ -200,6 +255,28 @@ fn git_tree(url: &str, name: Option<&str>, rev: &str, scratch: &Path, tree: &Pat
         git(&["fetch", "--quiet", "--end-of-options", url, name], &repo).map_err(|_| e)?;
     }
     write_tree(&repo, rev, tree)
+}
+
+/// The time of a commit, and the number of commits up to it unless `shallow`.
+fn git_history(
+    url: &str,
+    name: Option<&str>,
+    rev: &str,
+    shallow: bool,
+    scratch: &Path,
+) -> Result<(String, Option<String>), BuildError> {
+    let repo = scratch.join("git");
+    if !shallow {
+        // Only commits, without files, from servers that can do that.
+        git(&["remote", "add", "origin", url], &repo)?;
+        let all = ["fetch", "--quiet", "--filter=tree:0", "--no-tags"];
+        let whole = if repo.join("shallow").exists() { &["--unshallow"][..] } else { &[] };
+        let fetch = |what: &str| git(&[&all[..], whole, &["origin", what]].concat(), &repo);
+        fetch(rev).or_else(|_| fetch(name.unwrap_or("HEAD")))?;
+    }
+    let ask = |args: &[&str]| git(args, &repo).map(|out| String::from_utf8_lossy(&out).trim().to_owned());
+    let count = if shallow { None } else { Some(ask(&["rev-list", "--count", rev])?) };
+    Ok((ask(&["log", "-1", "--format=%ct", rev])?, count))
 }
 
 fn write_tree(repo: &Path, rev: &str, tree: &Path) -> Result<(), BuildError> {
@@ -271,9 +348,7 @@ pub struct Flake {
     _copy: Option<Scratch>,
 }
 
-/// Finds the flake that a reference (without fragment) means. For those that
-/// are not on this computer, the host's Nix still has to find out what they
-/// are now, and gets them too.
+/// Finds the flake that a reference (without fragment) means.
 pub fn find(flake_ref: &str, sources: &Path) -> Result<Flake, BuildError> {
     let attrs = flake_ref::parse(flake_ref, true).map_err(BuildError::Usage)?;
     let text = |key: &str| attrs.get(key).and_then(Json::as_str);
@@ -303,10 +378,23 @@ pub fn find(flake_ref: &str, sources: &Path) -> Result<Flake, BuildError> {
             let url = text("url").unwrap_or_default();
             from_repository(Path::new(url.trim_start_matches("file://")), dir, sources)
         }
-        _ => crate::host::flake_source(flake_ref).map(|(path, locked)| {
-            let dir = locked.get("dir").and_then(Json::as_str).unwrap_or(dir).to_owned();
-            Flake { store_path: path.clone(), path: path.into(), locked, dir, _copy: None }
-        }),
+        _ => match resolve::lock(&attrs, sources) {
+            Ok(found) => {
+                let store_path = flake_lock::store_path(&found.locked).expect("it is locked").to_string();
+                let dir = found.dir.unwrap_or_else(|| dir.to_owned());
+                if !found.path.join(&dir).join("flake.nix").exists() {
+                    return Err(BuildError::Usage(format!("{flake_ref} has no flake.nix")));
+                }
+                Ok(Flake { path: found.path, store_path, locked: found.locked, dir, _copy: None })
+            }
+            Err(BuildError::Unsupported(what)) => {
+                eprintln!("rhizo: leaving {flake_ref} to nix: {what}");
+                let (path, locked) = crate::host::flake_source(flake_ref)?;
+                let dir = locked.get("dir").and_then(Json::as_str).unwrap_or(dir).to_owned();
+                Ok(Flake { store_path: path.clone(), path: path.into(), locked, dir, _copy: None })
+            }
+            Err(e) => Err(e),
+        },
     }
 }
 

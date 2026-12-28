@@ -561,14 +561,23 @@ Open:
       lists the sources that the evaluation refers to (`add`), and they go
       straight to the store root, so the host's store doesn't get them. What
       needs import from derivation is left to `nix`, with a note.
+    - **References that aren't locked** are resolved as Nix does: registries,
+      branches, tags, and channels that redirect to a release. An answer counts
+      for an hour. `rhizo eval nixpkgs#hello.drvPath` needs no `nix` at all,
+      and takes 0.4 seconds once nixpkgs is there. GitHub's branches come from
+      Git, not from its API, which refuses after 60 questions an hour.
+      SourceHut is untested: its archives answered 502 on 2026-12-28.
+    - **Sets inside nixpkgs** agree too: 89,442 attributes of 23 sets, among
+      them all of `python3Packages`, `haskellPackages` and `rPackages`. Of
+      `pkgsMusl` and the cross-compiled sets only a small part was compared,
+      and nothing of `pkgsStatic`: an error that Nix cannot catch ends each
+      run of 500 names.
   - Open:
-    - Locking: resolving references that aren't locked (the registry, branches,
-      tarballs that redirect) and writing `flake.lock`. Until then the host's
-      `nix` resolves them, also for `rhizo eval nixpkgs#hello`.
+    - Writing `flake.lock`: a missing or stale one is an error.
     - `rhizo index` and `check` still evaluate with `nix`.
     - Import from derivation, and references of files that `readFile` reads
       from the store.
-    - Sets inside nixpkgs, such as `python3Packages`, compared with Nix.
+    - The rest of `pkgsStatic`, `pkgsMusl` and `pkgsCross`, compared with Nix.
     - Git submodules, LFS, Mercurial, zip and bzip2; access tokens for private
       repositories.
 - **M7. Own builder sandbox and store database.** The Nix daemon is no longer

@@ -13,6 +13,7 @@ pub mod installable;
 pub mod kill;
 pub mod query;
 pub mod realise;
+pub mod resolve;
 pub mod sandbox;
 pub mod scan;
 pub mod source;

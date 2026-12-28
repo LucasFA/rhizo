@@ -141,6 +141,57 @@ impl Client {
             Err(e) => failed(e.to_string()),
         }
     }
+
+    /// The body of `url`, and the address that the server says will always
+    /// have the same: `Link: <address>; rel="immutable"`. As a server says so
+    /// where it redirects, this follows redirects itself.
+    pub fn get_with_link(&self, url: &str) -> Result<(Option<String>, Body), CacheError> {
+        let failed = |reason: String| CacheError::Http { url: url.to_owned(), reason };
+        let missing = || failed("not found".into());
+        if url.starts_with("file://") {
+            return Ok((None, self.get(url)?.ok_or_else(missing)?));
+        }
+        let (mut link, mut next) = (None, url.to_owned());
+        for _ in 0..20 {
+            let request = self.agent.get(&next).config().max_redirects(0).max_redirects_will_error(false);
+            let answer = match request.build().call() {
+                Ok(answer) => answer,
+                Err(ureq::Error::StatusCode(404)) => return Err(missing()),
+                Err(e) => return Err(failed(e.to_string())),
+            };
+            let header = |name| answer.headers().get(name).and_then(|v| v.to_str().ok());
+            if let Some(value) = header("link").and_then(immutable) {
+                link = Some(value.to_owned());
+            }
+            if !answer.status().is_redirection() {
+                return Ok((link, Box::new(answer.into_body().into_reader())));
+            }
+            let to = header("location").ok_or_else(|| failed("it redirects to nowhere".into()))?;
+            next = redirect(&next, to);
+        }
+        Err(failed("it redirects too often".into()))
+    }
+}
+
+/// What to read a download from.
+pub type Body = Box<dyn Read + Send>;
+
+fn immutable(link: &str) -> Option<&str> {
+    let (address, rel) = link.trim().strip_prefix('<')?.split_once(">; ")?;
+    rel.eq_ignore_ascii_case("rel=\"immutable\"").then_some(address)
+}
+
+/// Where `to` leads, which may leave out what it has in common with `from`.
+fn redirect(from: &str, to: &str) -> String {
+    let scheme = from.find("://").map_or(0, |i| i + 3);
+    let host = from[scheme..].find('/').map_or(from.len(), |i| scheme + i);
+    let path = from.split(['?', '#']).next().unwrap_or(from);
+    match to {
+        _ if to.contains("://") => to.to_owned(),
+        _ if to.starts_with("//") => format!("{}{to}", &from[..scheme.saturating_sub(2)]),
+        _ if to.starts_with('/') => format!("{}{to}", &from[..host]),
+        _ => format!("{}/{to}", &path[..path.rfind('/').filter(|i| *i >= host).unwrap_or(host)]),
+    }
 }
 
 /// An HTTP binary cache.
