@@ -87,6 +87,23 @@ pub struct Client {
     agent: ureq::Agent,
 }
 
+/// The certificate authorities to trust: those in the file that Nix would
+/// use, which a company's proxy may need, or else Mozilla's.
+fn root_certs() -> ureq::tls::RootCerts {
+    let from_file = |variable| {
+        let pem = std::fs::read(std::env::var_os(variable)?).ok()?;
+        let certs = ureq::tls::parse_pem(&pem).filter_map(|item| match item {
+            Ok(ureq::tls::PemItem::Certificate(cert)) => Some(cert),
+            _ => None,
+        });
+        Some(certs.collect::<Vec<_>>()).filter(|certs| !certs.is_empty())
+    };
+    match ["NIX_SSL_CERT_FILE", "SSL_CERT_FILE"].into_iter().find_map(from_file) {
+        Some(certs) => certs.into(),
+        None => ureq::tls::RootCerts::WebPki,
+    }
+}
+
 impl Default for Client {
     fn default() -> Self {
         // ureq uses the process-wide rustls provider; we build with `ring`.
@@ -98,6 +115,7 @@ impl Default for Client {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let agent = ureq::Agent::config_builder()
             .user_agent(concat!("rhizo/", env!("CARGO_PKG_VERSION")))
+            .tls_config(ureq::tls::TlsConfig::builder().root_certs(root_certs()).build())
             .build()
             .into();
         Self { agent }
