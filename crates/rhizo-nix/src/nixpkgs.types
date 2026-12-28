@@ -1,0 +1,278 @@
+# Types of Nix's builtins and of the parts of nixpkgs that are used most.
+# See `types.rs` for the syntax. A line that starts with a space continues
+# the one above it. The names of everything else come from nixpkgs itself.
+
+# Not all packages have a version and a pname, but most do, and nothing says
+# which ones don't.
+type Drv = {
+    type : "derivation", name : String, pname : String, version : String,
+    outPath : String, drvPath : String, system : String,
+    override : Any, overrideAttrs : Any, meta : { ... }, passthru : { ... }, ... }
+# What environment variables and flags can be.
+type DrvEnv = String | Path | Drv | Int | Bool | Null | [Any]
+type DrvInput = Drv | String | Path | Null | [Any]
+type DrvSource = Drv | String | Path | Null
+type DrvScript = String | Null
+type License = { ... } | String
+type DrvMeta = {
+    description? : String, longDescription? : String, homepage? : String | [String] | Null,
+    changelog? : String | [String] | Null, downloadPage? : String | Null,
+    license? : License | [License | [License]], maintainers? : [{ ... }], teams? : [{ ... }],
+    mainProgram? : String | Null, platforms? : [String | { ... }], badPlatforms? : [String | { ... }],
+    hydraPlatforms? : [String | { ... }], broken? : Bool, insecure? : Bool, unfree? : Bool,
+    knownVulnerabilities? : [String], priority? : Int, outputsToInstall? : [String],
+    position? : String, sourceProvenance? : [{ ... }], branch? : String, ... }
+type DrvArgs = {
+    name? : String, pname? : String, version? : String | Null,
+    src? : DrvSource | [DrvSource], srcs? : [DrvSource] | DrvSource | { ... : DrvSource }, sourceRoot? : String | Null, setSourceRoot? : DrvScript,
+    outputs? : [String], meta? : DrvMeta, passthru? : { ... }, env? : { ... : DrvEnv },
+    builder? : String | Path | Drv, args? : [String | Path | Drv], system? : String,
+    nativeBuildInputs? : [DrvInput], buildInputs? : [DrvInput],
+    propagatedBuildInputs? : [DrvInput], propagatedNativeBuildInputs? : [DrvInput],
+    depsBuildBuild? : [DrvInput], depsBuildTarget? : [DrvInput], depsHostHost? : [DrvInput],
+    depsTargetTarget? : [DrvInput], depsBuildBuildPropagated? : [DrvInput],
+    nativeCheckInputs? : [DrvInput], checkInputs? : [DrvInput],
+    nativeInstallCheckInputs? : [DrvInput], installCheckInputs? : [DrvInput],
+    patches? : [DrvSource] | Null, prePatch? : DrvScript, patchPhase? : DrvScript, postPatch? : DrvScript,
+    patchFlags? : [String] | String,
+    preUnpack? : DrvScript, unpackPhase? : DrvScript, postUnpack? : DrvScript,
+    preConfigure? : DrvScript, configurePhase? : DrvScript, postConfigure? : DrvScript,
+    configureFlags? : [String | Path | Drv | [Any] | Null] | String | Null, configureScript? : String | Path | Drv,
+    cmakeFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
+    mesonFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
+    preBuild? : DrvScript, buildPhase? : DrvScript, postBuild? : DrvScript,
+    makeFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
+    buildFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
+    installFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
+    checkFlags? : [String | Path | Drv | [Any] | Null] | String | Null,
+    preCheck? : DrvScript, checkPhase? : DrvScript, postCheck? : DrvScript,
+    preInstall? : DrvScript, installPhase? : DrvScript, postInstall? : DrvScript,
+    preFixup? : DrvScript, fixupPhase? : DrvScript, postFixup? : DrvScript,
+    preInstallCheck? : DrvScript, installCheckPhase? : DrvScript, postInstallCheck? : DrvScript,
+    preDist? : DrvScript, distPhase? : DrvScript, postDist? : DrvScript,
+    doCheck? : Bool | Null, doInstallCheck? : Bool | Null, doDist? : Bool,
+    dontUnpack? : Bool, dontPatch? : Bool, dontConfigure? : Bool, dontBuild? : Bool, dontInstall? : Bool,
+    dontFixup? : Bool, dontStrip? : Bool, dontPatchELF? : Bool, dontPatchShebangs? : Bool, dontWrapQtApps? : Bool,
+    enableParallelBuilding? : Bool | Null, strictDeps? : Bool | Null, separateDebugInfo? : Bool,
+    hardeningDisable? : [String], hardeningEnable? : [String],
+    disallowedReferences? : [DrvSource], allowedReferences? : [DrvSource] | Null,
+    outputHash? : String | Null, outputHashAlgo? : String | Null, outputHashMode? : String,
+    preferLocalBuild? : Bool, allowSubstitutes? : Bool,
+    __structuredAttrs? : Bool, __darwinAllowLocalNetworking? : Bool,
+    ... }
+type FetchurlArgs = {
+    url? : String, urls? : [String], name? : String, pname? : String, version? : String,
+    hash? : String, sha256? : String, sha512? : String, sha1? : String, outputHash? : String,
+    outputHashAlgo? : String | Null, outputHashMode? : String, recursiveHash? : Bool,
+    executable? : Bool, curlOpts? : String, curlOptsList? : [String], postFetch? : String,
+    downloadToTemp? : Bool, showURLs? : Bool, meta? : DrvMeta, passthru? : { ... }, ... }
+type FetchForgeArgs = {
+    owner : String, repo : String, rev? : String | Null, tag? : String | Null,
+    hash? : String, sha256? : String, name? : String, fetchSubmodules? : Bool, leaveDotGit? : Bool,
+    deepClone? : Bool, forceFetchGit? : Bool, private? : Bool, postFetch? : String, ... }
+
+# Builtins
+
+builtins.abort : (String | Path | Drv) -> Never
+builtins.add : Float -> Float -> Any
+builtins.addDrvOutputDependencies : String -> String
+builtins.addErrorContext : (String | Path | Drv) -> a -> a
+builtins.all : (a -> Bool) -> [a] -> Bool
+builtins.any : (a -> Bool) -> [a] -> Bool
+builtins.appendContext : String -> { ... } -> String
+builtins.attrNames : { ... } -> [String]
+builtins.attrValues : { ... : a } -> [a]
+builtins.baseNameOf : (String | Path | Drv) -> String
+builtins.bitAnd : Int -> Int -> Int
+builtins.bitOr : Int -> Int -> Int
+builtins.bitXor : Int -> Int -> Int
+builtins.break : a -> a
+builtins.catAttrs : String -> [{ ... }] -> [Any]
+builtins.ceil : Float -> Int
+builtins.compareVersions : String -> String -> Int
+builtins.concatLists : [[a]] -> [a]
+builtins.concatMap : (a -> [b]) -> [a] -> [b]
+builtins.concatStringsSep : String -> [String | Path | Drv] -> String
+builtins.convertHash : { ... } -> String
+builtins.currentSystem : String
+builtins.currentTime : Int
+builtins.deepSeq : a -> b -> b
+builtins.derivation : { name : String, system : String, builder : String | Path | Drv, ... } -> Drv
+builtins.derivationStrict : { ... } -> { ... }
+builtins.dirOf : (String | Path | Drv) -> Any
+builtins.div : Float -> Float -> Any
+builtins.elem : Any -> [Any] -> Bool
+builtins.elemAt : [a] -> Int -> a
+builtins.exec : Any
+builtins.false : Bool
+builtins.fetchClosure : { ... } -> Path
+builtins.fetchGit : Any -> { ... }
+builtins.fetchMercurial : Any -> { ... }
+builtins.fetchTarball : (String | { ... }) -> String
+builtins.fetchTree : (String | { ... }) -> { ... }
+builtins.fetchurl : (String | { ... }) -> String
+builtins.filter : (a -> Bool) -> [a] -> [a]
+builtins.filterSource : (Path -> String -> Bool) -> (Path | String | Drv) -> String
+builtins.findFile : [{ ... }] -> String -> Path
+builtins.flakeRefToString : { ... } -> String
+builtins.floor : Float -> Int
+builtins.foldl' : Any -> Any -> [Any] -> Any
+builtins.fromJSON : (String | Path | Drv) -> Any
+builtins.fromTOML : (String | Path | Drv) -> { ... }
+builtins.functionArgs : Any -> { ... : Bool }
+builtins.genList : (Int -> a) -> Int -> [a]
+builtins.genericClosure : { startSet : [{ ... }], operator : Any } -> [{ ... }]
+builtins.getAttr : String -> { ... } -> Any
+builtins.getContext : String -> { ... }
+builtins.getEnv : String -> String
+builtins.getFlake : (String | Path) -> { ... }
+builtins.groupBy : (a -> String) -> [a] -> { ... : [a] }
+builtins.hasAttr : String -> { ... } -> Bool
+builtins.hasContext : String -> Bool
+builtins.hashFile : String -> (Path | String) -> String
+builtins.hashString : String -> String -> String
+builtins.head : [a] -> a
+builtins.import : Any -> Any
+builtins.importNative : Any
+builtins.intersectAttrs : { ... } -> { ... : a } -> { ... : a }
+builtins.isAttrs : Any -> Bool
+builtins.isBool : Any -> Bool
+builtins.isFloat : Any -> Bool
+builtins.isFunction : Any -> Bool
+builtins.isInt : Any -> Bool
+builtins.isList : Any -> Bool
+builtins.isNull : Any -> Bool
+builtins.isPath : Any -> Bool
+builtins.isString : Any -> Bool
+builtins.langVersion : Int
+builtins.length : [Any] -> Int
+builtins.lessThan : a -> a -> Bool
+builtins.listToAttrs : [{ name : String, value : a, ... }] -> { ... : a }
+builtins.map : (a -> b) -> [a] -> [b]
+builtins.mapAttrs : (String -> a -> b) -> { ... : a } -> { ... : b }
+builtins.match : String -> (String | Path | Drv) -> [Any] | Null
+builtins.mul : Float -> Float -> Any
+builtins.nixPath : [{ ... }]
+builtins.nixVersion : String
+builtins.null : Null
+builtins.outputOf : Any -> String -> String
+builtins.parseDrvName : String -> { name : String, version : String }
+builtins.parseFlakeRef : String -> { ... }
+builtins.partition : (a -> Bool) -> [a] -> { right : [a], wrong : [a] }
+builtins.path : { path : Path | String, ... } -> String
+builtins.pathExists : (Path | String | Drv) -> Bool
+builtins.placeholder : String -> String
+builtins.readDir : (Path | String | Drv) -> { ... : String }
+builtins.readFile : (Path | String | Drv) -> String
+builtins.readFileType : (Path | String | Drv) -> String
+builtins.removeAttrs : { ... : a } -> [String] -> { ... : a }
+builtins.replaceStrings : [String | Path | Drv] -> [String | Path | Drv] -> (String | Path | Drv) -> String
+builtins.scopedImport : Any -> Any -> Any
+builtins.seq : a -> b -> b
+builtins.sort : (a -> a -> Bool) -> [a] -> [a]
+builtins.split : String -> (String | Path | Drv) -> [Any]
+builtins.splitVersion : String -> [String]
+builtins.storeDir : String
+builtins.storePath : (String | Path) -> String
+builtins.stringLength : (String | Path | Drv) -> Int
+builtins.sub : Float -> Float -> Any
+builtins.substring : Int -> Int -> (String | Path | Drv) -> String
+builtins.tail : [a] -> [a]
+builtins.throw : (String | Path | Drv) -> Never
+builtins.toFile : String -> String -> String
+builtins.toJSON : Any -> String
+builtins.toPath : (String | Path) -> String
+builtins.toString : Any -> String
+builtins.toXML : Any -> String
+builtins.trace : Any -> a -> a
+builtins.traceVerbose : Any -> a -> a
+builtins.true : Bool
+builtins.tryEval : a -> { success : Bool, value : Any }
+builtins.typeOf : Any -> String
+builtins.unsafeDiscardOutputDependency : String -> String
+builtins.unsafeDiscardStringContext : (String | Path | Drv) -> String
+builtins.unsafeGetAttrPos : String -> { ... } -> { ... } | Null
+builtins.warn : String -> a -> a
+builtins.zipAttrsWith : (String -> [a] -> b) -> [{ ... : a }] -> { ... : b }
+
+# lib
+
+lib.optional : Bool -> a -> [a]
+lib.optionals : Bool -> [a] -> [a]
+lib.optionalString : Bool -> (String | Path | Drv) -> String
+lib.optionalAttrs : Bool -> a -> a | { }
+lib.concatStringsSep : String -> [String | Path | Drv] -> String
+lib.concatStrings : [String | Path | Drv] -> String
+lib.concatLines : [String | Path | Drv] -> String
+lib.concatMapStringsSep : String -> (a -> (String | Path | Drv)) -> [a] -> String
+lib.concatMapStrings : (a -> (String | Path | Drv)) -> [a] -> String
+lib.concatMap : (a -> [b]) -> [a] -> [b]
+lib.map : (a -> b) -> [a] -> [b]
+lib.filter : (a -> Bool) -> [a] -> [a]
+lib.any : (a -> Bool) -> [a] -> Bool
+lib.all : (a -> Bool) -> [a] -> Bool
+lib.elem : Any -> [Any] -> Bool
+lib.head : [a] -> a
+lib.last : [a] -> a
+lib.length : [Any] -> Int
+lib.unique : [a] -> [a]
+lib.genAttrs : [String] -> (String -> a) -> { ... : a }
+lib.mapAttrs : (String -> a -> b) -> { ... : a } -> { ... : b }
+lib.mapAttrsToList : (String -> a -> b) -> { ... : a } -> [b]
+lib.filterAttrs : (String -> a -> Bool) -> { ... : a } -> { ... : a }
+lib.attrNames : { ... } -> [String]
+lib.attrValues : { ... : a } -> [a]
+lib.listToAttrs : [{ name : String, value : a, ... }] -> { ... : a }
+lib.versionAtLeast : String -> String -> Bool
+lib.versionOlder : String -> String -> Bool
+lib.versions.major : String -> String
+lib.versions.minor : String -> String
+lib.versions.patch : String -> String
+lib.versions.majorMinor : String -> String
+lib.versions.pad : Int -> String -> String
+lib.hasPrefix : (String | Path) -> (String | Path) -> Bool
+lib.hasSuffix : (String | Path) -> (String | Path) -> Bool
+lib.hasInfix : (String | Path) -> (String | Path) -> Bool
+lib.removePrefix : (String | Path) -> (String | Path) -> String
+lib.removeSuffix : (String | Path) -> (String | Path) -> String
+lib.splitString : String -> (String | Path) -> [String]
+lib.toUpper : String -> String
+lib.toLower : String -> String
+lib.replaceStrings : [String | Path | Drv] -> [String | Path | Drv] -> (String | Path | Drv) -> String
+lib.escapeShellArg : Any -> String
+lib.escapeShellArgs : [Any] -> String
+lib.boolToString : Bool -> String
+lib.getExe : Drv -> String
+lib.getExe' : Drv -> String -> String
+lib.getBin : Any -> Any
+lib.getLib : Any -> Any
+lib.getDev : Any -> Any
+lib.enableFeature : Bool -> String -> String
+lib.withFeature : Bool -> String -> String
+lib.enableFeatureAs : Bool -> String -> (String | Path | Drv) -> String
+lib.withFeatureAs : Bool -> String -> (String | Path | Drv) -> String
+lib.cmakeBool : String -> Bool -> String
+lib.cmakeFeature : String -> String -> String
+lib.mesonBool : String -> Bool -> String
+lib.mesonEnable : String -> Bool -> String
+lib.mesonOption : String -> String -> String
+lib.makeBinPath : [Any] -> String
+lib.makeLibraryPath : [Any] -> String
+lib.makeSearchPath : String -> [Any] -> String
+
+# stdenv and other parts of nixpkgs
+
+stdenv.mkDerivation : Fix DrvArgs -> Drv
+stdenv.cc : Drv
+stdenv.shell : String
+stdenv.isLinux : Bool
+stdenv.isDarwin : Bool
+pkgs.stdenvNoCC : Stdenv
+pkgs.fetchurl : Fix FetchurlArgs -> Drv
+pkgs.fetchFromGitHub : Fix FetchForgeArgs -> Drv
+pkgs.runCommand : (String | Path) -> { ... : DrvEnv | { ... } } -> String -> Drv
+pkgs.writeText : String -> String -> Drv
+pkgs.writeShellScript : String -> String -> Drv
+pkgs.writeShellScriptBin : String -> String -> Drv
+pkgs.mkShell : { packages? : [DrvInput], inputsFrom? : [Drv], nativeBuildInputs? : [DrvInput],
+    buildInputs? : [DrvInput], shellHook? : String, name? : String, env? : { ... : DrvEnv }, ... } -> Drv

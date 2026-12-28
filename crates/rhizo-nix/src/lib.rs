@@ -2,11 +2,16 @@
 //! for the types in `#:` comments (OBJECTIVES.md D2).
 
 pub mod ast;
+mod check;
 mod lex;
 mod parse;
+mod prelude;
 mod show;
+pub mod types;
 
+pub use check::{Diagnostic, check};
 pub use parse::{File, parse};
+pub use prelude::{Prelude, Shape};
 pub use show::show;
 
 /// A range of bytes in the source.

@@ -450,3 +450,35 @@ fn corner_cases_parse_as_in_nix() {
     let shown: Vec<_> = bad.iter().map(source).collect();
     assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), shown.join("\n"));
 }
+
+/// The checker knows every builtin, and which of them need no `builtins.`.
+#[test]
+fn builtins_are_those_of_nix() {
+    if !have_nix() {
+        return;
+    }
+    let names = "builtins.concatStringsSep \"\\n\" (builtins.attrNames builtins)";
+    let out = Command::new("nix").args(["eval", "--raw", "--expr", names]).output().unwrap();
+    let names = String::from_utf8(out.stdout).unwrap();
+    assert!(names.lines().count() > 100, "{}", String::from_utf8_lossy(&out.stderr));
+    let prelude = rhizo_nix::Prelude::new(None);
+    let known = |src: &str| {
+        rhizo_nix::check(&rhizo_nix::parse(src).unwrap(), src, &prelude, None).unwrap().is_empty()
+    };
+    let global = |src: &str| {
+        let out = Command::new("nix-instantiate").args(["--parse", "-E", src]).output().unwrap();
+        out.status.success()
+    };
+    let mut wrong = Vec::new();
+    for name in names.lines() {
+        if !known(&format!("builtins.{name}")) {
+            wrong.push(format!("builtins.{name} is not known"));
+        }
+        for src in [name.to_owned(), format!("__{name}")] {
+            if known(&src) != global(&src) {
+                wrong.push(format!("{src}: known {}, in Nix {}", known(&src), global(&src)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
