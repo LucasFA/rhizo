@@ -12,7 +12,7 @@
 | S3 | **Guiding principle:** minimalism. A small core, a small surface language, few dependencies. Packages and dev environments come first; NixOS system configuration comes later | DECIDED |
 | S4 | **VCS:** Git, with change-based discipline (see §6) | DECIDED |
 | S5 | **Implementation language:** Rust (see D1) | DECIDED |
-| S6 | **Surface language:** Nickel (adopt or fork) or a new minimal language (see D2) | OPEN |
+| S6 | **Surface language:** a typed subset of Nix, with our own checker (see D2) | DECIDED |
 | S7 | **Deterministic execution:** integrate Rewind VM (see D6) | LEANING YES |
 | S8 | **Flakes are first-class:** rhizo reads, locks and evaluates flakes, and a project's entry point is a flake (see D7) | DECIDED |
 | S9 | **Build sandbox:** bubblewrap (`bwrap`), not our own namespace code; its version is recorded in each output's provenance | DECIDED |
@@ -139,8 +139,7 @@ its own, independent of where it sits in history. We approximate that in Git:
 ### D1 [DECIDED] Implementation language: Rust
 
 Reasons:
-- Nickel (`nickel-lang-core`) and Rewind (`rewind-core`) are Rust and can be
-  linked as libraries.
+- Rewind (`rewind-core`) is Rust and can be linked as a library.
 - The systems ecosystem (sandboxing, HTTP, async I/O) is mature.
 - Agents are fluent in Rust.
 
@@ -153,16 +152,34 @@ soundness). It could come back later as a *specification and model* that the
 Rust code is differential-tested against, but not as the implementation.
 Blood was set aside for now because it is pre-alpha.
 
-### D2 [DECIDE] Surface language
+### D2 [DECIDED] Surface language: a typed subset of Nix
 
-| Option | For | Against |
-|--------|-----|---------|
-| (a) **Nickel** | Exists and is maintained (1.16, Feb 2026). Gradual types with contracts, merging (a natural fit for overrides and configuration), LSP, `nickel test`, a Rust library. Designed by Tweag partly as a Nix successor (see Organist) | Contracts are checked lazily *at evaluation*, not statically. No effect tracking. No concept of string context or derivations, so it needs custom builtins. Nix interop is experimental and limited to plain data. An external dependency outside our control |
-| (b) New minimal language | Exactly what we need: effects, store-path types, derivation primitives | Language design is the most expensive thing to get wrong |
+Authored code is Nix, restricted to what we can type, with a static checker of
+our own in Rust. Everything outside the subset (nixpkgs) is gradually typed.
+Decided on 2026-12-28 after writing the same small package library in each
+candidate and planting mistakes in code that never runs.
 
-His "programming languages are for humans" and "keep it SSA" posts (§10)
-argue that agents read code best when it is single-assignment and immutable,
-and when checkers are fast and deterministic. That fits both options.
+- **One language instead of two.** M6 needs a Nix parser and evaluator anyway,
+  so this adds only a checker. Authored code calls nixpkgs functions
+  (`overrideAttrs`, `callPackage`) directly, with no bridge between languages.
+- **What it costs:** Nix's quirks stay, and the fixed points of nixpkgs have to
+  be typed: 77% of the 22,721 `by-name` packages use `finalAttrs`. About 11%
+  use `with` on something other than `lib`, which the subset would exclude
+  (both counted by a rough text search).
+- **Prototype first.** It must catch a misspelt argument, a wrong type, an
+  unknown system, and a misspelt package both in code and inside a string,
+  and type one real `finalAttrs` package. If that takes much more than about
+  4,000 lines, reconsider; Nickel is the fallback.
+
+| Rejected | Why |
+|----------|-----|
+| Nickel 1.18 | It does check annotated code statically, and a package written in it was built through `rhizo drv add`. But symbolic strings, which would track dependencies, don't pass the static checker when they mix text and packages; we found no way to type optional arguments or merging; a record of 20,000 packages overflowed the checker's default stack; and Nix can only be imported as plain data |
+| Typed Starlark (`starlark-rust` 0.14) | Fast and embeddable, but it misses a wrong enum value, and it brings about 150 crates |
+| TypeScript 7 | The best checker of these, but it is a Go program that rhizo can't embed, and it doesn't restrict side effects |
+| A new language | The same checker, plus an evaluator of its own and a bridge to nixpkgs |
+
+Prior art: TypeNix (Nix on the TypeScript checker, types in comments) and tynix
+(a Haskell compiler from typed Nix to Nix).
 
 ### D3 Evaluating nixpkgs
 
@@ -468,7 +485,8 @@ Open:
 
 ## 9. Open questions
 
-- D2: Nickel (adopt or fork) vs a new minimal language.
+- D2: whether types are comments, so that a file stays plain Nix, or new syntax
+  that is compiled away.
 - D7: how a typed language and flakes meet.
 - Does "typed" need soundness guarantees? A Lean model of the type system could
   prove it, while the implementation stays in Rust.
