@@ -3,6 +3,7 @@
 use std::process::ExitCode;
 
 use rhizo_build::add;
+use rhizo_build::installable::Instances;
 use rhizo_build::realise::{self, Event, Plan, Planner};
 use rhizo_build::sandbox::Sandbox;
 use rhizo_build::{BuildError, host, import, installable};
@@ -20,8 +21,8 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     if o.args.is_empty() {
         return Err(format!("build: expected an installable\n\n{USAGE}"));
     }
-    let plan = match realise(o, root, &[])? {
-        Ok(plan) => plan,
+    let plan = match realise(o, root, &o.args, &[])? {
+        Ok((plan, _)) => plan,
         Err(code) => return Ok(code),
     };
     let store = StoreRoot::new(root);
@@ -64,9 +65,14 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
 }
 
 /// Prints the plan for the installables, and does it. `more` is what comes
-/// after it, for the plan's ID. The plan, or the exit code if there is nothing
-/// left to do.
-pub fn realise(o: &Opts, root: &str, more: &[String]) -> Result<Result<Plan, ExitCode>, String> {
+/// after it, for the plan's ID. Returns the plan, or the exit code if there is
+/// nothing left to do.
+pub fn realise(
+    o: &Opts,
+    root: &str,
+    installables: &[&str],
+    more: &[String],
+) -> Result<Result<(Plan, Instances), ExitCode>, String> {
     let json = o.has("--json");
     // Every build may use all CPUs, so half as many builds as CPUs is plenty.
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -90,7 +96,7 @@ pub fn realise(o: &Opts, root: &str, more: &[String]) -> Result<Result<Plan, Exi
         let import_root = (!o.has("--dry-run") && o.value("--plan").is_none()).then(|| root.into());
         let (import_cache, import_keys) = cache_and_keys(o).map_err(BuildError::Usage)?;
         let importer = import::builder(import_cache, import_keys, import_root);
-        let instances = installable::instantiate(&o.args, importer)?;
+        let instances = installable::instantiate(installables, importer)?;
         let targets = &instances.targets;
         let mut planner = Planner::new(&cache, &keys, &store, &sandbox, &instances.evaluated);
         if o.has("--rebuild") {
@@ -104,7 +110,7 @@ pub fn realise(o: &Opts, root: &str, more: &[String]) -> Result<Result<Plan, Exi
         // The sources have to stay until they are copied.
         Ok::<_, BuildError>((planner.finish(), sandbox, instances))
     })();
-    let (plan, sandbox, _instances) = match planned {
+    let (plan, sandbox, instances) = match planned {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
@@ -122,7 +128,7 @@ pub fn realise(o: &Opts, root: &str, more: &[String]) -> Result<Result<Plan, Exi
     if let Err(e) = applied {
         return fail(e);
     }
-    Ok(Ok(plan))
+    Ok(Ok((plan, instances)))
 }
 
 /// All that a plan does, for its ID.

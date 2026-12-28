@@ -32,6 +32,13 @@
         {"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}
       ]
     },
+    "upgrade": {
+      "oneOf": [
+        {"$ref": "#/$defs/buildPlan"}, {"$ref": "#/$defs/fetching"}, {"$ref": "#/$defs/importing"},
+        {"$ref": "#/$defs/building"}, {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/valid"},
+        {"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}
+      ]
+    },
     "remove": {"oneOf": [{"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}]},
     "undo": {"oneOf": [{"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}]},
     "installed": {
@@ -678,11 +685,16 @@
               "items": {
                 "type": "object",
                 "properties": {
-                  "name": {"description": "For `remove`.", "type": "string"},
-                  "installable": {"type": "string"}, "drv": {"$ref": "#/$defs/storePath"},
+                  "name": {"description": "For `remove` and `upgrade`.", "type": "string"},
+                  "installable": {"type": "string"},
+                  "locked": {
+                    "description": "The flake with its revision; null for a store path.",
+                    "type": ["string", "null"]
+                  },
+                  "drv": {"$ref": "#/$defs/storePath"},
                   "paths": {"type": "array", "items": {"$ref": "#/$defs/storePath"}}
                 },
-                "required": ["name", "installable", "drv", "paths"], "additionalProperties": false
+                "required": ["name", "installable", "locked", "drv", "paths"], "additionalProperties": false
               }
             },
             "programs": {

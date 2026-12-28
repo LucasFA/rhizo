@@ -1,4 +1,4 @@
-//! `rhizo install`, `remove`, `installed` and `undo`: the user's packages.
+//! `rhizo install`, `upgrade`, `remove`, `installed` and `undo`: the user's packages.
 
 use std::process::ExitCode;
 
@@ -14,29 +14,81 @@ pub fn install(o: &Opts) -> Result<ExitCode, String> {
     if o.args.is_empty() {
         return Err(format!("install: expected an installable\n\n{USAGE}"));
     }
-    let found = Profile::new(o.value("--profile")).and_then(|p| Ok((p.current()?, p)));
-    let (base, profile) = match found {
+    let (profile, base) = match open(o) {
         Ok(found) => found,
         Err(e) => return fail(e, o.has("--json")),
     };
+    put(o, &profile, base, &o.args, "install")
+}
+
+/// `rhizo upgrade [<name>...]`
+pub fn upgrade(o: &Opts) -> Result<ExitCode, String> {
+    let found = open(o).and_then(|(profile, base)| {
+        let packages = base.as_ref().map_or(&[][..], |g| &g.packages);
+        o.args.iter().try_for_each(|name| position(packages, name).map(drop))?;
+        Ok((profile, base))
+    });
+    let (profile, base) = match found {
+        Ok(found) => found,
+        Err(e) => return fail(e, o.has("--json")),
+    };
+    let packages = base.as_ref().map(|g| g.packages.clone()).unwrap_or_default();
+    // A store path stays what it is.
+    let chosen = |p: &&Package| p.locked.is_some() && (o.args.is_empty() || o.args.contains(&&*p.name));
+    let installables: Vec<&str> = packages.iter().filter(chosen).map(|p| &*p.installable).collect();
+    match (base, installables.is_empty()) {
+        (Some(base), true) => done(o, &profile, Ok(base)),
+        (None, true) => fail(
+            BuildError::Profile { code: "profile.none", message: "nothing is installed".into() },
+            o.has("--json"),
+        ),
+        (base, false) => put(o, &profile, base, &installables, "upgrade"),
+    }
+}
+
+fn open(o: &Opts) -> Result<(Profile, Option<Generation>), BuildError> {
+    let profile = Profile::new(o.value("--profile"))?;
+    let current = profile.current()?;
+    Ok((profile, current))
+}
+
+/// Builds packages and adds them, in the place of those with the same name.
+fn put(
+    o: &Opts,
+    profile: &Profile,
+    base: Option<Generation>,
+    installables: &[&str],
+    command: &str,
+) -> Result<ExitCode, String> {
     let store = profile.store_dir();
-    let store = store.to_str().ok_or("install: the profile's path is not Unicode")?;
+    let store = store.to_str().ok_or("the profile's path is not Unicode")?;
     // Who approves the plan has seen what was installed then.
-    let after = format!("install after generation {}", base.as_ref().map_or(0, |g| g.number));
-    let plan = match build::realise(o, store, &[after])? {
-        Ok(plan) => plan,
+    let after = format!("{command} after generation {}", base.as_ref().map_or(0, |g| g.number));
+    let (plan, instances) = match build::realise(o, store, installables, &[after])? {
+        Ok(done) => done,
         Err(code) => return Ok(code),
     };
     let mut packages = base.as_ref().map(|g| g.packages.clone()).unwrap_or_default();
-    for (installable, (drv, outputs)) in o.args.iter().zip(&plan.targets) {
-        let new = Package::new(installable, drv.clone(), outputs.values().cloned().collect());
+    for (origin, (drv, outputs)) in instances.origins.iter().zip(&plan.targets) {
+        let new = Package::new(origin, drv.clone(), outputs.values().cloned().collect());
         match packages.iter_mut().find(|p| p.name == new.name) {
             Some(old) => *old = new,
             None => packages.push(new),
         }
     }
-    let change = format!("install {}", o.args.join(" "));
-    done(o, &profile, profile.change(base.as_ref(), &change, packages))
+    let change = [&[command], &o.args[..]].concat().join(" ");
+    done(o, profile, profile.change(base.as_ref(), &change, packages))
+}
+
+fn position(packages: &[Package], name: &str) -> Result<usize, BuildError> {
+    packages.iter().position(|p| p.name == name).ok_or_else(|| {
+        let names: Vec<_> = packages.iter().map(|p| &*p.name).collect();
+        let message = match names[..] {
+            [] => format!("{name} is not installed, and nothing else is"),
+            _ => format!("{name} is not installed, only {}", names.join(", ")),
+        };
+        BuildError::Profile { code: "profile.none", message }
+    })
 }
 
 /// `rhizo remove <name>...`
@@ -48,15 +100,7 @@ pub fn remove(o: &Opts) -> Result<ExitCode, String> {
         let base = profile.current()?;
         let mut packages = base.as_ref().map(|g| g.packages.clone()).unwrap_or_default();
         for name in &o.args {
-            let Some(at) = packages.iter().position(|p| p.name == *name) else {
-                let names: Vec<_> = packages.iter().map(|p| &*p.name).collect();
-                let message = match names[..] {
-                    [] => format!("{name} is not installed, and nothing else is"),
-                    _ => format!("{name} is not installed, only {}", names.join(", ")),
-                };
-                return Err(BuildError::Profile { code: "profile.none", message });
-            };
-            packages.remove(at);
+            packages.remove(position(&packages, name)?);
         }
         profile.change(base.as_ref(), &format!("remove {}", o.args.join(" ")), packages)
     })
@@ -140,6 +184,8 @@ fn print(o: &Opts, profile: &Profile, generation: &Generation, current: bool) {
             n if n > 8 => format!("{}, … ({n} programs)", programs[..8].join(", ")),
             _ => programs.join(", "),
         };
-        outln!("  {}  {}: {shown}", package.name, package.installable);
+        let version = package.version();
+        let version = if version.is_empty() { String::new() } else { format!(" {version}") };
+        outln!("  {}{version}  {}: {shown}", package.name, package.installable);
     }
 }

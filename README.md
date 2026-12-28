@@ -110,7 +110,8 @@ package's build, as `nix develop` does: the same variables and functions.
 `rhizo install` keeps packages, for the current user and without root. Their
 programs are in `~/.local/share/rhizo/current/bin`, which belongs in the `PATH`.
 Every change makes a new generation, and `rhizo undo` goes back to the one
-before. `rhizo clean` removes what no generation of the last 30 days needs.
+before. `rhizo upgrade` installs what the flakes have now, and `rhizo clean`
+removes what no generation of the last 30 days needs.
 
 ```console
 $ rhizo install nixpkgs#ripgrep nixpkgs#jq

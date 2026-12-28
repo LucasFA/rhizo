@@ -280,6 +280,23 @@ fn installs_and_undoes() {
     assert!(none.0 == Some(1) && none.2.contains("there is nothing to undo"), "{none:?}");
     assert_eq!(rhizo(&["undo", "--to=3"]).0, Some(0));
 
+    // From elsewhere than it was installed, and only what is asked for.
+    let mut command = Command::new(RHIZO);
+    let option = format!("--profile={}", dir.0.join("other").display());
+    let relative =
+        run(command.current_dir(dir.0.join("flake")).args(["install", &option, ".#lacks", ".#named"]));
+    assert_eq!(relative.0, Some(0), "{relative:?}");
+    let file = dir.0.join("flake/flake.nix");
+    let text = fs::read_to_string(&file).unwrap();
+    let text = text.replace(r#"make "lacks" [ "b" "a" ]"#, r#"make "lacks-2" [ "b" ]"#);
+    fs::write(&file, text.replace(r#"make "named""#, r#"make "named-2""#)).unwrap();
+    let upgraded = run(Command::new(RHIZO).current_dir("/").args(["upgrade", &option, "lacks"]));
+    let shown = |name: &str| format!("  {name}  {}#{}: ", dir.0.join("flake").display(), &name[..5]);
+    assert!(upgraded.1.contains(&(shown("lacks 2") + "b\n")), "{upgraded:?}");
+    assert!(upgraded.1.contains(&(shown("named") + "main, named\n")), "{upgraded:?}");
+    let upgraded = run(Command::new(RHIZO).current_dir("/").args(["upgrade", &option]));
+    assert!(upgraded.1.contains(&(shown("named 2") + "main, named\n")), "{upgraded:?}");
+
     // Long ago, `lacks` was still installed.
     let age = |file: PathBuf| {
         fs::File::open(file).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();

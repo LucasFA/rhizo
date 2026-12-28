@@ -302,6 +302,21 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "upgrade",
+        read_only: false,
+        help: "Install what the flakes of installed packages have now. Use dry-run first to see the plan; `undo` \
+               takes it back.",
+        params: &[
+            param("names", Args, false, "The packages' names, from `installed`; default is all"),
+            DRY_RUN,
+            PLAN,
+            param("jobs", Count, false, "Builds at a time"),
+            PROFILE,
+            CACHE,
+            KEY,
+        ],
+    },
+    Tool {
         name: "remove",
         read_only: false,
         help: "Uninstall packages of the user. `undo` takes it back.",

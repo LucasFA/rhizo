@@ -20,6 +20,7 @@ use rhizo_core::store_root::StoreRoot;
 use rhizo_core::{StorePath, nar};
 
 use crate::index::parse_attr;
+use crate::installable::Origin;
 use crate::{BuildError, clean, own_dir, run};
 
 pub struct Profile {
@@ -30,8 +31,10 @@ pub struct Profile {
 pub struct Package {
     /// Unique in a generation.
     pub name: String,
-    /// What was asked for.
+    /// What was asked for, and is again to upgrade it.
     pub installable: String,
+    /// The flake with its revision, if it is from one.
+    pub locked: Option<String>,
     pub drv: StorePath,
     pub paths: Vec<StorePath>,
 }
@@ -50,25 +53,37 @@ pub struct Generation {
     pub programs: BTreeMap<String, String>,
 }
 
+fn name_of(drv: &StorePath) -> &str {
+    drv.name().strip_suffix(".drv").unwrap_or(drv.name())
+}
+
 fn error<T>(code: &'static str, message: impl Into<String>) -> Result<T, BuildError> {
     Err(BuildError::Profile { code, message: message.into() })
 }
 
 impl Package {
     /// The name is the last one of the attribute path, or else the package's.
-    pub fn new(installable: &str, drv: StorePath, paths: Vec<StorePath>) -> Self {
+    pub fn new(origin: &Origin, drv: StorePath, paths: Vec<StorePath>) -> Self {
+        let Origin { installable, locked } = origin;
         let attr = installable.split_once('#').map(|(_, attr)| attr.split('^').next().unwrap_or_default());
         let last = attr.and_then(parse_attr).and_then(|mut path| path.pop());
-        let name = last.filter(|name| name != "default").unwrap_or_else(|| {
-            run::name_without_version(drv.name().strip_suffix(".drv").unwrap_or(drv.name())).to_owned()
-        });
-        Self { name, installable: installable.to_owned(), drv, paths }
+        let name = last
+            .filter(|name| name != "default")
+            .unwrap_or_else(|| run::name_without_version(name_of(&drv)).to_owned());
+        Self { name, installable: installable.clone(), locked: locked.clone(), drv, paths }
+    }
+
+    /// Empty if it says none.
+    pub fn version(&self) -> &str {
+        let name = name_of(&self.drv);
+        name[run::name_without_version(name).len()..].trim_start_matches('-')
     }
 
     fn to_json(&self) -> Json {
         object([
             ("name", string(&self.name)),
             ("installable", string(&self.installable)),
+            ("locked", self.locked.as_deref().map_or(Json::Null, string)),
             ("drv", string(&self.drv.to_string())),
             ("paths", Json::Array(self.paths.iter().map(|p| string(&p.to_string())).collect())),
         ])
@@ -80,6 +95,7 @@ impl Package {
         Some(Self {
             name: text("name")?,
             installable: text("installable")?,
+            locked: text("locked"),
             drv: path(v.get("drv")?)?,
             paths: v.get("paths")?.as_array()?.iter().map(path).collect::<Option<_>>()?,
         })
@@ -198,7 +214,8 @@ impl Profile {
     }
 
     /// Makes a generation with other packages the current one. Fails if that
-    /// is no longer `base`. If the packages are the same, nothing happens.
+    /// is no longer `base`. If the packages are the same, nothing happens, even
+    /// if their flake has another revision.
     pub fn change(
         &self,
         base: Option<&Generation>,
@@ -215,7 +232,11 @@ impl Profile {
                 &empty
             }
         };
-        if base.packages == packages && self.current()?.is_some_and(|c| c.number == base.number) {
+        let same = |(a, b): (&Package, &Package)| {
+            (&a.name, &a.installable, &a.drv, &a.paths) == (&b.name, &b.installable, &b.drv, &b.paths)
+        };
+        let same = base.packages.len() == packages.len() && base.packages.iter().zip(&packages).all(same);
+        if same && self.current()?.is_some_and(|c| c.number == base.number) {
             return Ok(base.clone());
         }
         let last = self.generations()?.last().map_or(0, |g| g.number);

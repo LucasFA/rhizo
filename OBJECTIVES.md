@@ -577,10 +577,11 @@ Open:
   - Later: what a package brings along in its sources (the vendored crates of
     Rust programs, Go and npm modules); licences, which only `meta` has; and
     `rhizo audit`, which looks packages up in a vulnerability database.
-  - Done: `rhizo install`, `remove`, `installed` and `undo`. A profile has a
-    store root and a directory for the state after each change (a generation),
-    which records the command, its predecessor and the packages. One link says
-    which generation counts, so a change happens at once or not at all.
+  - Done: `rhizo install`, `upgrade`, `remove`, `installed` and `undo`. A
+    profile has a store root and a directory for the state after each change (a
+    generation), which records the command, its predecessor, and the packages
+    with the exact revision of their flakes. One link says which generation
+    counts, so a change happens at once or not at all.
     - Programs are scripts that call `rhizo run` with a path in that store
       root, which takes 8 ms. They need neither root nor a daemon.
     - Installing has plans like `build`, and their ID depends on what is
@@ -590,8 +591,8 @@ Open:
       paths that only they need.
   - Open:
     - What packages have besides programs (manuals, completions, desktop
-      files) isn't installed. Upgrading everything at once is missing too, as
-      is a record of the exact flake that a package came from.
+      files) isn't installed. A dry run of `rhizo upgrade` doesn't say yet
+      which versions would change.
     - Finer capabilities. `--read-only` and the fixed options bound what
       rhizo does, but evaluating a caller's flake still lets Nix fetch into
       the host store, and build there for import-from-derivation.

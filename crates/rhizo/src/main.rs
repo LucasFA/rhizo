@@ -83,6 +83,10 @@ commands:
                                       ~/.local/share/rhizo/current/bin, which has to be in
                                       the PATH; --profile is another place than
                                       ~/.local/share/rhizo
+  upgrade [--json] [--dry-run] [--plan=ID] [--jobs=N] [--profile=DIR] [--cache=URL]
+        [--trusted-key=NAME:KEY]... [<name>...]
+                                      install what the flakes of all packages, or of these,
+                                      have now
   remove [--json] [--profile=DIR] <name>...
                                       uninstall packages; `clean` frees the space once
                                       they can't come back
@@ -353,10 +357,11 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             )?;
             build::run(&o)
         }
-        ["install", rest @ ..] => {
+        [command @ ("install" | "upgrade"), rest @ ..] => {
             let options =
                 ["--json", "--dry-run", "--plan=", "--jobs=", "--profile=", "--cache=", "--trusted-key="];
-            profile::install(&Opts::parse(rest, &options)?)
+            let o = Opts::parse(rest, &options)?;
+            if *command == "install" { profile::install(&o) } else { profile::upgrade(&o) }
         }
         ["remove", rest @ ..] => profile::remove(&Opts::parse(rest, &["--json", "--profile="])?),
         ["undo", rest @ ..] => profile::undo(&Opts::parse(rest, &["--json", "--to=", "--profile="])?),

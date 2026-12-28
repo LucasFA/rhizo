@@ -54,8 +54,36 @@ impl Sources for Kept {
 pub struct Instances {
     pub targets: Vec<Target>,
     pub evaluated: Evaluated,
+    /// Where each installable is from.
+    pub origins: Vec<Origin>,
     /// Sources that `evaluated` refers to.
     _flakes: Vec<source::Flake>,
+}
+
+pub struct Origin {
+    /// The installable, so that it means the same from every directory.
+    pub installable: String,
+    /// The flake with its revision or hash, if it is a flake.
+    pub locked: Option<String>,
+}
+
+impl Origin {
+    fn new(installable: &str, flake: Option<&source::Flake>) -> Self {
+        let mut origin = Self { installable: installable.to_owned(), locked: None };
+        let Some(flake) = flake else { return origin };
+        origin.locked = flake_ref::to_url(&flake.locked);
+        let end = installable.find(['#', '^']).unwrap_or(installable.len());
+        let (reference, rest) = installable.split_at(end);
+        let scheme = if reference.starts_with("path:") { "path:" } else { "" };
+        let is_path = flake_ref::parse(reference, true)
+            .is_ok_and(|attrs| attrs.get("type").and_then(Json::as_str) == Some("path"));
+        if let (true, Some(here)) = (is_path, &flake.here) {
+            // A path that ends with a slash loses it.
+            let here = here.components().collect::<PathBuf>();
+            origin.installable = format!("{scheme}{}{rest}", here.display());
+        }
+        origin
+    }
 }
 
 impl Instances {
@@ -87,6 +115,7 @@ pub fn evaluate(
 ) -> Result<Instances, BuildError> {
     let mut flakes = Vec::new();
     let mut targets = Vec::new();
+    let mut origins = Vec::new();
     for installable in installables {
         let (reference, outputs) = match installable.rsplit_once('^') {
             Some((reference, outputs)) => (reference, Some(outputs)),
@@ -97,6 +126,7 @@ pub fn evaluate(
                 return Err(BuildError::Usage(format!("{installable} is not a flake")));
             }
             targets.push(Ok(host::resolve(installable)?));
+            origins.push(Origin::new(installable, None));
             continue;
         }
         let (flake, attr) = reference.split_once('#').unwrap_or((reference, ""));
@@ -107,10 +137,12 @@ pub fn evaluate(
             Err(BuildError::Eval { code: "eval.unsupported", message }) if or_nix => {
                 eprintln!("rhizo: leaving {installable} to nix: {message}");
                 targets.push(Ok(host::resolve(installable)?));
+                origins.push(Origin::new(installable, None));
                 continue;
             }
             Err(e) => return Err(e),
         }
+        origins.push(Origin::new(installable, flakes.last()));
         targets.push(Err((flakes.len() - 1, path, outputs, *installable)));
     }
     let options = Options { pure: true, fetch: fetcher(), build, ..Options::default() };
@@ -135,7 +167,7 @@ pub fn evaluate(
         }
         Ok::<_, BuildError>((all, eval.evaluated()))
     })?;
-    Ok(Instances { targets, evaluated, _flakes: flakes })
+    Ok(Instances { targets, evaluated, origins, _flakes: flakes })
 }
 
 /// The derivation and the outputs that `nix build` would choose.

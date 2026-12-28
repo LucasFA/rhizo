@@ -378,6 +378,14 @@ fn every_kind_of_line_matches_the_schema() {
     // What is installed is part of the plan.
     let again = c.check("install", &[&format!("--plan={id}"), &from[0], &from[1], app], 1);
     assert_eq!(code(&again), "plan.changed");
+    // With an empty store, so that all has to be done again.
+    rhizo_core::nar::remove_tree(&c.dir.join("data/rhizo/store")).unwrap();
+    let same = c.check("upgrade", &[&from[0], &from[1]], 0);
+    let generation = same.last().unwrap().get("generation").unwrap();
+    assert_eq!(generation.get("number").and_then(Json::as_u64), Some(1));
+    let package = &generation.get("packages").unwrap().as_array().unwrap()[0];
+    assert!(package.get("locked").unwrap().as_str().unwrap().contains("narHash="), "{}", package.dump());
+    assert_eq!(code(&c.check("upgrade", &["nope"], 1)), "profile.none");
     let removed = c.check("remove", &["app"], 0);
     assert_eq!(removed[0].get("generation").and_then(|g| g.get("parent")?.as_u64()), Some(1));
     assert_eq!(code(&c.check("remove", &["app"], 1)), "profile.none");
