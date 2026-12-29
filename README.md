@@ -239,6 +239,23 @@ the modules in a `nixosSystem` of a `flake.nix`, the machines of NixOS tests, an
 files that start with `#: NixosModule`. Options that nixpkgs doesn't have are
 allowed, since other modules may add them, unless they look misspelt.
 
+`rhizo module rdeps` lists what sets or reads an option of NixOS, or one below
+it: what would be affected if a module changed or went away. It looks in the
+nixpkgs that you are in, or else in the locked one, or only in the files and
+directories that you name, such as your own configuration:
+
+```console
+$ rhizo module rdeps services.dysnomia
+nixos/modules/services/misc/dysnomia.nix:96:5: declares services.dysnomia
+nixos/modules/services/misc/disnix.nix:48:5: sets services.dysnomia.enable
+nixos/modules/services/misc/disnix.nix:93:11: reads services.dysnomia.package
+1 of 4289 files use services.dysnomia
+```
+
+It reads the files without evaluating them, in well under a second, and so also
+finds what only some configurations do. It doesn't find names that are computed,
+nor what a file does through a function of another file.
+
 `rhizo lsp` is a language server: an editor that starts it for Nix files shows
 these errors and their fixes, types, and the names that could be somewhere. In
 Neovim:

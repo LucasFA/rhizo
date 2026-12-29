@@ -38,6 +38,14 @@ fn real_packages() {
     std::fs::remove_file(&file).unwrap();
     assert!(code == Some(1) && out.contains("did you mean 'version'?"), "{out}");
 
+    // What sets and reads an option.
+    let modules = format!("{}/nixos/modules", path.trim());
+    let mut rdeps = Command::new(env!("CARGO_BIN_EXE_rhizo"));
+    let (code, out) = answer(rdeps.args(["module", "rdeps", "services.redis", &modules]));
+    for part in ["databases/redis.nix", "declares services.redis\n", "sets services.redis.servers\n"] {
+        assert!(code == Some(0) && out.contains(part), "{part}: {out}");
+    }
+
     // The options of NixOS, and files that nixpkgs lists as modules.
     let module = |name: &str| format!("{}/nixos/modules/{name}.nix", path.trim());
     let (code, out) = check(&[&module("services/networking/ssh/sshd"), &module("programs/git")]);

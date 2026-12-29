@@ -81,6 +81,9 @@
     },
     "eval": {"oneOf": [{"$ref": "#/$defs/value"}, {"$ref": "#/$defs/error"}]},
     "check": {"oneOf": [{"$ref": "#/$defs/diagnostic"}, {"$ref": "#/$defs/checkSummary"}, {"$ref": "#/$defs/error"}]},
+    "module rdeps": {
+      "oneOf": [{"$ref": "#/$defs/optionUse"}, {"$ref": "#/$defs/rdepsSummary"}, {"$ref": "#/$defs/error"}]
+    },
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
     },
@@ -630,6 +633,34 @@
             "files": {"type": "integer"}, "errors": {"type": "integer"}, "fixed": {"type": "integer"}
           },
           "required": ["files", "errors", "fixed"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
+    "optionUse": {
+      "description": "A file that uses an option of NixOS, once for each option and kind, at the first place. Of files that declare the option, only that is given.",
+      "type": "object",
+      "properties": {
+        "file": {"description": "In nixpkgs, or as the given path leads to it.", "type": "string"},
+        "line": {"type": "integer"}, "column": {"type": "integer"},
+        "kind": {"description": "`names`: as a list of names, such as in mkRenamedOptionModule.", "enum": ["declares", "sets", "reads", "names"]},
+        "option": {"description": "What was asked for, or what is just below it.", "type": "string"}
+      },
+      "required": ["file", "line", "column", "kind", "option"], "additionalProperties": false
+    },
+    "rdepsSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "option": {"type": "string"},
+            "files": {"description": "Those looked in.", "type": "integer"},
+            "declared": {"description": "Files that declare the option.", "type": "integer"},
+            "users": {"description": "Other files that use it.", "type": "integer"},
+            "unparsed": {"description": "Files that aren't valid Nix, and were left out.", "type": "array", "items": {"type": "string"}}
+          },
+          "required": ["option", "files", "declared", "users", "unparsed"], "additionalProperties": false
         }
       },
       "required": ["summary"], "additionalProperties": false

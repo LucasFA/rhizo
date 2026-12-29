@@ -211,6 +211,24 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "module_rdeps",
+        read_only: true,
+        help: "Find what would be affected if options of NixOS changed or went away: the modules and tests that set \
+               or read them, or name them in a rename. Reads the files without evaluating them, so it doesn't \
+               find names that are computed.",
+        params: &[
+            param("option", Arg, true, "Such as `services.redis`, which includes all options below it"),
+            param("paths", Args, false, "Look only in these files and directories, not in nixpkgs"),
+            param(
+                "nixpkgs",
+                Text,
+                false,
+                "The flake to look in; default: the nixpkgs around the current directory, or what the nearest \
+                 `flake.lock` names, or `nixpkgs`",
+            ),
+        ],
+    },
+    Tool {
         name: "eval",
         read_only: true,
         help: "Evaluate an attribute of a flake to JSON: a package's version, a list of names, a setting. \

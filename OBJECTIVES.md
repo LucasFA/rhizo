@@ -489,6 +489,17 @@ Open:
       turn and compares output paths. In nixpkgs, overriding `zlib` with an
       overlay changes 431 of the 1,252 derivations behind `git`, and exactly
       those 431 are predicted.
+  - Done: `rhizo module rdeps <option> [<path>...]` (G7), which modules and
+    tests of NixOS set or read an option, or name it in a rename. It follows
+    `config` and the sets of a module through the names of a file (the module
+    `uses` in `rhizo-nix`), without evaluating: 4,289 files take 0.03 s.
+    - Compared with what the module system says with every `enable` of NixOS
+      turned on, for each of 1,569 sets below `services`: of 443 modules that
+      set something there, it finds 433. Two of the others are only named
+      differently, and eight set it through another file. It finds 728 more, in
+      conditions that were not true; 40 of them were looked at, and all are
+      right.
+    - Not found: names that are computed, and functions of other files.
   - Open:
     - Index: sets that nixpkgs marks in no way (`pypy3Packages`,
       `linuxPackages_6_18`, `coqPackages_9_1`) are not in it and still need

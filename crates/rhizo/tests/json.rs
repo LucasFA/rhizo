@@ -165,6 +165,28 @@ fn offline_commands_match_the_schema() {
     let duplicates = lines.last().unwrap().get("summary").and_then(|s| s.get("duplicates")?.as_array());
     assert_eq!(duplicates.map(<[Json]>::len), Some(1));
     c.check("flake inputs", &[&file], 2);
+    c.write("nixos/a.nix", "{ options.services.a = { }; config.services.a.b = 1; }");
+    c.write("nixos/b/default.nix", "{ config, ... }: { services.a.b = 1;\n  x = config.services.a.c; }");
+    c.write("nixos/b/broken.nix", "{ services.a");
+    c.write("nixos/b/not-nix", "services.a");
+    let nixos = c.dir.join("nixos").display().to_string();
+    let lines = c.check("module rdeps", &["services.a", &nixos], 0);
+    let text = |v: &Json, k: &str| v.get(k).and_then(Json::as_str).unwrap_or_default().to_owned();
+    let uses: Vec<String> = lines[..lines.len() - 1]
+        .iter()
+        .map(|l| format!("{} {} {}", &text(l, "file")[nixos.len()..], text(l, "kind"), text(l, "option")))
+        .collect();
+    // What a module does with its own options is left out.
+    let expected = [
+        "/a.nix declares services.a",
+        "/b/default.nix sets services.a.b",
+        "/b/default.nix reads services.a.c",
+    ];
+    assert_eq!(uses, expected);
+    let summary = lines.last().unwrap().get("summary").unwrap();
+    assert_eq!(summary.get("unparsed").and_then(Json::as_array).map(<[Json]>::len), Some(1));
+    c.check("module rdeps", &["services.none", &nixos], 1);
+    assert_eq!(code(&c.check("module rdeps", &["services..a", &nixos], 2)), "cli.input");
     // Usage errors are JSON too, without the usage text.
     let e = c.check("closure", &["--no-such-option"], 2);
     assert_eq!(code(&e), "cli.input");
@@ -405,7 +427,7 @@ fn every_kind_of_line_matches_the_schema() {
     // Together, that was every kind of line but the ones tested offline.
     let seen = c.seen.borrow();
     for command in c.schema.get("commands").unwrap().as_object().unwrap().keys() {
-        if ["nar hash", "flake inputs"].contains(&command.as_str()) {
+        if ["nar hash", "flake inputs", "module rdeps"].contains(&command.as_str()) {
             continue;
         }
         for kind in c.kinds(command) {

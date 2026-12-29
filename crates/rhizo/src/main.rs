@@ -33,6 +33,7 @@ mod follows;
 mod index;
 mod lsp;
 mod mcp;
+mod module;
 mod options;
 mod plan;
 mod profile;
@@ -171,6 +172,13 @@ commands:
                                       one for python3Packages.callPackage); --fix corrects
                                       misspelt names in the files, where it is clear what
                                       was meant; exit 1 if anything is wrong still
+  module rdeps [--json] [--nixpkgs=FLAKE] <option> [<path>...]
+                                      list the modules and tests of NixOS that set or read
+                                      an option such as services.redis, or one below it,
+                                      without evaluating them. Looks in the nixpkgs around
+                                      the current directory, or else in the one that `check`
+                                      would take, or only in the files and directories
+                                      given; exit 1 if none has it
   eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]
   eval [--json] [--system=SYSTEM] --file=FILE|--expr=NIX [<attr>]
                                       evaluate Nix with rhizo's own evaluator and print
@@ -381,6 +389,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             }
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
+        ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),
         ["eval", rest @ ..] => {
             eval::run(&Opts::parse(rest, &["--json", "--impure", "--system=", "--file=", "--expr="])?)
         }
