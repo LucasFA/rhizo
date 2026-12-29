@@ -10,6 +10,7 @@ mod prelude;
 mod scope;
 mod show;
 pub mod types;
+mod uses;
 
 pub use check::{Diagnostic, Probe, Session};
 pub use nixos::{LazyOptions, OptionType, Options};
@@ -17,6 +18,7 @@ pub use parse::{File, parse};
 pub use prelude::{Names, Prelude, Shape};
 pub use scope::{Definition, definition};
 pub use show::show;
+pub use uses::{Use, UseKind, uses};
 
 /// A range of bytes in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

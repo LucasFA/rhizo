@@ -1,4 +1,4 @@
-//! Where names are defined, for editors.
+//! Where names are defined, for editors and for `uses`.
 
 use std::rc::Rc;
 
@@ -20,35 +20,44 @@ pub fn definition(file: &File, at: u32) -> Option<Definition> {
 
 /// Names around an expression: a list of scopes, innermost first.
 #[derive(Clone, Default)]
-struct Env<'a>(Option<Rc<(Scope<'a>, Env<'a>)>>);
+pub(crate) struct Env<'a>(Option<Rc<(Scope<'a>, Env<'a>)>>);
 
 #[derive(Clone, Copy)]
-enum Scope<'a> {
+pub(crate) enum Scope<'a> {
     /// A `rec` or `let`.
     Set(&'a Attrs),
     Lambda(&'a Lambda),
+    /// `with e;`, which `lookup` leaves out: what `e` has is often not known.
+    With(&'a Expr),
 }
 
 /// Where something is defined, and what as, if that is an expression.
-struct Def<'a> {
+pub(crate) struct Def<'a> {
     span: Span,
-    value: Option<(&'a Expr, Env<'a>)>,
+    pub value: Option<(&'a Expr, Env<'a>)>,
+    /// `e` of `inherit (e) …`, if what that has isn't known.
+    pub from: Option<(&'a Expr, Env<'a>)>,
 }
 
 /// `let a = b; b = a; in a`, or nearly as bad.
 const DEEP: usize = 32;
 
 impl<'a> Env<'a> {
-    fn with(&self, scope: Scope<'a>) -> Env<'a> {
+    pub fn with(&self, scope: Scope<'a>) -> Env<'a> {
         Env(Some(Rc::new((scope, self.clone()))))
     }
 
     /// The names that the values of a set can use.
-    fn inside(&self, set: &'a Attrs) -> Env<'a> {
+    pub fn inside(&self, set: &'a Attrs) -> Env<'a> {
         if set.rec { self.with(Scope::Set(set)) } else { self.clone() }
     }
 
-    fn lookup(&self, name: &Name, depth: usize) -> Option<Def<'a>> {
+    /// The scopes, innermost first, each with what is around it.
+    pub fn scopes(&self) -> impl Iterator<Item = &(Scope<'a>, Env<'a>)> {
+        std::iter::successors(self.0.as_deref(), |scope| scope.1.0.as_deref())
+    }
+
+    pub fn lookup(&self, name: &Name, depth: usize) -> Option<Def<'a>> {
         let mut env = self;
         while let Some(scope) = &env.0 {
             let found = match scope.0 {
@@ -57,8 +66,9 @@ impl<'a> Env<'a> {
                     let arg = l.arg.iter().map(|(name, span)| (name, *span));
                     let formals = l.formals.iter().flat_map(|f| &f.list).map(|f| (&f.name, f.span));
                     let mut all = arg.chain(formals);
-                    all.find(|(n, _)| *n == name).map(|(_, span)| Def { span, value: None })
+                    all.find(|(n, _)| *n == name).map(|(_, span)| Def { span, value: None, from: None })
                 }
+                Scope::With(_) => None,
             };
             if found.is_some() {
                 return found;
@@ -72,16 +82,18 @@ impl<'a> Env<'a> {
 /// An attribute of a set whose values see `inner`.
 fn attr<'a>(set: &'a Attrs, name: &Name, outer: &Env<'a>, inner: &Env<'a>, depth: usize) -> Option<Def<'a>> {
     let attr = set.attrs.get(name)?;
+    let mut from = None;
     let origin = match &attr.value {
-        Value::Expr(e) => return Some(Def { span: attr.span, value: Some((e, inner.clone())) }),
+        Value::Expr(e) => return Some(Def { span: attr.span, value: Some((e, inner.clone())), from }),
         _ if depth > DEEP => None,
         Value::Inherit => outer.lookup(name, depth + 1),
         Value::InheritFrom(i) => {
+            from = Some((&set.from[*i], inner.clone()));
             literal(&set.from[*i], inner, depth + 1).and_then(|(set, env)| member(set, name, &env, depth + 1))
         }
     };
     // It may come from something that isn't known.
-    Some(origin.unwrap_or(Def { span: attr.span, value: None }))
+    Some(origin.unwrap_or(Def { span: attr.span, value: None, from }))
 }
 
 fn member<'a>(set: &'a Attrs, name: &Name, env: &Env<'a>, depth: usize) -> Option<Def<'a>> {
@@ -89,7 +101,7 @@ fn member<'a>(set: &'a Attrs, name: &Name, env: &Env<'a>, depth: usize) -> Optio
 }
 
 /// The set literal that an expression is, and what is around that.
-fn literal<'a>(e: &'a Expr, env: &Env<'a>, depth: usize) -> Option<(&'a Attrs, Env<'a>)> {
+pub(crate) fn literal<'a>(e: &'a Expr, env: &Env<'a>, depth: usize) -> Option<(&'a Attrs, Env<'a>)> {
     if depth > DEEP {
         return None;
     }
@@ -105,7 +117,12 @@ fn literal<'a>(e: &'a Expr, env: &Env<'a>, depth: usize) -> Option<(&'a Attrs, E
 }
 
 /// What `from.a.b` is.
-fn select<'a>(from: &'a Expr, path: &'a [AttrName], env: &Env<'a>, depth: usize) -> Option<Def<'a>> {
+pub(crate) fn select<'a>(
+    from: &'a Expr,
+    path: &'a [AttrName],
+    env: &Env<'a>,
+    depth: usize,
+) -> Option<Def<'a>> {
     let (last, path) = path.split_last()?;
     let (set, env) = match path {
         [] => literal(from, env, depth)?,
