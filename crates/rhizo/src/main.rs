@@ -34,7 +34,7 @@ mod index;
 mod lsp;
 mod mcp;
 mod module;
-mod neglected;
+mod module_list;
 mod options;
 mod plan;
 mod profile;
@@ -399,7 +399,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
         ["module", "neglected", rest @ ..] => {
-            neglected::run(&Opts::parse(rest, &["--json", "--all", "--nixpkgs="])?)
+            module_list::run(&Opts::parse(rest, &["--json", "--all", "--nixpkgs="])?)
         }
         ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),
         ["eval", rest @ ..] => {
