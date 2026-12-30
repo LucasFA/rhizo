@@ -256,22 +256,37 @@ It reads the files without evaluating them, in well under a second, and so also
 finds what only some configurations do. It doesn't find names that are computed,
 nor what a file does through a function of another file.
 
-`rhizo module neglected` lists the modules of NixOS that nobody seems to look
-after: they have no maintainer and no test, and no others use them. Those that
-`check` finds errors in come first:
+`rhizo module list` lists the modules of NixOS: their options, whether they have
+a maintainer, what uses and tests them, and the errors that `check` finds in
+them. Filters pick some, and with several a module has to fit all of them:
+
+| Filter | Only modules |
+|--------|--------------|
+| `--unmaintained` | without a maintainer |
+| `--untested` | whose options no test of NixOS sets or reads |
+| `--unused` | whose options no other module sets or reads, or only modules that fit these filters as well |
+
+What uses or tests a module without options can't be told, so `--untested` and
+`--unused` leave those out. All three together give the modules
+that nobody seems to look after:
 
 ```console
-$ rhizo module neglected
-nixos/modules/hardware/keyboard/teck.nix: hardware.keyboard.teck.enable
-  19:37: Nixpkgs has no attribute 'teck-udev-rules'; did you mean 'qmk-udev-rules'? [type.no-attribute]
+$ rhizo module list --unmaintained --untested --unused
 …
-nixos/modules/services/misc/disnix.nix: services.disnix
+nixos/modules/services/misc/disnix.nix: services.disnix (no maintainer)
 …
-1147 of 2155 modules have options but no maintainer; nothing in NixOS uses or tests 473 of them, and 9 of those have errors
+nixos/modules/services/misc/dysnomia.nix: services.dysnomia (no maintainer)
+  used by nixos/modules/services/misc/disnix.nix
+  293:15: expected [String], found "final.target" [type.mismatch]
+…
+473 of the 2155 modules in NixOS are listed, and 9 of those have errors
 ```
 
+`disnix` uses `dysnomia`, but nothing uses `disnix`, so both count as unused.
 These are worth a look, no more: people may use a module that nothing in nixpkgs
-does. `--all` lists every module without a maintainer, and what uses it.
+does. An error may be a false alarm, and `check` misses others, such as a package
+that is gone but is named through `mkPackageOption`. This is a list, not a check,
+so errors don't change the exit code.
 
 `rhizo lsp` is a language server: an editor that starts it for Nix files shows
 these errors and their fixes, types, and the names that could be somewhere. In

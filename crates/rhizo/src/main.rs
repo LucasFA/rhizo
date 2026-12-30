@@ -182,12 +182,21 @@ commands:
                                       the current directory, or else in the one that `check`
                                       would take, or only in the files and directories
                                       given; exit 1 if none has it
-  module neglected [--json] [--all] [--nixpkgs=FLAKE]
-                                      list the modules of NixOS that have no maintainer and
-                                      no test, and that no others use, with the errors that
-                                      `check` finds in them: those worth a look. People may
-                                      use them all the same. --all lists every module
-                                      without a maintainer, and what uses it
+  module list [--json] [--unmaintained] [--untested] [--unused] [--nixpkgs=FLAKE]
+                                      list the modules of NixOS: their options, whether they
+                                      have a maintainer, what uses and tests them, and the
+                                      errors that `check` finds in them. With filters, only
+                                      those that fit all of them:
+                                      --unmaintained: it has no maintainer
+                                      --untested: no test of NixOS sets or reads its options
+                                      --unused: no other module does, or only modules that
+                                        fit these filters as well
+                                      An error may be a false alarm, and `check` misses
+                                      others, such as a package that is gone but is named
+                                      through mkPackageOption. --untested and --unused leave
+                                      out modules without options: nobody can tell for those.
+                                      This is a list, not a check: errors don't change the
+                                      exit code
   eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]
   eval [--json] [--system=SYSTEM] --file=FILE|--expr=NIX [<attr>]
                                       evaluate Nix with rhizo's own evaluator and print
@@ -398,8 +407,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             }
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
-        ["module", "neglected", rest @ ..] => {
-            module_list::run(&Opts::parse(rest, &["--json", "--all", "--nixpkgs="])?)
+        ["module", "list", rest @ ..] => {
+            let options = ["--json", "--unmaintained", "--untested", "--unused", "--nixpkgs="];
+            module_list::run(&Opts::parse(rest, &options)?)
         }
         ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),
         ["eval", rest @ ..] => {

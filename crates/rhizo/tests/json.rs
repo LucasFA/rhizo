@@ -142,6 +142,10 @@ impl Drop for Checker {
     }
 }
 
+fn text(v: &Json, k: &str) -> String {
+    v.get(k).and_then(Json::as_str).unwrap_or_default().to_owned()
+}
+
 fn code(lines: &[Json]) -> &str {
     lines.last().and_then(|l| l.get("error")?.get("code")?.as_str()).unwrap_or("")
 }
@@ -171,7 +175,6 @@ fn offline_commands_match_the_schema() {
     c.write("nixos/b/not-nix", "services.a");
     let nixos = c.dir.join("nixos").display().to_string();
     let lines = c.check("module rdeps", &["services.a", &nixos], 0);
-    let text = |v: &Json, k: &str| v.get(k).and_then(Json::as_str).unwrap_or_default().to_owned();
     let uses: Vec<String> = lines[..lines.len() - 1]
         .iter()
         .map(|l| format!("{} {} {}", &text(l, "file")[nixos.len()..], text(l, "kind"), text(l, "option")))
@@ -188,61 +191,119 @@ fn offline_commands_match_the_schema() {
     c.check("module rdeps", &["services.none", &nixos], 1);
     assert_eq!(code(&c.check("module rdeps", &["services..a", &nixos], 2)), "cli.input");
 
-    // A nixpkgs in which `a` has an error, `b` has a maintainer and uses `c`,
-    // `d` has a test, and only `e` uses `f`.
-    let system = format!("{}-linux", std::env::consts::ARCH);
-    let flake =
-        "{ outputs = _: { legacyPackages.SYSTEM = { lib = { }; stdenv = { }; stdenvNoCC = { }; }; }; }";
-    c.write("np/flake.nix", &flake.replace("SYSTEM", &system));
-    c.write(
-        "np/nixos/modules/module-list.nix",
-        "[\n  ./a.nix\n  ./b.nix\n  ./c.nix\n  ./d.nix\n  ./e\n  ./f.nix\n]",
-    );
-    let module = |name: &str, more: &str| {
-        let text = "{ config, lib, ... }: { options.services.NAME = { enable = 1; more = 2; }; MORE }";
-        text.replace("NAME", name).replace("MORE", more)
-    };
-    c.write("np/nixos/modules/a.nix", &module("a", "config.services.a.more = lib.nope;"));
-    c.write(
-        "np/nixos/modules/b.nix",
-        &module("b", "meta.maintainers = [ 1 ]; config.services.c.enable = 1;"),
-    );
-    c.write("np/nixos/modules/c.nix", &module("c", ""));
-    c.write("np/nixos/modules/d.nix", &module("d", ""));
-    c.write("np/nixos/modules/e/default.nix", &module("e", "config.services.f.enable = 1;"));
-    c.write("np/nixos/modules/f.nix", &module("f", ""));
-    c.write("np/nixos/tests/d.nix", "{ nodes.a = { services.d.enable = 1; }; }");
-    let nixpkgs = format!("--nixpkgs=path:{}", c.dir.join("np").display());
-    let show = |lines: &[Json]| -> Vec<String> {
-        let list = |l: &Json, k: &str| {
-            l.get(k).and_then(Json::as_array).unwrap().iter().map(Json::dump).collect::<String>()
-        };
-        let line = |l: &Json| {
-            let codes = l.get("errors").and_then(Json::as_array).unwrap().iter().map(|e| text(e, "code"));
-            let codes: String = codes.collect();
-            let is = l.get("neglected").unwrap().dump();
-            format!("{} {is} [{}] [{}] {codes}", list(l, "options"), list(l, "usedBy"), list(l, "testedBy"))
-        };
-        lines[..lines.len() - 1].iter().map(line).collect()
-    };
-    let lines = c.check("module neglected", &[&nixpkgs], 0);
-    let neglected = [
-        r#""services.a" true [] [] type.no-attribute"#,
-        r#""services.e" true [] [] "#,
-        r#""services.f" true ["nixos/modules/e/default.nix"] [] "#,
-    ];
-    assert_eq!(show(&lines), neglected);
-    let summary = r#"{"summary":{"modules":6,"neglected":3,"unmaintained":5,"withErrors":1}}"#;
-    assert_eq!(lines.last().unwrap().dump(), summary);
-    let all = show(&c.check("module neglected", &["--all", &nixpkgs], 0));
-    assert_eq!(all.len(), 5);
-    assert!(all.contains(&r#""services.c" false ["nixos/modules/b.nix"] [] "#.to_owned()), "{all:?}");
-    assert!(all.contains(&r#""services.d" false [] ["nixos/tests/d.nix"] "#.to_owned()), "{all:?}");
-
     // Usage errors are JSON too, without the usage text.
     let e = c.check("closure", &["--no-such-option"], 2);
     assert_eq!(code(&e), "cli.input");
     assert!(!e[0].dump().contains("commands:"));
+}
+
+/// `module list` and its filters, in a small nixpkgs.
+#[test]
+fn modules_of_nixos() {
+    let c = Checker::new("modules");
+    let system = format!("{}-linux", std::env::consts::ARCH);
+    let flake =
+        "{ outputs = _: { legacyPackages.SYSTEM = { lib = { }; stdenv = { }; stdenvNoCC = { }; }; }; }";
+    c.write("np/flake.nix", &flake.replace("SYSTEM", &system));
+    let list =
+        "[\n  ./i.nix\n  ./a.nix\n  ./b.nix\n  ./c.nix\n  ./d.nix\n  ./e\n  ./f.nix\n  ./g.nix\n  ./h.nix\n]";
+    c.write("np/nixos/modules/module-list.nix", list);
+    let module = |name: &str, more: &str| {
+        let text = "{ config, lib, ... }: { options.services.NAME = { enable = 1; more = 2; }; MORE }";
+        c.write(
+            &format!("np/nixos/modules/{name}.nix"),
+            &text.replace("NAME", &name[..1]).replace("MORE", more),
+        );
+    };
+    // `a`, `d`, `f`, `g` and `h` have errors, `b` and `g` a maintainer, `b` and
+    // `d` a test. `b` uses `c`, `e` uses `f`, and `h`, without options, `d`.
+    let error = "config.services.a.more = lib.nope;";
+    module("a", error);
+    module("b", "meta.maintainers = [ 1 ]; config.services.c.enable = 1;");
+    module("c", "");
+    module("d", &error.replace(".a.", ".d."));
+    module("e/default", "config.services.f.enable = 1;");
+    module("f", &error.replace(".a.", ".f."));
+    module("g", &format!("meta.maintainers = [ 1 ]; {}", error.replace(".a.", ".g.")));
+    c.write("np/nixos/modules/h.nix", "{ lib, ... }: { config.services.d.more = lib.nope; }");
+    c.write("np/nixos/modules/i.nix", "{ services.a");
+    // Not in the list, so no module.
+    c.write("np/nixos/modules/no-module.nix", "{ lib, ... }: lib.nope nope");
+    c.write("np/nixos/tests/x.nix", "{ nodes.a.services = { b.enable = 1; d.enable = 1; }; }");
+    let nixpkgs = format!("--nixpkgs=path:{}", c.dir.join("np").display());
+
+    let all = c.check("module list", &[&nixpkgs], 0);
+    let show = |l: &Json| {
+        let [options, maintained, users, tests] =
+            ["options", "maintained", "usedBy", "testedBy"].map(|k| l.get(k).unwrap().dump());
+        let codes = l.get("errors").and_then(Json::as_array).unwrap().iter().map(|e| text(e, "code"));
+        let codes = codes.collect::<String>();
+        format!("{} {options} {maintained} {users} {tests} {codes}", text(l, "file"))
+            .replace("nixos/modules/", "")
+    };
+    let expected = [
+        r#"a.nix ["services.a"] false [] [] type.no-attribute"#,
+        r#"b.nix ["services.b"] true [] ["nixos/tests/x.nix"] "#,
+        r#"c.nix ["services.c"] false ["b.nix"] [] "#,
+        r#"d.nix ["services.d"] false ["h.nix"] ["nixos/tests/x.nix"] type.no-attribute"#,
+        r#"e/default.nix ["services.e"] false [] [] "#,
+        r#"f.nix ["services.f"] false ["e/default.nix"] [] type.no-attribute"#,
+        r#"g.nix ["services.g"] true [] [] type.no-attribute"#,
+        "h.nix [] false [] [] type.no-attribute",
+        "i.nix [] null [] [] syntax",
+    ];
+    assert_eq!(all[..all.len() - 1].iter().map(show).collect::<Vec<_>>(), expected);
+
+    // The first letters of the modules that each has, and how many have errors.
+    for (filters, listed, wrong) in [
+        ("", "abcdefghi", 6),
+        ("--unmaintained", "acdefh", 4),
+        ("--untested", "acefg", 3),
+        // `f` too, which only `e` uses, and `c`, which only `b` does,
+        ("--unused", "abcefg", 3),
+        // but `c` is used if `b` isn't in the list.
+        ("--unmaintained --unused", "aef", 2),
+        ("--untested --unused", "aefg", 3),
+        ("--unmaintained --untested", "acef", 2),
+        ("--unmaintained --untested --unused", "aef", 2),
+    ] {
+        let args: Vec<&str> = filters.split_whitespace().chain([&*nixpkgs]).collect();
+        let mut lines = c.check("module list", &args, 0);
+        let summary =
+            format!(r#"{{"summary":{{"listed":{},"modules":9,"withErrors":{wrong}}}}}"#, listed.len());
+        assert_eq!(lines.pop().unwrap().dump(), summary, "{filters}");
+        // Filters don't change what is said about a module.
+        let first = |l: &Json| text(l, "file").replace("nixos/modules/", "")[..1].to_owned();
+        let expected: Vec<&Json> =
+            all[..all.len() - 1].iter().filter(|l| listed.contains(&first(l))).collect();
+        assert_eq!(lines.iter().collect::<Vec<_>>(), expected, "{filters}");
+    }
+
+    let list = |args: &[&str]| {
+        let mut list = Command::new(RHIZO);
+        list.arg("module").args(args).arg(&nixpkgs).env("XDG_CACHE_HOME", c.dir.join("cache"));
+        let out = list.output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap())
+    };
+    let (status, out) = list(&["list"]);
+    assert_eq!(status, Some(0));
+    for part in [
+        "nixos/modules/d.nix: services.d (no maintainer)\n  used by nixos/modules/h.nix\n  \
+         tested by nixos/tests/x.nix\n  1:",
+        "\nnixos/modules/g.nix: services.g (maintained)\n  1:",
+        "\nnixos/modules/h.nix (no maintainer)\n  1:",
+        "\nnixos/modules/i.nix (maintainer unknown)\n  1:",
+        "\n9 of the 9 modules in NixOS are listed, and 6 of those have errors\n",
+    ] {
+        assert!(out.contains(part), "{part}: {out}");
+    }
+
+    for wrong in ["--all", "--broken", "services.a"] {
+        assert_eq!(code(&c.check("module list", &[wrong, &nixpkgs], 2)), "cli.input");
+    }
+    for gone in ["neglected", "unmaintained", "broken"] {
+        assert_eq!(list(&[gone]).0, Some(2), "{gone}");
+    }
 }
 
 #[test]
@@ -479,7 +540,7 @@ fn every_kind_of_line_matches_the_schema() {
     // Together, that was every kind of line but the ones tested offline.
     let seen = c.seen.borrow();
     for command in c.schema.get("commands").unwrap().as_object().unwrap().keys() {
-        if ["nar hash", "flake inputs", "module neglected", "module rdeps"].contains(&command.as_str()) {
+        if ["nar hash", "flake inputs", "module list", "module rdeps"].contains(&command.as_str()) {
             continue;
         }
         for kind in c.kinds(command) {

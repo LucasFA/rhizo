@@ -230,12 +230,28 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
-        name: "module_neglected",
+        name: "module_list",
         read_only: true,
-        help: "List the modules of NixOS that nixpkgs has no maintainer and no test for, and that no others use, \
-               with the errors that `check` finds in them. They are worth a look, not proof: people may use them.",
+        help: "List the modules of NixOS: their options, whether they have a maintainer, what uses and tests them, \
+               and the errors that `check` finds in them. Without filters that is all of them, over 2,000; with \
+               several, those that fit all. That nothing in NixOS uses a module is no proof: people may. An \
+               error may be a false alarm, and `check` misses others, such as a package that is gone but is \
+               named through mkPackageOption.",
         params: &[
-            param("all", Flag, false, "Every module without a maintainer, with what uses and tests it"),
+            param("unmaintained", Flag, false, "Only modules without a maintainer"),
+            param(
+                "untested",
+                Flag,
+                false,
+                "Only modules whose options no test of NixOS sets or reads; leaves out those without options",
+            ),
+            param(
+                "unused",
+                Flag,
+                false,
+                "Only modules whose options no other module sets or reads, or only modules that fit these filters \
+                 as well; leaves out those without options",
+            ),
             param(
                 "nixpkgs",
                 Text,

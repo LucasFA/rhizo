@@ -84,8 +84,8 @@
     "module rdeps": {
       "oneOf": [{"$ref": "#/$defs/optionUse"}, {"$ref": "#/$defs/rdepsSummary"}, {"$ref": "#/$defs/error"}]
     },
-    "module neglected": {
-      "oneOf": [{"$ref": "#/$defs/neglectedModule"}, {"$ref": "#/$defs/neglectedSummary"}, {"$ref": "#/$defs/error"}]
+    "module list": {
+      "oneOf": [{"$ref": "#/$defs/module"}, {"$ref": "#/$defs/moduleSummary"}, {"$ref": "#/$defs/error"}]
     },
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
@@ -668,17 +668,17 @@
       },
       "required": ["summary"], "additionalProperties": false
     },
-    "neglectedModule": {
-      "description": "A module of NixOS without a maintainer. Those with errors come first.",
+    "module": {
+      "description": "A module of NixOS.",
       "type": "object",
       "properties": {
         "file": {"type": "string"},
-        "options": {"description": "What it declares: sets of options, or single ones.", "type": "array", "items": {"type": "string"}},
-        "neglected": {"description": "No test uses it, nor any module that isn't neglected itself. Always so without --all.", "type": "boolean"},
-        "usedBy": {"description": "Other files that set or read its options.", "type": "array", "items": {"type": "string"}},
-        "testedBy": {"type": "array", "items": {"type": "string"}},
+        "options": {"description": "What it declares, if anything: sets of options, or single ones. Without any, we can't tell what uses or tests it.", "type": "array", "items": {"type": "string"}},
+        "maintained": {"description": "It has a maintainer or a team. Null if the file isn't valid Nix.", "type": ["boolean", "null"]},
+        "usedBy": {"description": "Other files that set or read its options, tests apart.", "type": "array", "items": {"type": "string"}},
+        "testedBy": {"description": "Tests of NixOS that do so.", "type": "array", "items": {"type": "string"}},
         "errors": {
-          "description": "As `check` finds them.",
+          "description": "What `check` finds in it. An error may be a false alarm, and `check` misses others.",
           "type": "array",
           "items": {
             "type": "object",
@@ -690,20 +690,19 @@
           }
         }
       },
-      "required": ["file", "options", "neglected", "usedBy", "testedBy", "errors"], "additionalProperties": false
+      "required": ["file", "options", "maintained", "usedBy", "testedBy", "errors"], "additionalProperties": false
     },
-    "neglectedSummary": {
+    "moduleSummary": {
       "type": "object",
       "properties": {
         "summary": {
           "type": "object",
           "properties": {
             "modules": {"description": "All modules that NixOS has.", "type": "integer"},
-            "unmaintained": {"description": "Those with options, but no maintainer.", "type": "integer"},
-            "neglected": {"type": "integer"},
-            "withErrors": {"description": "Neglected ones that have errors.", "type": "integer"}
+            "listed": {"type": "integer"},
+            "withErrors": {"description": "Listed ones that have errors.", "type": "integer"}
           },
-          "required": ["modules", "unmaintained", "neglected", "withErrors"], "additionalProperties": false
+          "required": ["modules", "listed", "withErrors"], "additionalProperties": false
         }
       },
       "required": ["summary"], "additionalProperties": false
