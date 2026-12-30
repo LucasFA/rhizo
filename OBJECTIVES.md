@@ -602,8 +602,22 @@ Open:
       their only element, 1,338 are.
     - Not known to it: the options of Home Manager and nix-darwin, and what
       settings that are passed on to a program may contain.
-  - Open: nothing that is planned. Types for the options of Home Manager would
-    work the same way.
+  - Open:
+    - **Missing names in 101 files of nixpkgs** aren't reported, since the set
+      that calls them isn't known. (Found with a made-up name in each
+      `package.nix`, without `pkgs/by-name/*/*/package.nix`; 85 more never had
+      this check.) A name that looks like a misspelt one of nixpkgs could still
+      be reported. The files, with those that had no false alarms before in
+      brackets:
+      - `pkgs/by-name`: `pa/packer/plugins` 33, `op/openbao/plugins` 23 (2),
+        `pu/pulumi/plugins` 15 (5), `do/dolphin-emu/variants` 2,
+        `ki/kicad/addons` 1 (1), `mi/micro/tests` 1 (1)
+      - `pkgs/development/compilers`: `swift` 14 (12), `arocc` 1
+      - `pkgs/servers`: `sql/postgresql` 5, `mail/mailman` 1 (1)
+      - `pkgs/build-support`: `go/tests` 2 (2), `lake/test` 1 (1)
+      - `pkgs/pkgs-lib/formats/json2x` 1 (1), `pkgs/test/auto-patchelf-hook` 1
+    - Types for the options of Home Manager would work the same way as those of
+      NixOS.
 - **M4. Agent interface.** MCP server, capability-scoped apply, undo, typed
   search.
   - Done: `rhizo mcp`, an MCP server on stdin and stdout, in about 400 lines
