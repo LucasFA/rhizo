@@ -51,10 +51,10 @@ pub fn uses(file: &File, option: &[String]) -> Vec<Use> {
 
 /// How many names are followed one after the other. Functions may call
 /// themselves.
-const DEEP: usize = 6;
+pub(crate) const DEEP: usize = 6;
 
 /// Functions whose last argument is a part of the module.
-const TRANSPARENT: [&str; 11] = [
+pub(crate) const TRANSPARENT: [&str; 11] = [
     "mkIf",
     "mkForce",
     "mkDefault",
@@ -101,7 +101,7 @@ fn text(name: &AttrName) -> Option<&Name> {
 }
 
 /// `mkIf` of `lib.mkIf`.
-fn function(e: &Expr) -> &str {
+pub(crate) fn function(e: &Expr) -> &str {
     match &e.kind {
         Kind::Var(name) => name,
         Kind::Select(_, path, None) => path.last().and_then(text).map_or("", |n| n),
@@ -110,7 +110,7 @@ fn function(e: &Expr) -> &str {
 }
 
 /// The elements of a list, as far as they are written there.
-fn elements<'a>(e: &'a Expr, all: &mut Vec<&'a Expr>) {
+pub(crate) fn elements<'a>(e: &'a Expr, all: &mut Vec<&'a Expr>) {
     match &e.kind {
         Kind::List(list) => all.extend(list),
         Kind::Bin(Op::Concat, both) => both.iter().for_each(|e| elements(e, all)),
@@ -435,7 +435,7 @@ impl Finder<'_> {
 }
 
 /// What a name or a selection is, if this file says so.
-fn value<'a>(e: &'a Expr, env: &Env<'a>) -> Option<(&'a Expr, Env<'a>)> {
+pub(crate) fn value<'a>(e: &'a Expr, env: &Env<'a>) -> Option<(&'a Expr, Env<'a>)> {
     match &e.kind {
         Kind::Var(name) => env.lookup(name, 0)?.value,
         Kind::Select(from, path, _) => select(from, path, env, 0)?.value,

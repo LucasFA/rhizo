@@ -5,6 +5,7 @@ pub mod ast;
 mod check;
 mod lex;
 mod nixos;
+mod outline;
 mod parse;
 mod prelude;
 mod scope;
@@ -14,6 +15,7 @@ mod uses;
 
 pub use check::{Diagnostic, Probe, Session};
 pub use nixos::{LazyOptions, OptionType, Options};
+pub use outline::{Outline, outline};
 pub use parse::{File, parse};
 pub use prelude::{Names, Prelude, Shape};
 pub use scope::{Definition, definition};
