@@ -6,6 +6,7 @@
 
 pub mod add;
 pub mod attrs_sh;
+pub mod checkout;
 pub mod clean;
 pub mod develop;
 mod export_graph;

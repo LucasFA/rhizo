@@ -206,7 +206,8 @@ const TOOLS: &[Tool] = &[
                 "nixpkgs",
                 Text,
                 false,
-                "The flake to check names against; default: what the nearest `flake.lock` names, or `nixpkgs`",
+                "The flake to check names against; default: the nixpkgs that a file is in, or what the nearest \
+                 `flake.lock` names, or `nixpkgs`",
             ),
         ],
     },

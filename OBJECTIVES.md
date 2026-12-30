@@ -561,7 +561,13 @@ Open:
       of such calls, 1,613 are noticed, where it was 223 before. The 593 files
       of these sets have no errors.
     - A file is checked against the nixpkgs in the nearest `flake.lock` above
-      it, unless `--nixpkgs` names one.
+      it, unless `--nixpkgs` names one. A file of a nixpkgs is checked against
+      that one as it is now, with changes that Git doesn't know yet. It is
+      evaluated in place, since copying and hashing it takes 13 seconds or
+      more: one file takes 0.4 seconds, or 2 to 4 after a change to an option.
+      Changed packages in `by-name` are looked at each time (0.5 seconds);
+      other changes in `pkgs` and `lib` need a new list (15 seconds). The
+      language server doesn't notice such changes until it is started again.
     - **Modules of NixOS** are checked against the options of their nixpkgs:
       the type of each option, what `config` has, and through `mkIf`, `mkMerge`
       and the like. The options are evaluated once for each version of nixpkgs

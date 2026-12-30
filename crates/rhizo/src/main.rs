@@ -164,8 +164,9 @@ commands:
                                       python3Packages
   check [--json] [--fix] [--nixpkgs=FLAKE] [--as=TYPE] <file.nix>...
                                       check the types in the `#:` comments of Nix files,
-                                      and names, against a nixpkgs (default: the one in
-                                      the nearest flake.lock, or else nixpkgs);
+                                      and names, against a nixpkgs (default: the one that
+                                      a file is in, or that the nearest flake.lock has,
+                                      or else nixpkgs);
                                       --as is the type of files that don't declare one
                                       (default Flake for flake.nix, and for package.nix
                                       Package, what callPackage takes; PythonPackage is

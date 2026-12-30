@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use crate::check::Kept;
 use rhizo_build::BuildError;
 use rhizo_build::index::Ask;
 use rhizo_build::installable::Pinned;
@@ -13,7 +14,9 @@ use rhizo_nix::{LazyOptions, OptionType, Options};
 const OPTIONS: &str = r#"pkgs: let
   inherit (pkgs) lib;
   inherit (builtins) tryEval seq deepSeq isAttrs mapAttrs;
-  eval = import (pkgs.path + "/nixos/lib/eval-config.nix") { system = "x86_64-linux"; modules = map module more; };
+  eval = import (pkgs.path + "/nixos/lib/eval-config.nix") { system = "x86_64-linux"; modules = [ unchecked ] ++ map module more; };
+  # A module that sets an option that doesn't exist would be the only error.
+  unchecked = { _module.check = false; };
   module = name: pkgs.path + "/nixos/modules/${name}.nix";
   # Not part of every NixOS, but of tests and images.
   more = [ "virtualisation/qemu-vm" "testing/test-instrumentation" "image/repart" ];
@@ -62,7 +65,7 @@ const OPTIONS: &str = r#"pkgs: let
 in tree 8 (removeAttrs eval.options [ "_module" ])"#;
 
 /// Changes when [`OPTIONS`] does.
-const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 fn options(v: &Json) -> Options {
     if let Some(Json::Object(set)) = v.get("s") {
@@ -95,12 +98,11 @@ fn option_type(v: &Json) -> OptionType {
     }
 }
 
-/// The options in a nixpkgs, evaluated when a file needs them.
-pub fn lazy(flake: Pinned, system: String, flake_ref: String) -> LazyOptions {
+/// The options in a nixpkgs, evaluated when a file needs them and kept in `kept`.
+pub fn lazy(flake: Pinned, kept: Kept, system: String, flake_ref: String) -> LazyOptions {
     Arc::new(LazyLock::new(Box::new(move || {
         let find = || -> Result<Json, BuildError> {
-            let name = format!("{}-{system}.options{FORMAT}.json", flake.fingerprint());
-            crate::check::cached(&name, || {
+            crate::check::cached(&kept, || {
                 eprintln!("rhizo: listing the NixOS options of {flake_ref} (once for each version)");
                 crate::index::ask(&flake, &system, Ask::Apply(OPTIONS))
             })

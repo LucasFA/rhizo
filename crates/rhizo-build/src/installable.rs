@@ -246,6 +246,11 @@ pub struct Pinned {
 }
 
 impl Pinned {
+    /// A flake without inputs.
+    pub(crate) fn new(flake: source::Flake) -> Pinned {
+        Pinned { flake, lock: None }
+    }
+
     pub fn find(reference: &str) -> Result<Pinned, BuildError> {
         let flake = source::find(reference, &source::directory()?)?;
         let options = Options { pure: true, fetch: fetcher(), ..Options::default() };

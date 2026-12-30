@@ -106,3 +106,67 @@ fn locked_nixpkgs() {
     assert_eq!(out.matches("nixpkgs has no 'old'").count(), 1, "{out}");
     assert!(out.contains("b/pkgs/package.nix"), "{out}");
 }
+
+/// Files of a nixpkgs are for that nixpkgs, also with changes that Git doesn't
+/// know yet.
+#[test]
+fn a_checkout_of_nixpkgs() {
+    if Command::new("git").arg("--version").output().is_err() {
+        return eprintln!("skipping: git not found");
+    }
+    let dir = std::env::temp_dir().join(format!("rhizo-check-checkout-{}", std::process::id()));
+    let root = dir.join("nixpkgs");
+    let write = |name: &str, text: &str| {
+        let file = root.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        file.display().to_string()
+    };
+    let system = format!("{}-linux", std::env::consts::ARCH);
+    let flake = "{ outputs = _: { legacyPackages.SYSTEM = import ./pkgs/top-level/all-packages.nix; }; }";
+    write("flake.nix", &flake.replace("SYSTEM", &system));
+    let all = r#"let
+      genAttrs = names: f: builtins.listToAttrs (map (name: { inherit name; value = f name; }) names);
+      dir = ../by-name;
+      sets = map (d: builtins.mapAttrs (n: _: import (dir + "/${d}/${n}/package.nix")) (builtins.readDir (dir + "/${d}")));
+    in builtins.foldl' (a: b: a // b) { lib = { inherit genAttrs; }; stdenv = { }; stdenvNoCC = { }; old = { }; }
+      (sets (builtins.attrNames (builtins.readDir dir)))"#;
+    let list = write("pkgs/top-level/all-packages.nix", all);
+    let package = |version: &str, more: &str| {
+        format!(
+            "derivation {{ name = \"a\"; system = \"b\"; builder = \"c\"; }} // {{ version = \"{version}\"; {more} }}"
+        )
+    };
+    write("pkgs/by-name/on/one/package.nix", &package("1", ""));
+    let file = write("pkgs/tools/default.nix", "{ old, one, two, three }: [ one.more ]");
+    let git = |args: &[&str]| {
+        let name = ["-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false"];
+        let out = Command::new("git").arg("-C").arg(&root).args(name).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "a"]);
+    let run = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rhizo"));
+        command.args(["check", "--json", "--as=Package", &file]).env("XDG_CACHE_HOME", dir.join("cache"));
+        let (_, out) = answer(&mut command);
+        let has = |text: &str| out.contains(text);
+        assert!(!has("no 'old'") && !has("no 'one'"), "{out}");
+        (has("no 'two'"), has("no 'three'"), has("no attribute 'more'"), has("listing what"))
+    };
+    assert_eq!(run(), (true, true, true, true));
+    assert_eq!(run(), (true, true, true, false));
+    // Packages in by-name need no new list, others do.
+    write("pkgs/by-name/on/one/package.nix", &package("1", "more = 1;"));
+    write("pkgs/by-name/tw/two/package.nix", &package("2", ""));
+    assert_eq!(run(), (false, true, false, false));
+    std::fs::write(&list, all.replace("old = { };", "old = { }; three = { };")).unwrap();
+    assert_eq!(run(), (false, false, false, true));
+    assert_eq!(run(), (false, false, false, false));
+    // Back to what it was.
+    git(&["checkout", "-q", "."]);
+    std::fs::remove_dir_all(root.join("pkgs/by-name/tw")).unwrap();
+    assert_eq!(run(), (true, true, true, false));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

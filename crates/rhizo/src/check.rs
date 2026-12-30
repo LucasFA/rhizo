@@ -1,19 +1,21 @@
 //! `rhizo check`: type-checks Nix files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rhizo_build::BuildError;
+use rhizo_build::checkout::{self, Checkout};
 use rhizo_build::index::{self, Ask};
 use rhizo_build::installable::{self, Pinned};
 use rhizo_core::flake_lock::LockFile;
 use rhizo_core::flake_ref;
 use rhizo_core::json::{self, Json};
+use rhizo_core::{hash, nixbase32};
 use rhizo_nix::ast::{Expr, Kind};
-use rhizo_nix::{Diagnostic, Names, Prelude, Session, Shape, position};
+use rhizo_nix::{Diagnostic, LazyOptions, Names, Prelude, Session, Shape, position};
 
 use crate::query::fail;
 use crate::{Opts, USAGE, json_str};
@@ -63,14 +65,17 @@ fn shape(v: &Json) -> Shape {
     }
 }
 
-/// The nixpkgs that a file is for: the one that the nearest `flake.lock` above
-/// it names, or that of the registry.
+/// The nixpkgs that a file is for: the one that it is in, or else the one that
+/// the nearest `flake.lock` above it names, or that of the registry.
 pub fn nixpkgs_for(file: &Path) -> Result<String, String> {
     let file = std::path::absolute(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let registry = || "nixpkgs".to_owned();
     let Some(dir) = file.ancestors().skip(1).find(|d| d.join("flake.nix").exists()) else {
         return Ok(registry());
     };
+    if checkout::is_nixpkgs(dir) {
+        return Ok(dir.display().to_string());
+    }
     let lock = dir.join("flake.lock");
     let Ok(text) = fs::read_to_string(&lock) else { return Ok(registry()) };
     let wrong = |e| format!("{}: {e}", lock.display());
@@ -80,32 +85,128 @@ pub fn nixpkgs_for(file: &Path) -> Result<String, String> {
     Ok(locked.and_then(flake_ref::to_url).unwrap_or_else(registry))
 }
 
-/// What a file in the index directory has, or else what `find` gives, which is
-/// kept there.
-pub fn cached(name: &str, find: impl FnOnce() -> Result<Json, BuildError>) -> Result<Json, BuildError> {
-    let file = index::directory()?.join(name);
-    if let Some(v) = fs::read_to_string(&file).ok().and_then(|s| json::parse(&s).ok()) {
-        return Ok(v);
+/// A file in the index directory.
+pub struct Kept {
+    file: String,
+    /// If the file is for something that changes, what it has to be for now.
+    state: Option<String>,
+}
+
+impl Kept {
+    /// `kind` is what it has, with its format.
+    fn new(flake: &Pinned, kind: &str) -> Kept {
+        Kept { file: format!("{}-{}.{kind}.json", flake.fingerprint(), installable::system()), state: None }
+    }
+
+    /// For a checkout with changes that `matter`, one file is used again.
+    fn here(checkout: &Checkout, flake: &Pinned, kind: &str, matter: impl Fn(&str) -> bool) -> Kept {
+        let kept = Kept::new(flake, kind);
+        if !checkout.changed().any(matter) {
+            return kept;
+        }
+        let root = nixbase32::encode(&hash::sha256(checkout.root.as_os_str().as_encoded_bytes()));
+        Kept { file: format!("checkout-{root}.{kind}.json"), state: Some(kept.file) }
+    }
+}
+
+/// What a file has, or else what `find` gives, which is kept there.
+pub fn cached(kept: &Kept, find: impl FnOnce() -> Result<Json, BuildError>) -> Result<Json, BuildError> {
+    let file = index::directory()?.join(&kept.file);
+    match (fs::read_to_string(&file).ok().and_then(|s| json::parse(&s).ok()), &kept.state) {
+        (Some(v), None) => return Ok(v),
+        (Some(Json::Object(mut v)), Some(state)) if v.get("state").and_then(Json::as_str) == Some(state) => {
+            if let Some(v) = v.remove("value") {
+                return Ok(v);
+            }
+        }
+        _ => {}
     }
     let v = find()?;
     fs::create_dir_all(index::directory()?)?;
     let tmp = file.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, v.dump())?;
+    let state = |s: &String| format!(r#"{{"state":{},"value":{}}}"#, json_str(s), v.dump());
+    fs::write(&tmp, kept.state.as_ref().map_or_else(|| v.dump(), state))?;
     fs::rename(&tmp, &file)?;
     Ok(v)
 }
 
 /// Evaluated once for each version of a flake, which takes about 15 seconds.
 pub fn names(flake_ref: &str) -> Result<Names, BuildError> {
+    if let Some(checkout) = Checkout::find(Path::new(flake_ref)) {
+        return names_here(&checkout, flake_ref);
+    }
     let (flake, system) = (Pinned::find(flake_ref)?, installable::system());
-    let v = cached(&format!("{}-{system}.names{FORMAT}.json", flake.fingerprint()), || {
+    let v = cached(&Kept::new(&flake, &format!("names{FORMAT}")), || {
         eprintln!("rhizo: listing what {flake_ref} has (once for each version)");
         Ok(shorten(crate::index::ask(&flake, &system, Ask::Apply(NAMES))?))
     })?;
+    let kept = Kept::new(&flake, &options_kind());
+    let options = crate::options::lazy(flake, kept, system, flake_ref.to_owned());
+    Ok(to_names(&v, options))
+}
+
+fn options_kind() -> String {
+    format!("options{}", crate::options::FORMAT)
+}
+
+/// `hello`, of `pkgs/by-name/he/hello/package.nix`.
+fn package_of(file: &str) -> Option<&str> {
+    file.strip_prefix("pkgs/by-name/")?.split('/').nth(1)
+}
+
+/// The names in a checkout of nixpkgs as it is now. Packages in `by-name` that
+/// were changed are looked at each time, which is fast; other changes that
+/// matter need another look at everything.
+fn names_here(checkout: &Checkout, flake_ref: &str) -> Result<Names, BuildError> {
+    let system = installable::system();
+    let elsewhere = ["nixos/", "doc/", "ci/", ".github/"];
+    let matters =
+        |file: &str| package_of(file).is_none() && !elsewhere.iter().any(|dir| file.starts_with(dir));
+    let flake = checkout.pinned(matters);
+    let changed: BTreeSet<&str> = checkout.changed().filter_map(package_of).collect();
+    let quoted: Vec<String> = changed.iter().map(|name| format!("\"{name}\"")).collect();
+    let quoted = quoted.join(" ");
+    let mut v = cached(&Kept::here(checkout, &flake, &format!("names{FORMAT}"), matters), || {
+        eprintln!("rhizo: listing what {flake_ref} has (again after changes outside of pkgs/by-name)");
+        let all = format!("pkgs: ({NAMES}) (removeAttrs pkgs [ {quoted} ])");
+        let mut v = shorten(crate::index::ask(&flake, &system, Ask::Apply(&all))?);
+        // This is kept, and they may have changed again when it is used.
+        set_packages(&mut v, &changed, |_| Some(Json::String("any".into())));
+        Ok(v)
+    })?;
+    if !changed.is_empty() {
+        let some = format!(
+            "pkgs: ({NAMES}) (builtins.intersectAttrs (pkgs.lib.genAttrs [ {quoted} ] (_: null)) pkgs
+              // {{ inherit (pkgs) lib stdenv stdenvNoCC; }})"
+        );
+        // What is wrong in them is for the check to say.
+        if let Ok(now) = crate::index::ask(&flake, &system, Ask::Apply(&some)) {
+            set_packages(&mut v, &changed, |name| now.get("pkgs")?.get(name).cloned());
+        }
+    }
+    let matters =
+        |file: &str| ["nixos/modules/", "nixos/lib/", "lib/"].iter().any(|dir| file.starts_with(dir));
+    let flake = checkout.pinned(matters);
+    let kept = Kept::here(checkout, &flake, &options_kind(), matters);
+    Ok(to_names(&v, crate::options::lazy(flake, kept, system, flake_ref.to_owned())))
+}
+
+/// Replaces some packages in what [`NAMES`] gives, or removes them.
+fn set_packages(v: &mut Json, names: &BTreeSet<&str>, to: impl Fn(&str) -> Option<Json>) {
+    let Json::Object(root) = v else { return };
+    let Some(Json::Object(pkgs)) = root.get_mut("pkgs") else { return };
+    for name in names {
+        match to(name) {
+            Some(package) => pkgs.insert((*name).to_owned(), package),
+            None => pkgs.remove(*name),
+        };
+    }
+}
+
+fn to_names(v: &Json, options: LazyOptions) -> Names {
     let get = |k: &str| v.get(k).unwrap_or(&Json::Null);
     let [pkgs, lib, stdenv] = ["pkgs", "lib", "stdenv"].map(|k| shape(get(k)));
-    let options = Some(crate::options::lazy(flake, system, flake_ref.to_owned()));
-    Ok(Names { pkgs, lib, stdenv, common: strings(get("common")), options })
+    Names { pkgs, lib, stdenv, common: strings(get("common")), options: Some(options) }
 }
 
 /// Moves attributes that many packages have from each package to `common`.
