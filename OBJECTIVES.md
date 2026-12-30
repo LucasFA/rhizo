@@ -504,8 +504,8 @@ Open:
     they have a maintainer, what uses and tests them, and the errors that
     `check` finds in them. Filters combine: of 2,155 modules, 1,186 have no
     maintainer (`--unmaintained`), no test uses 952 (`--untested`), no
-    module uses 1,763, or only others of those (`--unused`), and 34 have errors.
-    The three together give 473, nine with errors; none of
+    module uses 1,763, or only others of those (`--unused`), and 34 have errors
+    (`--errors`). The first three together give 473, nine with errors; none of
     these has a maintainer according to the module system. All modules take
     2.4 seconds. 46 have no options that can be seen, so what uses them isn't
     known.

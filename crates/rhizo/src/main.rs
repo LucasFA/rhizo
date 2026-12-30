@@ -182,7 +182,7 @@ commands:
                                       the current directory, or else in the one that `check`
                                       would take, or only in the files and directories
                                       given; exit 1 if none has it
-  module list [--json] [--unmaintained] [--untested] [--unused] [--nixpkgs=FLAKE]
+  module list [--json] [--unmaintained] [--untested] [--unused] [--errors] [--nixpkgs=FLAKE]
                                       list the modules of NixOS: their options, whether they
                                       have a maintainer, what uses and tests them, and the
                                       errors that `check` finds in them. With filters, only
@@ -191,6 +191,8 @@ commands:
                                       --untested: no test of NixOS sets or reads its options
                                       --unused: no other module does, or only modules that
                                         fit these filters as well
+                                      --errors: `check` finds errors in it. This comes last,
+                                        so it doesn't change what counts as unused
                                       An error may be a false alarm, and `check` misses
                                       others, such as a package that is gone but is named
                                       through mkPackageOption. --untested and --unused leave
@@ -408,7 +410,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
         ["module", "list", rest @ ..] => {
-            let options = ["--json", "--unmaintained", "--untested", "--unused", "--nixpkgs="];
+            let options = ["--json", "--unmaintained", "--untested", "--unused", "--errors", "--nixpkgs="];
             module_list::run(&Opts::parse(rest, &options)?)
         }
         ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),

@@ -190,7 +190,8 @@ fn modules(nixos: &Nixos) -> Result<Vec<Module>, String> {
     Ok(modules)
 }
 
-/// `rhizo module list [--unmaintained] [--untested] [--unused] [--nixpkgs=FLAKE]`
+/// `rhizo module list [--unmaintained] [--untested] [--unused] [--errors]
+/// [--nixpkgs=FLAKE]`
 pub fn run(o: &Opts) -> Result<ExitCode, String> {
     let json = o.has("--json");
     if let Some(a) = o.args.first() {
@@ -216,7 +217,10 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         modules = unused(modules);
     }
     let errors = nixos.errors(&modules.iter().map(|m| m.file).collect::<Vec<_>>())?;
-    let lines: Vec<_> = modules.iter().zip(errors).collect();
+    let mut lines: Vec<_> = modules.iter().zip(errors).collect();
+    if o.has("--errors") {
+        lines.retain(|(_, errors)| !errors.is_empty());
+    }
 
     let (listed, wrong) = (lines.len(), lines.iter().filter(|(_, errors)| !errors.is_empty()).count());
     for (module, errors) in lines {

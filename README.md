@@ -265,9 +265,10 @@ them. Filters pick some, and with several a module has to fit all of them:
 | `--unmaintained` | without a maintainer |
 | `--untested` | whose options no test of NixOS sets or reads |
 | `--unused` | whose options no other module sets or reads, or only modules that fit these filters as well |
+| `--errors` | with errors. This comes last, so it doesn't change what counts as unused |
 
 What uses or tests a module without options can't be told, so `--untested` and
-`--unused` leave those out. All three together give the modules
+`--unused` leave those out. All of the first three together give the modules
 that nobody seems to look after:
 
 ```console

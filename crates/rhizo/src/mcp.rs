@@ -252,6 +252,7 @@ const TOOLS: &[Tool] = &[
                 "Only modules whose options no other module sets or reads, or only modules that fit these filters \
                  as well; leaves out those without options",
             ),
+            param("errors", Flag, false, "Only modules with errors, of those that fit the other filters"),
             param(
                 "nixpkgs",
                 Text,

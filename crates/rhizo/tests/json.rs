@@ -266,6 +266,10 @@ fn modules_of_nixos() {
         ("--untested --unused", "aefg", 3),
         ("--unmaintained --untested", "acef", 2),
         ("--unmaintained --untested --unused", "aef", 2),
+        ("--errors", "adfghi", 6),
+        ("--errors --unmaintained", "adfh", 4),
+        // Errors come last: `f` stays unused without `e` in the list.
+        ("--errors --unmaintained --untested --unused", "af", 2),
     ] {
         let args: Vec<&str> = filters.split_whitespace().chain([&*nixpkgs]).collect();
         let mut lines = c.check("module list", &args, 0);
@@ -285,7 +289,7 @@ fn modules_of_nixos() {
         let out = list.output().unwrap();
         (out.status.code(), String::from_utf8(out.stdout).unwrap())
     };
-    let (status, out) = list(&["list"]);
+    let (status, out) = list(&["list", "--errors"]);
     assert_eq!(status, Some(0));
     for part in [
         "nixos/modules/d.nix: services.d (no maintainer)\n  used by nixos/modules/h.nix\n  \
@@ -293,7 +297,7 @@ fn modules_of_nixos() {
         "\nnixos/modules/g.nix: services.g (maintained)\n  1:",
         "\nnixos/modules/h.nix (no maintainer)\n  1:",
         "\nnixos/modules/i.nix (maintainer unknown)\n  1:",
-        "\n9 of the 9 modules in NixOS are listed, and 6 of those have errors\n",
+        "\n6 of the 9 modules in NixOS are listed, and 6 of those have errors\n",
     ] {
         assert!(out.contains(part), "{part}: {out}");
     }
