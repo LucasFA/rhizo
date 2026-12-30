@@ -14,14 +14,15 @@ use rhizo_core::flake_ref;
 use rhizo_core::json::{self, Json};
 use rhizo_core::{hash, nixbase32};
 use rhizo_nix::ast::{Expr, Kind};
-use rhizo_nix::{Diagnostic, LazyOptions, Names, Prelude, Session, Shape, position};
+use rhizo_nix::{Diagnostic, LazyOptions, Names, Prelude, Session, Shape, nested, position};
 
 use crate::query::fail;
 use crate::{Opts, USAGE, json_str, threads};
 
 /// The names of what nixpkgs has, and what kind of thing each is. A package is
-/// a list of its attributes, without those that every derivation has.
-const NAMES: &str = r#"pkgs: let
+/// a list of its attributes, without those that every derivation has. `nested`
+/// says where there are sets inside of other things.
+const NAMES: &str = r#"nested: pkgs: let
   try = v: let r = builtins.tryEval v; in if r.success then r.value else "error";
   common = builtins.attrNames (derivation { name = "a"; system = "b"; builder = "c"; }
     // (pkgs.stdenvNoCC.mkDerivation or (_: { })) { name = "a"; });
@@ -37,10 +38,12 @@ const NAMES: &str = r#"pkgs: let
     { "" = builtins.concatStringsSep "\n" (builtins.attrNames v); };
   inside = inner: depth: builtins.mapAttrs (_: shape inner depth);
   any = _: "any";
-in { inherit common; pkgs = inside names 0 pkgs // { config = "any"; }; lib = inside any 1 pkgs.lib; stdenv = inside any 1 pkgs.stdenv; }"#;
+  at = path: builtins.foldl' (v: n: v.${n} or null) pkgs (builtins.filter builtins.isString (builtins.split "[.]" path));
+in { inherit common; pkgs = inside names 0 pkgs // { config = "any"; };
+  nested = inside names 0 (builtins.listToAttrs (map (name: { inherit name; value = at name; }) nested)); lib = inside any 1 pkgs.lib; stdenv = inside any 1 pkgs.stdenv; }"#;
 
 /// Changes when [`NAMES`] does.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 /// How often a file is checked again after fixes.
 const ROUNDS: usize = 10;
@@ -127,6 +130,12 @@ pub fn cached(kept: &Kept, find: impl FnOnce() -> Result<Json, BuildError>) -> R
     Ok(v)
 }
 
+/// [`NAMES`] for the sets that the checker knows.
+fn names_of() -> String {
+    let nested: Vec<String> = nested().map(|set| format!("\"{set}\"")).collect();
+    format!("({NAMES}) [ {} ]", nested.join(" "))
+}
+
 /// Evaluated once for each version of a flake, which takes about 15 seconds.
 pub fn names(flake_ref: &str) -> Result<Names, BuildError> {
     if let Some(checkout) = Checkout::find(Path::new(flake_ref)) {
@@ -135,7 +144,7 @@ pub fn names(flake_ref: &str) -> Result<Names, BuildError> {
     let (flake, system) = (Pinned::find(flake_ref)?, installable::system());
     let v = cached(&Kept::new(&flake, &format!("names{FORMAT}")), || {
         eprintln!("rhizo: listing what {flake_ref} has (once for each version)");
-        Ok(shorten(crate::index::ask(&flake, &system, Ask::Apply(NAMES))?))
+        Ok(shorten(crate::index::ask(&flake, &system, Ask::Apply(&names_of()))?))
     })?;
     let kept = Kept::new(&flake, &options_kind());
     let options = crate::options::lazy(flake, kept, system, flake_ref.to_owned());
@@ -163,9 +172,10 @@ fn names_here(checkout: &Checkout, flake_ref: &str) -> Result<Names, BuildError>
     let changed: BTreeSet<&str> = checkout.changed().filter_map(package_of).collect();
     let quoted: Vec<String> = changed.iter().map(|name| format!("\"{name}\"")).collect();
     let quoted = quoted.join(" ");
+    let list = names_of();
     let mut v = cached(&Kept::here(checkout, &flake, &format!("names{FORMAT}"), matters), || {
         eprintln!("rhizo: listing what {flake_ref} has (again after changes outside of pkgs/by-name)");
-        let all = format!("pkgs: ({NAMES}) (removeAttrs pkgs [ {quoted} ])");
+        let all = format!("pkgs: ({list}) (removeAttrs pkgs [ {quoted} ])");
         let mut v = shorten(crate::index::ask(&flake, &system, Ask::Apply(&all))?);
         // This is kept, and they may have changed again when it is used.
         set_packages(&mut v, &changed, |_| Some(Json::String("any".into())));
@@ -173,7 +183,7 @@ fn names_here(checkout: &Checkout, flake_ref: &str) -> Result<Names, BuildError>
     })?;
     if !changed.is_empty() {
         let some = format!(
-            "pkgs: ({NAMES}) (builtins.intersectAttrs (pkgs.lib.genAttrs [ {quoted} ] (_: null)) pkgs
+            "pkgs: ({list}) (builtins.intersectAttrs (pkgs.lib.genAttrs [ {quoted} ] (_: null)) pkgs
               // {{ inherit (pkgs) lib stdenv stdenvNoCC; }})"
         );
         // What is wrong in them is for the check to say.
@@ -203,7 +213,9 @@ fn set_packages(v: &mut Json, names: &BTreeSet<&str>, to: impl Fn(&str) -> Optio
 fn to_names(v: &Json, options: LazyOptions) -> Names {
     let get = |k: &str| v.get(k).unwrap_or(&Json::Null);
     let [pkgs, lib, stdenv] = ["pkgs", "lib", "stdenv"].map(|k| shape(get(k)));
-    Names { pkgs, lib, stdenv, common: strings(get("common")), options: Some(options) }
+    let nested = get("nested").as_object().into_iter().flatten();
+    let nested = nested.map(|(name, v)| (name.clone(), shape(v))).collect();
+    Names { pkgs, nested, lib, stdenv, common: strings(get("common")), options: Some(options) }
 }
 
 /// Moves attributes that many packages have from each package to `common`.
@@ -228,8 +240,9 @@ fn shorten(mut v: Json) -> Json {
     v
 }
 
-/// Where nixpkgs keeps the packages of a set, and the type of their files.
-const HOMES: [(&str, &str); 11] = [
+/// Where nixpkgs keeps the packages of a set, and the type of their files. Also
+/// where it keeps some that only need nixpkgs itself.
+const HOMES: [(&str, &str); 29] = [
     ("python-modules", "PythonPackage"),
     ("ocaml-modules", "OcamlPackage"),
     ("coq-modules", "CoqPackage"),
@@ -241,6 +254,24 @@ const HOMES: [(&str, &str); 11] = [
     ("yazi/plugins", "YaziPackage"),
     ("mpv/scripts", "MpvPackage"),
     ("libretroPackages/cores", "LibretroPackage"),
+    ("home-assistant/custom-components", "HomeAssistantPackage"),
+    ("netbox/plugins", "NetboxPackage"),
+    ("octodns/providers", "PythonPackage"),
+    ("pretix/plugins", "PretixPackage"),
+    ("elisp-packages/manual-packages", "EmacsPackage"),
+    ("package-management/nix/modular", "NixComponent"),
+    ("bsd/freebsd/pkgs", "FreebsdPackage"),
+    ("bsd/netbsd/pkgs", "NetbsdPackage"),
+    ("bsd/openbsd/pkgs", "OpenbsdPackage"),
+    ("cuda-modules/packages", "CudaPackage"),
+    ("setup-hooks/arrayUtilities", "ArrayUtility"),
+    ("frigate/models", "Package"),
+    ("home-assistant/custom-lovelace-modules", "Package"),
+    ("home-assistant/themes", "Package"),
+    ("navidrome/plugins", "Package"),
+    ("nginx/modules", "Package"),
+    ("nushell/plugins", "Package"),
+    ("obs-studio-plugin-set/plugins", "Package"),
 ];
 
 /// Whether this is a function that gives a test with virtual machines.
@@ -276,8 +307,27 @@ fn is_listed(file: &Path) -> bool {
     modules.and_then(list).unwrap_or(false)
 }
 
+/// The type of a `package.nix` in `dir`. Elsewhere than in `pkgs/by-name`,
+/// nixpkgs often calls them with the `callPackage` of some set, or with
+/// arguments of their own.
+fn package_in(dir: &Path) -> &'static str {
+    // `by-name/he/hello`
+    if dir.ancestors().nth(2).is_some_and(|d| d.ends_with("pkgs/by-name")) {
+        return "Package";
+    }
+    let known = dir.ancestors().find_map(home);
+    let elsewhere = || dir.ancestors().any(|d| d.ends_with("by-name") || checkout::is_nixpkgs(d));
+    known.unwrap_or_else(|| if elsewhere() { "ScopePackage" } else { "Package" })
+}
+
+fn home(dir: &Path) -> Option<&'static str> {
+    HOMES.iter().find(|(home, _)| dir.ends_with(home)).map(|(_, ty)| *ty)
+}
+
 /// The type that a file should have, going by its name, if it doesn't say.
 pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
+    // Also when it is given as `package.nix`, the directories matter.
+    let file = &std::path::absolute(file).ok()?;
     // Files that aren't packages often take other arguments, such as `lib: …`.
     let takes_a_set = matches!(&parsed.root.kind, Kind::Lambda(l) if l.formals.is_some());
     if matches!(parsed.root.kind, Kind::Typed(..)) {
@@ -287,20 +337,16 @@ pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
     if name == "flake.nix" {
         return Some("Flake");
     }
-    let home = |dir: &Path| HOMES.iter().find(|(h, _)| dir.ends_with(h)).map(|(_, ty)| *ty);
-    // `<home>/by-name/he/hello/package.nix`
-    let by_name = dir.ancestors().nth(2).filter(|d| d.ends_with("by-name")).and_then(Path::parent);
-    match (name.to_str()?, by_name) {
-        ("package.nix", Some(set)) if !set.ends_with("pkgs") => Some(home(set).unwrap_or("ScopePackage")),
-        ("package.nix", _) => Some("Package"),
+    match name.to_str()? {
+        "package.nix" => Some(package_in(dir)),
         // `pkgs/kde/gear/kate/default.nix`
-        ("default.nix", _) if dir.ancestors().nth(2)?.ends_with("pkgs/kde") => Some("KdePackage"),
-        ("hardware-configuration.nix", _) => Some("NixosModule"),
+        "default.nix" if dir.ancestors().nth(2)?.ends_with("pkgs/kde") => Some("KdePackage"),
+        "hardware-configuration.nix" => Some("NixosModule"),
         // nix-darwin has this too, but no file for the hardware.
-        ("configuration.nix", _) if dir.join("hardware-configuration.nix").exists() => Some("NixosModule"),
+        "configuration.nix" if dir.join("hardware-configuration.nix").exists() => Some("NixosModule"),
         _ if takes_a_set && is_test(&parsed.root) => Some("Any -> NixosTest"),
         _ if is_listed(file) => Some("NixpkgsModule"),
-        ("default.nix", _) => home(dir.parent()?),
+        "default.nix" => home(dir.parent()?),
         _ if takes_a_set => home(dir),
         _ => None,
     }
@@ -472,6 +518,26 @@ mod tests {
             assert_eq!(usual(Path::new(file), &package), ty, "{file}");
         }
         assert_eq!(usual(Path::new("pkgs/shells/fish/plugins/aliases.nix"), &other), None);
+        // Files that nixpkgs doesn't call with plain `callPackage`, or not only.
+        for (file, ty) in [
+            ("pkgs/servers/home-assistant/custom-components/foo/package.nix", "HomeAssistantPackage"),
+            ("pkgs/servers/home-assistant/custom-lovelace-modules/foo/package.nix", "Package"),
+            ("pkgs/os-specific/bsd/netbsd/pkgs/install/package.nix", "NetbsdPackage"),
+            ("pkgs/os-specific/bsd/netbsd/pkgs/csu.nix", "NetbsdPackage"),
+            ("pkgs/tools/package-management/nix/modular/src/libutil/package.nix", "NixComponent"),
+            ("pkgs/development/python-modules/foo/package.nix", "PythonPackage"),
+            ("pkgs/by-name/ne/netbox/package.nix", "Package"),
+            ("pkgs/by-name/ne/netbox/plugins/netbox-dns/package.nix", "NetboxPackage"),
+            ("pkgs/by-name/pa/packer/plugins/foo/package.nix", "ScopePackage"),
+            ("pkgs/foo/package.nix", "Package"),
+        ] {
+            assert_eq!(usual(Path::new(file), &package), Some(ty), "{file}");
+        }
+        // Each of the types is one.
+        let session = Session::new(Prelude::new(None));
+        for (_, ty) in HOMES {
+            session.check(&package, "{ lib }: lib", None, Some(ty)).unwrap();
+        }
 
         let test = parse("{ lib }: let a = 1; in { name = a; nodes = { }; testScript = lib; }");
         assert_eq!(usual(Path::new("tests/vm.nix"), &test), Some("Any -> NixosTest"));

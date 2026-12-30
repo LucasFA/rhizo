@@ -28,6 +28,8 @@ pub enum Shape {
 #[derive(Debug, Clone)]
 pub struct Names {
     pub pkgs: Shape,
+    /// The sets of [`nested`], by where they are.
+    pub nested: BTreeMap<String, Shape>,
     pub lib: Shape,
     pub stdenv: Shape,
     /// Attributes that all packages may have.
@@ -55,8 +57,9 @@ struct Known {
 }
 
 /// The types of the sets that functions such as `python3.withPackages` give
-/// to their argument.
-const SETS: [(&str, &str); 16] = [
+/// to their argument, and those whose `callPackage` nixpkgs uses for the files
+/// in some directory.
+const SETS: [(&str, &str); 25] = [
     ("PythonPackages", "pkgs.python3Packages"),
     ("HaskellPackages", "pkgs.haskellPackages"),
     ("PerlPackages", "pkgs.perlPackages"),
@@ -73,7 +76,21 @@ const SETS: [(&str, &str); 16] = [
     ("LibretroPackages", "pkgs.libretro"),
     ("YaziPackages", "pkgs.yaziPlugins"),
     ("MpvPackages", "pkgs.mpvScripts"),
+    ("HomeAssistantPackages", "pkgs.home-assistant.python3Packages"),
+    ("NetboxPackages", "pkgs.netbox.python.pkgs"),
+    ("PretixPackages", "pkgs.pretix.python.pkgs"),
+    ("NixComponents", "pkgs.nixVersions.nixComponents_git"),
+    ("FreebsdPackages", "pkgs.freebsd"),
+    ("NetbsdPackages", "pkgs.netbsd"),
+    ("OpenbsdPackages", "pkgs.openbsd"),
+    ("CudaPackages", "pkgs.cudaPackages"),
+    ("ArrayUtilities", "pkgs.arrayUtilities"),
 ];
+
+/// Where nixpkgs has the sets that are inside of something else.
+pub fn nested() -> impl Iterator<Item = &'static str> {
+    SETS.iter().filter_map(|(_, set)| set.strip_prefix("pkgs.")).filter(|set| set.contains('.'))
+}
 
 /// The type of what a set's `callPackage` gives to a file is named by this and
 /// the set.
@@ -286,6 +303,11 @@ impl Prelude {
                 }
             }
         }
+        for (name, shape) in names.iter().flat_map(|n| &n.nested) {
+            if let Shape::Names(names) = shape {
+                known.sets.insert(format!("pkgs.{name}").into(), (names.clone(), Record::default()));
+            }
+        }
         let mut roots = BTreeMap::from([
             ("lib", open(names.map(|n| &n.lib))),
             ("stdenv", open(names.map(|n| &n.stdenv))),
@@ -298,7 +320,10 @@ impl Prelude {
             let ty = if is_known { Type::Named(set.into()) } else { Type::any_record() };
             aliases.insert(name.into(), ty);
             // `PythonPackage` is a file for the `callPackage` of `python3Packages`.
-            let package = name.strip_suffix('s').expect("a plural");
+            let package = match name.strip_suffix("ies") {
+                Some(name) => format!("{name}y"),
+                None => name.strip_suffix('s').expect("a plural").to_owned(),
+            };
             aliases.insert(package.into(), called_in(&format!("{SCOPE}{set}")));
         }
         aliases.insert("Package".into(), called_in("Nixpkgs"));
@@ -352,6 +377,17 @@ impl Prelude {
             for name in &names {
                 path[1] = name;
                 set(root, &mut known, &path[1..], ty.clone());
+            }
+        }
+
+        // The other sets for Python have the same builders.
+        let python = known.sets.get("pkgs.python3Packages").map(|(_, typed)| typed.clone());
+        for name in nested() {
+            let set = known.sets.get_mut(format!("pkgs.{name}").as_str());
+            if let (Some((names, typed)), Some(python)) = (set, &python)
+                && names.lines().any(|n| n == "buildPythonPackage")
+            {
+                *typed = python.clone();
             }
         }
 

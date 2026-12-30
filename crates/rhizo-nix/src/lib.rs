@@ -17,7 +17,7 @@ pub use check::{Diagnostic, Probe, Session};
 pub use nixos::{LazyOptions, OptionType, Options};
 pub use outline::{Outline, outline};
 pub use parse::{File, parse};
-pub use prelude::{Names, Prelude, Shape};
+pub use prelude::{Names, Prelude, Shape, nested};
 pub use scope::{Definition, definition};
 pub use show::show;
 pub use uses::{Use, UseKind, uses};

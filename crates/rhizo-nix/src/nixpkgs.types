@@ -267,8 +267,8 @@ type MpvScriptArgs = DrvArgs & {
     pname : String, scriptPath? : String, extraScriptsToCopy? : [String], runtime-dependencies? : [Drv],
     passthru? : { scriptName? : String, extraWrapperArgs? : [String | Path | Drv | [Any]], ... }, ... }
 type MelpaArgs = DrvArgs & {
-    pname : String, version : String, ename? : String, commit? : String, files? : String | Null,
-    recipe? : String | Path | Drv, packageRequires? : [DrvInput], propagatedUserEnvPkgs? : [Drv],
+    pname : String, version : String, ename? : String, commit? : String, melpaVersion? : String,
+    files? : String | Null, recipe? : String | Path | Drv, packageRequires? : [DrvInput], propagatedUserEnvPkgs? : [Drv],
     turnCompilationWarningToError? : Bool, ignoreCompilationError? : Bool, ... }
 
 # The checker treats these two specially: it looks at the file.

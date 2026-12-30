@@ -557,6 +557,15 @@ Open:
       a set that isn't known). All 10,947 files in `python-modules` and
       `ocaml-modules` take 35 seconds, and 14 get errors, most of them mistakes
       such as `buildInput`, `doChecks` and `pypriject`.
+    - **Which set a `package.nix` is for** goes by its directory: components of
+      Home Assistant, plugins of NetBox and pretix, the BSDs, CUDA, Emacs and
+      the parts of Nix. The names in those sets come from the nixpkgs, as all
+      others do. Of sets that can't be listed from outside (plugins of Packer,
+      OpenBao, Pulumi and PostgreSQL), and other places in nixpkgs that aren't
+      known, missing names aren't reported. All of `pkgs` had 1,130 errors
+      about arguments that are no package, nearly all false alarms, and has
+      none now. Of 496 names misspelt in files of the known places, all are
+      noticed.
     - **Smaller builders** have types too: Dune, Perl, Bundler, Mix, Rebar,
       Dart, Flutter, Crystal, Composer, KDE, Home Assistant components,
       AppImages, and the usual functions of `testers`. Of 522 typos planted in

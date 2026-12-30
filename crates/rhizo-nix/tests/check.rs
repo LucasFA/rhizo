@@ -51,7 +51,9 @@ fn names() -> Names {
     let stdenv =
         set(&[("mkDerivation", "lambda"), ("cc", "drv"), ("isLinux", "bool"), ("hostPlatform", "any")]);
     let common = vec!["buildInputs".to_owned()];
-    Names { pkgs: set(&pkgs), lib: Shape::Set(lib), stdenv, common, options: None }
+    let python = "numpy\nhomeassistant\nbuildPythonPackage".into();
+    let nested = [("home-assistant.python3Packages".to_owned(), Shape::Names(python))].into();
+    Names { pkgs: set(&pkgs), nested, lib: Shape::Set(lib), stdenv, common, options: None }
 }
 
 fn prelude() -> Prelude {
@@ -186,6 +188,15 @@ fn packages_in_sets() {
     one(&file("numpy").replace("buildInputs", "buildInput"), python, &["type.misspelt"]);
     one(&file("numpy").replace("hello.dev", "hello.dov"), python, &["type.no-attribute"]);
     one(&file("zlib"), Some("Package"), &["type.no-package: buildPythonPackage"]);
+
+    // A set inside of a package. It has the builders of `python3Packages`.
+    let nested = Some("HomeAssistantPackage");
+    assert_eq!(errors(&file("numpy, homeassistant"), nested), [""; 0]);
+    one(&file("numpy, homeassistant"), python, &["type.no-package: homeassistant"]);
+    one(&file("numpi"), nested, &["type.no-package: numpi", "did you mean 'numpy'?"]);
+    one(&file("numpy").replace("buildInputs", "buildInput"), nested, &["type.misspelt"]);
+    // One that this nixpkgs doesn't have.
+    assert_eq!(errors(&file("django"), Some("NetboxPackage")), [""; 0]);
 
     // Of an unknown set, nothing is known that nixpkgs doesn't have, and its
     // `hello` may be another one.
