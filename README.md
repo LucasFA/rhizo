@@ -271,7 +271,25 @@ nixos/modules/services/misc/disnix.nix: services.disnix
 ```
 
 These are worth a look, no more: people may use a module that nothing in nixpkgs
-does. `--all` lists every module without a maintainer, and what uses it.
+does.
+
+`rhizo module unmaintained` lists every module that has options but no
+maintainer, and also says what uses and tests each. With `--broken`, it lists
+only those with errors:
+
+```console
+$ rhizo module unmaintained --broken
+…
+nixos/modules/services/games/teeworlds.nix: services.teeworlds
+  tested by nixos/tests/teeworlds.nix
+  62:66: config.services.teeworlds.server has no attribute 'tournamentMode' [type.no-attribute]
+  88:66: config.services.teeworlds.server has no attribute 'tournamentMode' [type.no-attribute]
+…
+1147 of 2155 modules have options but no maintainer; 19 of them have errors, and nothing in NixOS uses or tests 473 of them
+```
+
+An error is something that `check` found, and may be a false alarm. It misses
+others, such as a package that is gone but is named through `mkPackageOption`.
 
 `rhizo lsp` is a language server: an editor that starts it for Nix files shows
 these errors and their fixes, types, and the names that could be somewhere. In

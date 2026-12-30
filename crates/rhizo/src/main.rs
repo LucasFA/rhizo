@@ -182,12 +182,18 @@ commands:
                                       the current directory, or else in the one that `check`
                                       would take, or only in the files and directories
                                       given; exit 1 if none has it
-  module neglected [--json] [--all] [--nixpkgs=FLAKE]
+  module neglected [--json] [--nixpkgs=FLAKE]
                                       list the modules of NixOS that have no maintainer and
                                       no test, and that no others use, with the errors that
                                       `check` finds in them: those worth a look. People may
-                                      use them all the same. --all lists every module
-                                      without a maintainer, and what uses it
+                                      use them all the same
+  module unmaintained [--json] [--broken] [--nixpkgs=FLAKE]
+                                      list every module of NixOS that has options but no
+                                      maintainer, with what uses and tests it and the errors
+                                      that `check` finds in it. --broken lists only those
+                                      with errors: some are false alarms, and `check` misses
+                                      others, such as a package that is gone but is named
+                                      through mkPackageOption
   eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]
   eval [--json] [--system=SYSTEM] --file=FILE|--expr=NIX [<attr>]
                                       evaluate Nix with rhizo's own evaluator and print
@@ -399,7 +405,10 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
         ["module", "neglected", rest @ ..] => {
-            upkeep::run(&Opts::parse(rest, &["--json", "--all", "--nixpkgs="])?)
+            upkeep::unmaintained(&Opts::parse(rest, &["--json", "--nixpkgs="])?, false)
+        }
+        ["module", "unmaintained", rest @ ..] => {
+            upkeep::unmaintained(&Opts::parse(rest, &["--json", "--broken", "--nixpkgs="])?, true)
         }
         ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),
         ["eval", rest @ ..] => {

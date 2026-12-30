@@ -142,6 +142,10 @@ impl Drop for Checker {
     }
 }
 
+fn text(v: &Json, k: &str) -> String {
+    v.get(k).and_then(Json::as_str).unwrap_or_default().to_owned()
+}
+
 fn code(lines: &[Json]) -> &str {
     lines.last().and_then(|l| l.get("error")?.get("code")?.as_str()).unwrap_or("")
 }
@@ -171,7 +175,6 @@ fn offline_commands_match_the_schema() {
     c.write("nixos/b/not-nix", "services.a");
     let nixos = c.dir.join("nixos").display().to_string();
     let lines = c.check("module rdeps", &["services.a", &nixos], 0);
-    let text = |v: &Json, k: &str| v.get(k).and_then(Json::as_str).unwrap_or_default().to_owned();
     let uses: Vec<String> = lines[..lines.len() - 1]
         .iter()
         .map(|l| format!("{} {} {}", &text(l, "file")[nixos.len()..], text(l, "kind"), text(l, "option")))
@@ -188,8 +191,18 @@ fn offline_commands_match_the_schema() {
     c.check("module rdeps", &["services.none", &nixos], 1);
     assert_eq!(code(&c.check("module rdeps", &["services..a", &nixos], 2)), "cli.input");
 
-    // A nixpkgs in which `a` has an error, `b` has a maintainer and uses `c`,
-    // `d` has a test, and only `e` uses `f`.
+    // Usage errors are JSON too, without the usage text.
+    let e = c.check("closure", &["--no-such-option"], 2);
+    assert_eq!(code(&e), "cli.input");
+    assert!(!e[0].dump().contains("commands:"));
+}
+
+/// The lists of modules that need somebody, in a small nixpkgs.
+#[test]
+fn modules_that_need_somebody() {
+    let c = Checker::new("modules");
+    // `a` and `d` have an error, `b` has a maintainer and uses `c`, `d` has a
+    // test, and only `e` uses `f`.
     let system = format!("{}-linux", std::env::consts::ARCH);
     let flake =
         "{ outputs = _: { legacyPackages.SYSTEM = { lib = { }; stdenv = { }; stdenvNoCC = { }; }; }; }";
@@ -208,7 +221,7 @@ fn offline_commands_match_the_schema() {
         &module("b", "meta.maintainers = [ 1 ]; config.services.c.enable = 1;"),
     );
     c.write("np/nixos/modules/c.nix", &module("c", ""));
-    c.write("np/nixos/modules/d.nix", &module("d", ""));
+    c.write("np/nixos/modules/d.nix", &module("d", "config.services.d.more = lib.nope;"));
     c.write("np/nixos/modules/e/default.nix", &module("e", "config.services.f.enable = 1;"));
     c.write("np/nixos/modules/f.nix", &module("f", ""));
     c.write("np/nixos/tests/d.nix", "{ nodes.a = { services.d.enable = 1; }; }");
@@ -234,15 +247,31 @@ fn offline_commands_match_the_schema() {
     assert_eq!(show(&lines), neglected);
     let summary = r#"{"summary":{"modules":6,"neglected":3,"unmaintained":5,"withErrors":1}}"#;
     assert_eq!(lines.last().unwrap().dump(), summary);
-    let all = show(&c.check("module neglected", &["--all", &nixpkgs], 0));
-    assert_eq!(all.len(), 5);
-    assert!(all.contains(&r#""services.c" false ["nixos/modules/b.nix"] [] "#.to_owned()), "{all:?}");
-    assert!(all.contains(&r#""services.d" false [] ["nixos/tests/d.nix"] "#.to_owned()), "{all:?}");
 
-    // Usage errors are JSON too, without the usage text.
-    let e = c.check("closure", &["--no-such-option"], 2);
-    assert_eq!(code(&e), "cli.input");
-    assert!(!e[0].dump().contains("commands:"));
+    // In `unmaintained` it doesn't matter what uses or tests a module.
+    let lines = c.check("module unmaintained", &[&nixpkgs], 0);
+    let unmaintained = [
+        r#""services.a" true [] [] type.no-attribute"#,
+        r#""services.d" false [] ["nixos/tests/d.nix"] type.no-attribute"#,
+        r#""services.c" false ["nixos/modules/b.nix"] [] "#,
+        r#""services.e" true [] [] "#,
+        r#""services.f" true ["nixos/modules/e/default.nix"] [] "#,
+    ];
+    assert_eq!(show(&lines), unmaintained);
+    let summary = r#"{"summary":{"modules":6,"neglected":3,"unmaintained":5,"withErrors":2}}"#;
+    assert_eq!(lines.last().unwrap().dump(), summary);
+    let lines = c.check("module unmaintained", &["--broken", &nixpkgs], 0);
+    assert_eq!(show(&lines), unmaintained[..2]);
+    assert_eq!(lines.last().unwrap().dump(), summary);
+
+    for (command, wrong) in [
+        ("module neglected", "--all"),
+        ("module neglected", "--broken"),
+        ("module unmaintained", "--all"),
+        ("module unmaintained", "services.a"),
+    ] {
+        assert_eq!(code(&c.check(command, &[wrong, &nixpkgs], 2)), "cli.input");
+    }
 }
 
 #[test]
@@ -479,7 +508,7 @@ fn every_kind_of_line_matches_the_schema() {
     // Together, that was every kind of line but the ones tested offline.
     let seen = c.seen.borrow();
     for command in c.schema.get("commands").unwrap().as_object().unwrap().keys() {
-        if ["nar hash", "flake inputs", "module neglected", "module rdeps"].contains(&command.as_str()) {
+        if ["nar hash", "flake inputs"].contains(&command.as_str()) || command.starts_with("module ") {
             continue;
         }
         for kind in c.kinds(command) {

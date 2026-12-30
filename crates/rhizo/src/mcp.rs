@@ -56,6 +56,14 @@ const CACHE: Param = param("cache", Text, false, "The binary cache's URL; defaul
 const KEY: Param = param("trusted-key", Text, false, "NAME:KEY of the public key to trust for that cache");
 const SYSTEM: Param =
     param("system", Text, false, "Such as `x86_64-linux`; default is the machine's own system");
+/// For what looks in the files of NixOS.
+const NIXPKGS: Param = param(
+    "nixpkgs",
+    Text,
+    false,
+    "The flake to look in; default: the nixpkgs around the current directory, or what the nearest \
+     `flake.lock` names, or `nixpkgs`",
+);
 const PLAN: Param = param(
     "plan",
     Text,
@@ -220,13 +228,7 @@ const TOOLS: &[Tool] = &[
         params: &[
             param("option", Arg, true, "Such as `services.redis`, which includes all options below it"),
             param("paths", Args, false, "Look only in these files and directories, not in nixpkgs"),
-            param(
-                "nixpkgs",
-                Text,
-                false,
-                "The flake to look in; default: the nixpkgs around the current directory, or what the nearest \
-                 `flake.lock` names, or `nixpkgs`",
-            ),
+            NIXPKGS,
         ],
     },
     Tool {
@@ -234,16 +236,15 @@ const TOOLS: &[Tool] = &[
         read_only: true,
         help: "List the modules of NixOS that nixpkgs has no maintainer and no test for, and that no others use, \
                with the errors that `check` finds in them. They are worth a look, not proof: people may use them.",
-        params: &[
-            param("all", Flag, false, "Every module without a maintainer, with what uses and tests it"),
-            param(
-                "nixpkgs",
-                Text,
-                false,
-                "The flake to look in; default: the nixpkgs around the current directory, or what the nearest \
-                 `flake.lock` names, or `nixpkgs`",
-            ),
-        ],
+        params: &[NIXPKGS],
+    },
+    Tool {
+        name: "module_unmaintained",
+        read_only: true,
+        help: "List every module of NixOS that has options but no maintainer in nixpkgs, with what uses and tests \
+               it and the errors that `check` finds in it, those with errors first. Some errors are false alarms, \
+               and `check` misses others.",
+        params: &[param("broken", Flag, false, "Only the modules with errors"), NIXPKGS],
     },
     Tool {
         name: "eval",

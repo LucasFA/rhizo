@@ -1,5 +1,5 @@
-//! `rhizo module neglected`: which modules of NixOS need somebody, as far as
-//! nixpkgs can tell.
+//! `rhizo module neglected` and `unmaintained`: which modules of NixOS need
+//! somebody, as far as nixpkgs can tell.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -164,7 +164,7 @@ fn neglected(modules: &[Module]) -> Vec<bool> {
 
 /// The modules that have options, but no maintainer, with what uses and tests
 /// each.
-fn unmaintained(nixos: &Nixos) -> Result<Vec<Module>, String> {
+fn without_maintainer(nixos: &Nixos) -> Result<Vec<Module>, String> {
     // Trees can't go from one thread to another, so files are parsed twice.
     let outlines =
         threads::each(&nixos.modules, || (), |(), &i| Ok(nixos.read(i)?.1.map(|file| outline(&file))))?;
@@ -197,29 +197,33 @@ fn unmaintained(nixos: &Nixos) -> Result<Vec<Module>, String> {
     Ok(modules)
 }
 
-/// `rhizo module neglected [--all] [--nixpkgs=FLAKE]`
-pub fn run(o: &Opts) -> Result<ExitCode, String> {
+/// `rhizo module neglected [--nixpkgs=FLAKE]`, or with `all`
+/// `rhizo module unmaintained [--broken] [--nixpkgs=FLAKE]`
+pub fn unmaintained(o: &Opts, all: bool) -> Result<ExitCode, String> {
     let json = o.has("--json");
     if let Some(a) = o.args.first() {
-        return Err(format!("module neglected: unexpected argument {a:?}"));
+        let command = if all { "unmaintained" } else { "neglected" };
+        return Err(format!("module {command}: unexpected argument {a:?}"));
     }
     let nixos = match Nixos::find(o)? {
         Ok(found) => found,
         Err(e) => return fail(e, json),
     };
-    let modules = unmaintained(&nixos)?;
-    let unmaintained = modules.len();
+    let modules = without_maintainer(&nixos)?;
+    let (total, unmaintained) = (nixos.modules.len(), modules.len());
     let is_neglected = neglected(&modules);
+    let count = is_neglected.iter().filter(|n| **n).count();
     let shown: Vec<(Module, bool)> =
-        modules.into_iter().zip(is_neglected).filter(|(_, n)| *n || o.has("--all")).collect();
+        modules.into_iter().zip(is_neglected).filter(|(_, neglected)| all || *neglected).collect();
     let errors = nixos.errors(&shown.iter().map(|(module, _)| module.file).collect::<Vec<_>>())?;
 
-    let (mut wrong, mut count) = (0, 0);
+    let wrong = errors.iter().filter(|e| !e.is_empty()).count();
     let mut lines: Vec<_> = shown.iter().zip(errors).collect();
+    if o.has("--broken") {
+        lines.retain(|(_, errors)| !errors.is_empty());
+    }
     lines.sort_by_key(|((module, _), errors)| (errors.is_empty(), nixos.name(module.file)));
     for ((module, neglected), errors) in lines {
-        wrong += usize::from(!errors.is_empty() && *neglected);
-        count += usize::from(*neglected);
         let names = |of: &[usize]| of.iter().map(|&i| nixos.name(i).to_owned()).collect::<Vec<_>>();
         let (file, options) = (nixos.name(module.file), module.names());
         let (users, tests) = (names(&module.users), names(&module.tests));
@@ -242,10 +246,14 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
             print_errors(&errors);
         }
     }
-    let total = nixos.modules.len();
     if json {
         outln!(
             r#"{{"summary":{{"modules":{total},"unmaintained":{unmaintained},"neglected":{count},"withErrors":{wrong}}}}}"#
+        );
+    } else if all {
+        outln!(
+            "{unmaintained} of {total} modules have options but no maintainer; {wrong} of them have errors, and \
+             nothing in NixOS uses or tests {count} of them"
         );
     } else {
         outln!(
