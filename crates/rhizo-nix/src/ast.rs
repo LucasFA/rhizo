@@ -49,6 +49,45 @@ pub enum Kind {
     Typed(usize, Box<Expr>),
 }
 
+impl Expr {
+    /// The expressions directly inside of this one.
+    pub fn children(&self) -> Vec<&Expr> {
+        fn names(path: &[AttrName]) -> impl Iterator<Item = &Expr> {
+            path.iter().filter_map(|name| match &name.kind {
+                AttrNameKind::Dynamic(e) => Some(e),
+                AttrNameKind::Static(_) => None,
+            })
+        }
+        fn values(set: &Attrs) -> impl Iterator<Item = &Expr> {
+            let values = set.attrs.values().filter_map(|a| match &a.value {
+                Value::Expr(e) => Some(e),
+                _ => None,
+            });
+            values.chain(&set.from).chain(set.dynamic.iter().flat_map(|(name, value)| [name, value]))
+        }
+        match &self.kind {
+            Kind::Var(_) | Kind::Int(_) | Kind::Float(_) | Kind::Str(_) | Kind::CurPos => Vec::new(),
+            Kind::Path(_) | Kind::SearchPath(_) => Vec::new(),
+            Kind::Concat { parts: all, .. } | Kind::List(all) => all.iter().collect(),
+            Kind::Attrs(set) => values(set).collect(),
+            Kind::Let(set, body) => values(set).chain([&**body]).collect(),
+            Kind::Select(from, path, default) => {
+                [&**from].into_iter().chain(names(path)).chain(default.as_deref()).collect()
+            }
+            Kind::HasAttr(from, path) => [&**from].into_iter().chain(names(path)).collect(),
+            Kind::Lambda(l) => {
+                let formals = l.formals.iter().flat_map(|f| &f.list);
+                formals.filter_map(|f| f.default.as_ref()).chain([&l.body]).collect()
+            }
+            Kind::Call(f, args) => [&**f].into_iter().chain(args).collect(),
+            Kind::With(a, b) | Kind::Assert(a, b) => vec![a, b],
+            Kind::If(all) => all.iter().collect(),
+            Kind::Bin(_, all) => all.iter().collect(),
+            Kind::Not(e) | Kind::Neg(e) | Kind::Typed(_, e) => vec![e],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
     Impl,

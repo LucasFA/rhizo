@@ -13,7 +13,7 @@ use rhizo_core::flake_lock::LockFile;
 use rhizo_core::flake_ref;
 use rhizo_core::json::{self, Json};
 use rhizo_core::{hash, nixbase32};
-use rhizo_nix::ast::{Expr, Kind};
+use rhizo_nix::ast::{Expr, Kind, Name};
 use rhizo_nix::{Diagnostic, LazyOptions, Names, Prelude, Session, Shape, nested, position};
 
 use crate::query::fail;
@@ -352,6 +352,39 @@ pub fn usual(file: &Path, parsed: &rhizo_nix::File) -> Option<&'static str> {
     }
 }
 
+/// What the callers of a file give it by name, as `version` in `callPackage
+/// ./package.nix { version = "1"; }`. Looks in the `default.nix` and `flake.nix`
+/// next to it and further up in its repository.
+fn given(file: &Path) -> BTreeSet<Name> {
+    fn search(e: &Expr, is_it: &dyn Fn(&str) -> bool, found: &mut BTreeSet<Name>) {
+        if let Kind::Call(_, args) = &e.kind {
+            for pair in args.windows(2) {
+                if let (Kind::Path(path), Kind::Attrs(set)) = (&pair[0].kind, &pair[1].kind)
+                    && is_it(path)
+                {
+                    found.extend(set.attrs.keys().cloned());
+                }
+            }
+        }
+        e.children().into_iter().for_each(|e| search(e, is_it, found));
+    }
+    let mut found = BTreeSet::new();
+    let Ok(file) = file.canonicalize() else { return found };
+    for dir in file.ancestors().skip(1) {
+        for caller in ["default.nix", "flake.nix"] {
+            let parsed = fs::read_to_string(dir.join(caller)).ok().and_then(|s| rhizo_nix::parse(&s).ok());
+            if let Some(parsed) = parsed {
+                let is_it = |path: &str| dir.join(path).canonicalize().is_ok_and(|p| p == file);
+                search(&parsed.root, &is_it, &mut found);
+            }
+        }
+        if dir.join("flake.nix").exists() || dir.join(".git").exists() {
+            break;
+        }
+    }
+    found
+}
+
 /// The errors in a file at `path`.
 pub fn find(
     src: &str,
@@ -363,9 +396,13 @@ pub fn find(
         Ok(parsed) => {
             let ty = expected.or_else(|| usual(path, &parsed));
             let mut found = session.check(&parsed, src, Some(path), ty)?;
-            // The caller of these gives many of them names of its own.
+            let unknown = |d: &Diagnostic| d.code == "type.no-package";
             if expected.is_none() && ty.is_some() && !path.ends_with("package.nix") {
-                found.retain(|d| d.code != "type.no-package");
+                // The caller of these gives many of them names of its own.
+                found.retain(|d| !unknown(d));
+            } else if expected.is_none() && found.iter().any(unknown) {
+                let given = given(path);
+                found.retain(|d| !unknown(d) || !given.contains(&src[d.start as usize..d.end as usize]));
             }
             Ok(found)
         }
@@ -496,6 +533,42 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a nixpkgs, names that a `package.nix` elsewhere asks for may be of a
+    /// set that isn't known, unless its caller gives them.
+    #[test]
+    fn who_calls_a_file() {
+        let dir = std::env::temp_dir().join(format!("rhizo-callers-{}", std::process::id()));
+        let write = |name: &str, text: &str| {
+            fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            fs::write(dir.join(name), text).unwrap();
+            dir.join(name)
+        };
+        let src = "{ lib, version, tool, tol }: lib";
+        let file = write("pkgs/foo/bar/package.nix", src);
+        write(
+            "pkgs/foo/default.nix",
+            "{ self }: { bar = self.callPackage ./bar/package.nix { tool = 1; }; }",
+        );
+        write("pkgs/foo/bar/default.nix", "{ callPackage }: callPackage ./package.nix { version = \"1\"; }");
+        write("flake.nix", "{ outputs = _: { }; }");
+        let any = || Shape::Kind("any".to_owned());
+        let pkgs = Shape::Set([("lib".to_owned(), any())].into());
+        let (nested, common) = (BTreeMap::new(), Vec::new());
+        let names = Names { pkgs, nested, lib: any(), stdenv: any(), common, options: None };
+        let session = Session::new(Prelude::new(Some(&names)));
+        let missing = |ty| {
+            let found = find(src, &file, &session, ty).unwrap();
+            found.iter().map(|d| &src[d.start as usize..d.end as usize]).collect::<Vec<_>>()
+        };
+        assert_eq!(missing(None), ["tol"]);
+        assert_eq!(missing(Some("Package")), ["version", "tool", "tol"]);
+        // Now it is nixpkgs.
+        write("pkgs/top-level/all-packages.nix", "");
+        write(".git", "");
+        assert_eq!(missing(None), [""; 0]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn what_files_are() {

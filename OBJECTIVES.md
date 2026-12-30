@@ -562,7 +562,9 @@ Open:
       the parts of Nix. The names in those sets come from the nixpkgs, as all
       others do. Of sets that can't be listed from outside (plugins of Packer,
       OpenBao, Pulumi and PostgreSQL), and other places in nixpkgs that aren't
-      known, missing names aren't reported. All of `pkgs` had 1,130 errors
+      known, missing names aren't reported. Neither are those that a
+      `default.nix` or `flake.nix` next to the file or above it gives, as in
+      `callPackage ./package.nix { version = "1"; }`. All of `pkgs` had 1,130 errors
       about arguments that are no package, nearly all false alarms, and has
       none now. Of 496 names misspelt in files of the known places, all are
       noticed.

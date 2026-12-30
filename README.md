@@ -219,7 +219,9 @@ the values are. A `package.nix` is checked as `callPackage` would call it, and a
 `callPackage` of `python3Packages` are a `PythonPackage` (likewise
 `HaskellPackage`, `OcamlPackage`, …), and those of a set of your own, which has
 names that nixpkgs doesn't, a `ScopePackage`. In nixpkgs itself, the directory
-says which set a `package.nix` is for. `--fix` corrects misspelt names in
+says which set a `package.nix` is for. What a `default.nix` or `flake.nix` next
+to it or above it gives to a `package.nix`, as in `callPackage ./package.nix {
+version = "1"; }`, is known too. `--fix` corrects misspelt names in
 the files, where it is clear what was meant.
 
 Modules of NixOS are checked against the options of the nixpkgs they are for:
