@@ -269,9 +269,49 @@ fn modules_that_need_somebody() {
         ("module neglected", "--broken"),
         ("module unmaintained", "--all"),
         ("module unmaintained", "services.a"),
+        ("module broken", "--broken"),
+        ("module broken", "services.a"),
     ] {
         assert_eq!(code(&c.check(command, &[wrong, &nixpkgs], 2)), "cli.input");
     }
+
+    // Now also one with a maintainer and one without options have errors, and
+    // one isn't valid Nix. A file that isn't in the list is no module.
+    c.write(
+        "np/nixos/modules/module-list.nix",
+        "[\n  ./a.nix\n  ./b.nix\n  ./c.nix\n  ./g.nix\n  ./h.nix\n  ./i.nix\n]",
+    );
+    c.write(
+        "np/nixos/modules/g.nix",
+        &module("g", "meta.maintainers = [ 1 ]; config.services.g.more = lib.nope;"),
+    );
+    c.write("np/nixos/modules/h.nix", "{ lib, ... }: { config.services.a.more = lib.nope; }");
+    c.write("np/nixos/modules/i.nix", "{ services.a");
+    c.write("np/nixos/modules/no-module.nix", "{ lib, ... }: lib.nope nope");
+    let lines = c.check("module broken", &[&nixpkgs], 0);
+    let show = |l: &Json| {
+        let [options, maintained] = ["options", "maintained"].map(|k| l.get(k).unwrap().dump());
+        let codes = l.get("errors").and_then(Json::as_array).unwrap().iter().map(|e| text(e, "code"));
+        format!("{} {options} {maintained} {}", text(l, "file"), codes.collect::<String>())
+    };
+    let broken = [
+        r#"nixos/modules/a.nix ["services.a"] false type.no-attribute"#,
+        r#"nixos/modules/g.nix ["services.g"] true type.no-attribute"#,
+        "nixos/modules/h.nix [] false type.no-attribute",
+        "nixos/modules/i.nix [] null syntax",
+    ];
+    assert_eq!(lines[..lines.len() - 1].iter().map(show).collect::<Vec<_>>(), broken);
+    assert_eq!(lines.last().unwrap().dump(), r#"{"summary":{"maintained":1,"modules":6,"withErrors":4}}"#);
+    let out = Command::new(RHIZO)
+        .args(["module", "broken", &nixpkgs])
+        .env("XDG_CACHE_HOME", c.dir.join("cache"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8(out.stdout).unwrap();
+    for part in ["a.nix: services.a (no maintainer)\n", "g.nix: services.g (maintained)\n  1:"] {
+        assert!(out.contains(part), "{part}: {out}");
+    }
+    assert!(out.contains("h.nix (no maintainer)\n") && out.contains("i.nix\n"), "{out}");
 }
 
 #[test]

@@ -247,6 +247,14 @@ const TOOLS: &[Tool] = &[
         params: &[param("broken", Flag, false, "Only the modules with errors"), NIXPKGS],
     },
     Tool {
+        name: "module_broken",
+        read_only: true,
+        help: "List every module of NixOS in which `check` finds errors, and whether it has a maintainer. Look at \
+               each before you call it broken: some errors are false alarms, and `check` misses others, such as a \
+               package that is gone but is named through mkPackageOption.",
+        params: &[NIXPKGS],
+    },
+    Tool {
         name: "eval",
         read_only: true,
         help: "Evaluate an attribute of a flake to JSON: a package's version, a list of names, a setting. \

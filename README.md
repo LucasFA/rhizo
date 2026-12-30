@@ -288,8 +288,24 @@ nixos/modules/services/games/teeworlds.nix: services.teeworlds
 1147 of 2155 modules have options but no maintainer; 19 of them have errors, and nothing in NixOS uses or tests 473 of them
 ```
 
+`rhizo module broken` lists every module with errors, also if it has a
+maintainer or declares no options:
+
+```console
+$ rhizo module broken
+…
+nixos/modules/services/web-apps/nextcloud.nix: services.nextcloud (maintained)
+  1302:18: Nixpkgs has no attribute 'nextcloud31'; did you mean 'nextcloud32'? [type.no-attribute]
+nixos/modules/services/web-apps/peertube.nix: services.peertube (no maintainer)
+  422:63: expected String | Path | Drv, found Int [type.mismatch]
+…
+34 of 2155 modules have errors, and 15 of those have a maintainer
+```
+
 An error is something that `check` found, and may be a false alarm. It misses
 others, such as a package that is gone but is named through `mkPackageOption`.
+All three commands are lists, not checks: they exit with 0 even if they show
+errors.
 
 `rhizo lsp` is a language server: an editor that starts it for Nix files shows
 these errors and their fixes, types, and the names that could be somewhere. In

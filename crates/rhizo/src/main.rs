@@ -191,9 +191,14 @@ commands:
                                       list every module of NixOS that has options but no
                                       maintainer, with what uses and tests it and the errors
                                       that `check` finds in it. --broken lists only those
-                                      with errors: some are false alarms, and `check` misses
-                                      others, such as a package that is gone but is named
-                                      through mkPackageOption
+                                      with errors; `module broken` says what that is worth
+  module broken [--json] [--nixpkgs=FLAKE]
+                                      list every module of NixOS in which `check` finds
+                                      errors, and whether it has a maintainer. Some errors
+                                      are false alarms, and `check` misses others, such as a
+                                      package that is gone but is named through
+                                      mkPackageOption. The exit code is 0 all the same, as
+                                      for the other two lists
   eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]
   eval [--json] [--system=SYSTEM] --file=FILE|--expr=NIX [<attr>]
                                       evaluate Nix with rhizo's own evaluator and print
@@ -410,6 +415,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         ["module", "unmaintained", rest @ ..] => {
             upkeep::unmaintained(&Opts::parse(rest, &["--json", "--broken", "--nixpkgs="])?, true)
         }
+        ["module", "broken", rest @ ..] => upkeep::broken(&Opts::parse(rest, &["--json", "--nixpkgs="])?),
         ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),
         ["eval", rest @ ..] => {
             eval::run(&Opts::parse(rest, &["--json", "--impure", "--system=", "--file=", "--expr="])?)

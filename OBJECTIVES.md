@@ -506,7 +506,10 @@ Open:
     but no maintainer, and 473 of those are listed, nine with errors, in 1.6
     seconds. None of them has a maintainer according to the module system.
     `rhizo module unmaintained` lists all 1,147, with what uses and tests
-    them. 19 have errors (`--broken`).
+    them. 19 have errors (`--broken`). `rhizo module broken` lists all with
+    errors, 34 of the 2,155, 15 of them maintained, in 1.4 seconds. They are
+    those that `check` finds in the same files. Its other 4 errors below
+    `nixos/modules` are in two packages there, which aren't modules.
   - Open:
     - Index: sets that nixpkgs marks in no way (`pypy3Packages`,
       `linuxPackages_6_18`, `coqPackages_9_1`) are not in it and still need

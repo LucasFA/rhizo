@@ -1,6 +1,6 @@
 ---
 name: nixpkgs-private-pr
-description: Fix or remove something in Nixpkgs and open the pull request on the user's own fork, for them to review, with evidence that it fails before and works after. Use when asked for Nixpkgs PRs, or to turn findings of `rhizo check` or `rhizo module neglected` into PRs. Never opens anything on NixOS/nixpkgs.
+description: Fix or remove something in Nixpkgs and open the pull request on the user's own fork, for them to review, with evidence that it fails before and works after. Use when asked for Nixpkgs PRs, or to turn findings of `rhizo check` or `rhizo module broken`, `unmaintained` or `neglected` into PRs. Never opens anything on NixOS/nixpkgs.
 ---
 
 # Pull requests for Nixpkgs, on the user's fork

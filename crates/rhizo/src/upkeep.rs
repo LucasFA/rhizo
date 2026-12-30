@@ -1,5 +1,5 @@
-//! `rhizo module neglected` and `unmaintained`: which modules of NixOS need
-//! somebody, as far as nixpkgs can tell.
+//! `rhizo module neglected`, `unmaintained` and `broken`: which modules of NixOS
+//! need somebody, as far as nixpkgs and the checker can tell.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -68,7 +68,7 @@ impl Nixos {
 /// With their lines and columns.
 type Errors = Vec<((usize, usize), Diagnostic)>;
 
-/// A module without a maintainer.
+/// A module that has options.
 struct Module {
     file: usize,
     /// Its options, as sets such as `services.nginx` and the names in them
@@ -260,6 +260,56 @@ pub fn unmaintained(o: &Opts, all: bool) -> Result<ExitCode, String> {
             "{unmaintained} of {total} modules have options but no maintainer; nothing in NixOS uses or tests \
              {count} of them, and {wrong} of those have errors"
         );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `rhizo module broken [--nixpkgs=FLAKE]`
+pub fn broken(o: &Opts) -> Result<ExitCode, String> {
+    let json = o.has("--json");
+    if let Some(a) = o.args.first() {
+        return Err(format!("module broken: unexpected argument {a:?}"));
+    }
+    let nixos = match Nixos::find(o)? {
+        Ok(found) => found,
+        Err(e) => return fail(e, json),
+    };
+    let errors = nixos.errors(&nixos.modules)?;
+    let mut broken: Vec<_> =
+        nixos.modules.iter().copied().zip(errors).filter(|(_, e)| !e.is_empty()).collect();
+    broken.sort_by_key(|(i, _)| nixos.name(*i));
+    let (total, wrong, mut count) = (nixos.modules.len(), broken.len(), 0);
+    for (i, errors) in broken {
+        // A file that isn't valid Nix says nothing about itself.
+        let outline = nixos.read(i)?.1.map(|file| outline(&file));
+        let maintained = outline.as_ref().map(|o| o.maintained);
+        count += usize::from(maintained == Some(true));
+        let options = outline.map(|o| Module::new(i, &o.options).names()).unwrap_or_default();
+        let file = nixos.name(i);
+        if json {
+            outln!(
+                r#"{{"file":{},"options":{},"maintained":{},"errors":{}}}"#,
+                json_str(file),
+                json_list(&options),
+                maintained.map_or("null".to_owned(), |m| m.to_string()),
+                json_errors(&errors)
+            );
+        } else {
+            let options =
+                if options.is_empty() { String::new() } else { format!(": {}", options.join(", ")) };
+            let who = match maintained {
+                Some(true) => " (maintained)",
+                Some(false) => " (no maintainer)",
+                None => "",
+            };
+            outln!("{file}{options}{who}");
+            print_errors(&errors);
+        }
+    }
+    if json {
+        outln!(r#"{{"summary":{{"modules":{total},"withErrors":{wrong},"maintained":{count}}}}}"#);
+    } else {
+        outln!("{wrong} of {total} modules have errors, and {count} of those have a maintainer");
     }
     Ok(ExitCode::SUCCESS)
 }

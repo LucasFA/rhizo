@@ -90,6 +90,9 @@
     "module unmaintained": {
       "oneOf": [{"$ref": "#/$defs/unmaintainedModule"}, {"$ref": "#/$defs/unmaintainedSummary"}, {"$ref": "#/$defs/error"}]
     },
+    "module broken": {
+      "oneOf": [{"$ref": "#/$defs/brokenModule"}, {"$ref": "#/$defs/brokenSummary"}, {"$ref": "#/$defs/error"}]
+    },
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
     },
@@ -671,6 +674,18 @@
       },
       "required": ["summary"], "additionalProperties": false
     },
+    "moduleErrors": {
+      "description": "What `check` finds in the file. Some are false alarms, and it misses others.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "line": {"type": "integer"}, "column": {"type": "integer"},
+          "code": {"type": "string"}, "message": {"type": "string"}
+        },
+        "required": ["line", "column", "code", "message"], "additionalProperties": false
+      }
+    },
     "unmaintainedModule": {
       "description": "A module of NixOS without a maintainer. Those with errors come first.",
       "type": "object",
@@ -680,20 +695,35 @@
         "neglected": {"description": "No test uses it, nor any module that isn't neglected itself. `module neglected` lists only these.", "type": "boolean"},
         "usedBy": {"description": "Other files that set or read its options.", "type": "array", "items": {"type": "string"}},
         "testedBy": {"type": "array", "items": {"type": "string"}},
-        "errors": {
-          "description": "As `check` finds them.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "line": {"type": "integer"}, "column": {"type": "integer"},
-              "code": {"type": "string"}, "message": {"type": "string"}
-            },
-            "required": ["line", "column", "code", "message"], "additionalProperties": false
-          }
-        }
+        "errors": {"$ref": "#/$defs/moduleErrors"}
       },
       "required": ["file", "options", "neglected", "usedBy", "testedBy", "errors"], "additionalProperties": false
+    },
+    "brokenModule": {
+      "description": "A module of NixOS in which `check` finds errors.",
+      "type": "object",
+      "properties": {
+        "file": {"type": "string"},
+        "options": {"description": "What it declares, if anything: sets of options, or single ones.", "type": "array", "items": {"type": "string"}},
+        "maintained": {"description": "It has a maintainer or a team. Null if it is not valid Nix.", "type": ["boolean", "null"]},
+        "errors": {"$ref": "#/$defs/moduleErrors"}
+      },
+      "required": ["file", "options", "maintained", "errors"], "additionalProperties": false
+    },
+    "brokenSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "modules": {"description": "All modules that NixOS has.", "type": "integer"},
+            "withErrors": {"type": "integer"},
+            "maintained": {"description": "Those with errors that have a maintainer.", "type": "integer"}
+          },
+          "required": ["modules", "withErrors", "maintained"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
     },
     "unmaintainedSummary": {
       "type": "object",
