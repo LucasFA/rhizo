@@ -79,4 +79,4 @@ How it was found: … It reported, in `FILE`:
 …
 ```
 
-This text was written by an LLM (Claude Code). Before this goes to NixOS/nixpkgs, it has to be rewritten in the submitter's own words, and the commit needs an `Assisted-by:` trailer: see the automation/AI policy in Nixpkgs' `CONTRIBUTING.md`.
+This text was written by an LLM (Claude Code). Before this goes to NixOS/nixpkgs, it has to be rewritten in the submitter's own words: see the automation/AI policy in Nixpkgs' `CONTRIBUTING.md`.

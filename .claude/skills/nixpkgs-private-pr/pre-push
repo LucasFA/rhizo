@@ -1,0 +1,9 @@
+#!/bin/sh
+# Refuse to push to, or delete, any branch that isn't Claude's.
+# Git gives a line for each ref: <local ref> <local id> <remote ref> <remote id>
+while read -r _ _ remote _; do
+  case $remote in
+    refs/heads/claude/?*) ;;
+    *) echo "pre-push: $remote is not under claude/, it is the user's" >&2; exit 1 ;;
+  esac
+done

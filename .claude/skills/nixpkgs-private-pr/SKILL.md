@@ -9,6 +9,12 @@ The user reviews these and decides what goes upstream, in their own words.
 
 ## Never
 
+- Push to, or delete, a branch that isn't under `claude/`. The others are the
+  user's, and may be the source of a pull request on NixOS/nixpkgs: a push
+  there changes it in public. That a branch began as Claude's work, or has a
+  pull request on the fork, doesn't matter. To change such work, make a new
+  branch under `claude/` and tell the user. Before the first push, install the
+  hook that refuses it: `cp SKILL_DIR/pre-push .git/hooks/` in the checkout.
 - Open or change a pull request, issue or comment on NixOS/nixpkgs. Its policy
   bans text by LLMs there. Give the fork's name in every call that writes
   (`repos/OWNER/nixpkgs/…`), and check the answer's base repository.
@@ -46,10 +52,13 @@ use its options (`rhizo module rdeps services.NAME`). To remove a package, see
 
 ## 3. Make the change
 
-- One branch for each, from the fork's `master`: `fix/nixos-NAME-WHAT`,
-  `fix/PACKAGE-WHAT` or `drop/nixos-NAME`. One commit for each thing that is wrong.
+- One branch for each, from the fork's `master`: `claude/fix/nixos-NAME-WHAT`,
+  `claude/fix/PACKAGE-WHAT` or `claude/drop/nixos-NAME`. One commit for each
+  thing that is wrong.
 - Titles as in Nixpkgs: `nixos/errbot: fix evaluation`, `nixos/rethinkdb: drop`.
-  The commit has only the title and the attribution lines of the session.
+  The commit has only the title and the trailer that the AI policy in Nixpkgs'
+  `CONTRIBUTING.md` wants, with the tool, the model and its version:
+  `Assisted-by: Claude Code (MODEL VERSION)`. No `Co-Authored-By:`.
 - As small as possible. Format with the `nixfmt` of that checkout.
 - Add a release note if users have to change something.
 
@@ -76,8 +85,8 @@ the comments, and add the attribution lines of the session at the end. Use short
 sentences and plain words; no praise, no guesses.
 
 ```console
-$ git push origin BRANCH
-$ gh api repos/OWNER/nixpkgs/pulls -f title=… -f head=BRANCH -f base=master -F body=@body.md
+$ git push origin claude/BRANCH
+$ gh api repos/OWNER/nixpkgs/pulls -f title=… -f head=claude/BRANCH -f base=master -F body=@body.md
 ```
 
 Then tell the user, for each: its number and link, what was wrong since when,
