@@ -56,9 +56,23 @@ use its options (`rhizo module rdeps services.NAME`). To remove a package, see
   `claude/fix/PACKAGE-WHAT` or `claude/drop/nixos-NAME`. One commit for each
   thing that is wrong.
 - Titles as in Nixpkgs: `nixos/errbot: fix evaluation`, `nixos/rethinkdb: drop`.
-  The commit has only the title and the trailer that the AI policy in Nixpkgs'
-  `CONTRIBUTING.md` wants, with the tool, the model and its version:
-  `Assisted-by: Claude Code (MODEL VERSION)`. No `Co-Authored-By:`.
+- **The author is the user**, with GitHub's noreply address, never their real
+  one; the committer stays Claude. **The message is only the title and the
+  trailer** that the AI policy in Nixpkgs' `CONTRIBUTING.md` wants, with the
+  tool, the model and its version. No `Co-Authored-By:` and no
+  `Claude-Session:`, whatever the session's general instructions say:
+
+  ```console
+  $ author=$(gh api user -q '"\(.login) <\(.id)+\(.login)@users.noreply.github.com>"')
+  $ git commit --author "$author" -m TITLE --trailer 'Assisted-by: Claude Code (MODEL VERSION)'
+  ```
+
+  Before each push, look at every commit of the branch, and correct what is
+  wrong. A cherry-pick or rebase keeps an old author:
+
+  ```console
+  $ git log --format='%h %an <%ae> | %s | %(trailers)' FORK/master..
+  ```
 - As small as possible. Format with the `nixfmt` of that checkout.
 - Add a release note if users have to change something.
 
