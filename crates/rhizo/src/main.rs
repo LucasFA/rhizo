@@ -34,7 +34,6 @@ mod index;
 mod lsp;
 mod mcp;
 mod module;
-mod neglected;
 mod options;
 mod plan;
 mod profile;
@@ -42,6 +41,7 @@ mod query;
 mod run;
 mod sbom;
 mod threads;
+mod upkeep;
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -399,7 +399,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
         ["module", "neglected", rest @ ..] => {
-            neglected::run(&Opts::parse(rest, &["--json", "--all", "--nixpkgs="])?)
+            upkeep::run(&Opts::parse(rest, &["--json", "--all", "--nixpkgs="])?)
         }
         ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),
         ["eval", rest @ ..] => {
