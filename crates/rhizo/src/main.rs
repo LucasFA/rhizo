@@ -34,6 +34,7 @@ mod index;
 mod lsp;
 mod mcp;
 mod module;
+mod neglected;
 mod options;
 mod plan;
 mod profile;
@@ -181,6 +182,12 @@ commands:
                                       the current directory, or else in the one that `check`
                                       would take, or only in the files and directories
                                       given; exit 1 if none has it
+  module neglected [--json] [--all] [--nixpkgs=FLAKE]
+                                      list the modules of NixOS that have no maintainer and
+                                      no test, and that no others use, with the errors that
+                                      `check` finds in them: those worth a look. People may
+                                      use them all the same. --all lists every module
+                                      without a maintainer, and what uses it
   eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]
   eval [--json] [--system=SYSTEM] --file=FILE|--expr=NIX [<attr>]
                                       evaluate Nix with rhizo's own evaluator and print
@@ -391,6 +398,9 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
             }
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
+        ["module", "neglected", rest @ ..] => {
+            neglected::run(&Opts::parse(rest, &["--json", "--all", "--nixpkgs="])?)
+        }
         ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),
         ["eval", rest @ ..] => {
             eval::run(&Opts::parse(rest, &["--json", "--impure", "--system=", "--file=", "--expr="])?)

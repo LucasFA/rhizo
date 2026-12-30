@@ -500,6 +500,11 @@ Open:
       conditions that were not true; 40 of them were looked at, and all are
       right.
     - Not found: names that are computed, and functions of other files.
+  - Done: `rhizo module neglected`, the modules of NixOS without a maintainer
+    that no test and no other module uses, or only others of the kind, with
+    the errors that `check` finds in them. Of 2,155 modules, 1,147 have options
+    but no maintainer, and 473 of those are listed, nine with errors, in 1.6
+    seconds. None of them has a maintainer according to the module system.
   - Open:
     - Index: sets that nixpkgs marks in no way (`pypy3Packages`,
       `linuxPackages_6_18`, `coqPackages_9_1`) are not in it and still need

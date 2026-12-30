@@ -84,6 +84,9 @@
     "module rdeps": {
       "oneOf": [{"$ref": "#/$defs/optionUse"}, {"$ref": "#/$defs/rdepsSummary"}, {"$ref": "#/$defs/error"}]
     },
+    "module neglected": {
+      "oneOf": [{"$ref": "#/$defs/neglectedModule"}, {"$ref": "#/$defs/neglectedSummary"}, {"$ref": "#/$defs/error"}]
+    },
     "flake inputs": {
       "oneOf": [{"$ref": "#/$defs/flakeInput"}, {"$ref": "#/$defs/flakeSummary"}, {"$ref": "#/$defs/error"}]
     },
@@ -661,6 +664,46 @@
             "unparsed": {"description": "Files that aren't valid Nix, and were left out.", "type": "array", "items": {"type": "string"}}
           },
           "required": ["option", "files", "declared", "users", "unparsed"], "additionalProperties": false
+        }
+      },
+      "required": ["summary"], "additionalProperties": false
+    },
+    "neglectedModule": {
+      "description": "A module of NixOS without a maintainer. Those with errors come first.",
+      "type": "object",
+      "properties": {
+        "file": {"type": "string"},
+        "options": {"description": "What it declares: sets of options, or single ones.", "type": "array", "items": {"type": "string"}},
+        "neglected": {"description": "No test uses it, nor any module that isn't neglected itself. Always so without --all.", "type": "boolean"},
+        "usedBy": {"description": "Other files that set or read its options.", "type": "array", "items": {"type": "string"}},
+        "testedBy": {"type": "array", "items": {"type": "string"}},
+        "errors": {
+          "description": "As `check` finds them.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "line": {"type": "integer"}, "column": {"type": "integer"},
+              "code": {"type": "string"}, "message": {"type": "string"}
+            },
+            "required": ["line", "column", "code", "message"], "additionalProperties": false
+          }
+        }
+      },
+      "required": ["file", "options", "neglected", "usedBy", "testedBy", "errors"], "additionalProperties": false
+    },
+    "neglectedSummary": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "object",
+          "properties": {
+            "modules": {"description": "All modules that NixOS has.", "type": "integer"},
+            "unmaintained": {"description": "Those with options, but no maintainer.", "type": "integer"},
+            "neglected": {"type": "integer"},
+            "withErrors": {"description": "Neglected ones that have errors.", "type": "integer"}
+          },
+          "required": ["modules", "unmaintained", "neglected", "withErrors"], "additionalProperties": false
         }
       },
       "required": ["summary"], "additionalProperties": false

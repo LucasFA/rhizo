@@ -230,6 +230,22 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "module_neglected",
+        read_only: true,
+        help: "List the modules of NixOS that nixpkgs has no maintainer and no test for, and that no others use, \
+               with the errors that `check` finds in them. They are worth a look, not proof: people may use them.",
+        params: &[
+            param("all", Flag, false, "Every module without a maintainer, with what uses and tests it"),
+            param(
+                "nixpkgs",
+                Text,
+                false,
+                "The flake to look in; default: the nixpkgs around the current directory, or what the nearest \
+                 `flake.lock` names, or `nixpkgs`",
+            ),
+        ],
+    },
+    Tool {
         name: "eval",
         read_only: true,
         help: "Evaluate an attribute of a flake to JSON: a package's version, a list of names, a setting. \

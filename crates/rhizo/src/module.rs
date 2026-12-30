@@ -46,6 +46,8 @@ fn checkout() -> Option<PathBuf> {
 /// A nixpkgs to look in.
 pub struct Nixpkgs {
     pub root: PathBuf,
+    /// What to call it for [`crate::check::names`].
+    pub name: String,
     _flake: Option<Flake>,
 }
 
@@ -54,13 +56,13 @@ pub struct Nixpkgs {
 pub fn nixpkgs(o: &Opts) -> Result<Result<Nixpkgs, BuildError>, String> {
     let name = match (o.value("--nixpkgs"), checkout()) {
         (None, Some(root)) => {
-            return Ok(Ok(Nixpkgs { root, _flake: None }));
+            return Ok(Ok(Nixpkgs { name: root.display().to_string(), root, _flake: None }));
         }
         (Some(flake), _) => flake.to_owned(),
         (None, None) => nixpkgs_for(Path::new("flake.nix"))?,
     };
     let found = source::directory().and_then(|dir| source::find(&name, &dir));
-    Ok(found.map(|flake| Nixpkgs { root: flake.path.clone(), _flake: Some(flake) }))
+    Ok(found.map(|flake| Nixpkgs { root: flake.path.clone(), name, _flake: Some(flake) }))
 }
 
 /// The files of NixOS in a nixpkgs, called `nixos/…`.

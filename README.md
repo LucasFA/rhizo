@@ -256,6 +256,23 @@ It reads the files without evaluating them, in well under a second, and so also
 finds what only some configurations do. It doesn't find names that are computed,
 nor what a file does through a function of another file.
 
+`rhizo module neglected` lists the modules of NixOS that nobody seems to look
+after: they have no maintainer and no test, and no others use them. Those that
+`check` finds errors in come first:
+
+```console
+$ rhizo module neglected
+nixos/modules/hardware/keyboard/teck.nix: hardware.keyboard.teck.enable
+  19:37: Nixpkgs has no attribute 'teck-udev-rules'; did you mean 'qmk-udev-rules'? [type.no-attribute]
+…
+nixos/modules/services/misc/disnix.nix: services.disnix
+…
+1147 of 2155 modules have options but no maintainer; nothing in NixOS uses or tests 473 of them, and 9 of those have errors
+```
+
+These are worth a look, no more: people may use a module that nothing in nixpkgs
+does. `--all` lists every module without a maintainer, and what uses it.
+
 `rhizo lsp` is a language server: an editor that starts it for Nix files shows
 these errors and their fixes, types, and the names that could be somewhere. In
 Neovim:
