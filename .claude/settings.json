@@ -6,5 +6,10 @@
       "Bash(nix config show --json)",
       "Bash(nix config show system)"
     ]
+  },
+  "skillOverrides": {
+    "anthropic-skills:pptx": "off",
+    "anthropic-skills:iphone-widget-builder": "off",
+    "anthropic-skills:android-widget-builder": "off"
   }
 }
