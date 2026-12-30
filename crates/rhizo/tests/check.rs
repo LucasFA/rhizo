@@ -34,7 +34,9 @@ fn real_packages() {
     assert_ne!(hello, broken);
     let file = std::env::temp_dir().join(format!("rhizo-check-{}.nix", std::process::id()));
     std::fs::write(&file, broken).unwrap();
-    let (code, out) = check(&["--as=Package", file.to_str().unwrap()]);
+    // The nixpkgs that the others are in, so that it is evaluated only once.
+    let nixpkgs = format!("--nixpkgs={}", path.trim());
+    let (code, out) = check(&["--as=Package", &nixpkgs, file.to_str().unwrap()]);
     std::fs::remove_file(&file).unwrap();
     assert!(code == Some(1) && out.contains("did you mean 'version'?"), "{out}");
 
@@ -61,7 +63,7 @@ fn real_packages() {
         }",
     )
     .unwrap();
-    let (code, out) = check(&["--as=NixosModule", file.to_str().unwrap()]);
+    let (code, out) = check(&["--as=NixosModule", &nixpkgs, file.to_str().unwrap()]);
     std::fs::remove_file(&file).unwrap();
     for part in ["expected Int, found", "expected [String], found", "misspelt 'hostName'", r#""errors":3"#] {
         assert!(code == Some(1) && out.contains(part), "{part}: {out}");

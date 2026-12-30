@@ -2,19 +2,19 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io};
 
+use rhizo_build::BuildError;
 use rhizo_build::index::{parse_attr, show_attr};
 use rhizo_build::source::{self, Flake};
 use rhizo_nix::{Use, UseKind, position, uses};
 
-use crate::check::{STACK, nixpkgs_for};
+use crate::check::nixpkgs_for;
 use crate::query::fail;
-use crate::{Opts, USAGE, json_str};
+use crate::{Opts, USAGE, json_str, threads};
 
 /// The files to look in, each with what to call it.
-type Files = Vec<(PathBuf, String)>;
+pub type Files = Vec<(PathBuf, String)>;
 /// With their lines and columns.
 type Places = Vec<(Use, (usize, usize))>;
 
@@ -43,8 +43,34 @@ fn checkout() -> Option<PathBuf> {
     here.ancestors().find(|d| d.join("nixos/modules/module-list.nix").exists()).map(Path::to_owned)
 }
 
-/// The uses in one file, or `None` if it is not
-/// valid Nix. Most files don't have the name at all, and aren't parsed.
+/// A nixpkgs to look in.
+pub struct Nixpkgs {
+    pub root: PathBuf,
+    _flake: Option<Flake>,
+}
+
+/// The one that `--nixpkgs` names, or that we are in, or that `check` would
+/// take for a file here.
+pub fn nixpkgs(o: &Opts) -> Result<Result<Nixpkgs, BuildError>, String> {
+    let name = match (o.value("--nixpkgs"), checkout()) {
+        (None, Some(root)) => {
+            return Ok(Ok(Nixpkgs { root, _flake: None }));
+        }
+        (Some(flake), _) => flake.to_owned(),
+        (None, None) => nixpkgs_for(Path::new("flake.nix"))?,
+    };
+    let found = source::directory().and_then(|dir| source::find(&name, &dir));
+    Ok(found.map(|flake| Nixpkgs { root: flake.path.clone(), _flake: Some(flake) }))
+}
+
+/// The files of NixOS in a nixpkgs, called `nixos/…`.
+pub fn nixos_files(root: &Path) -> Result<Files, String> {
+    let (nixos, mut files) = (root.join("nixos"), Vec::new());
+    collect(&nixos, "nixos", &mut files).map_err(|e| format!("{}: {e}", nixos.display()))?;
+    Ok(files)
+}
+
+/// The uses in one file, or `None` if it is not valid Nix. Most files don't have the name at all, and aren't parsed.
 fn uses_in(file: &Path, option: &[String]) -> io::Result<Option<Places>> {
     let bytes = fs::read(file)?;
     let src = String::from_utf8_lossy(&bytes);
@@ -68,21 +94,13 @@ pub fn rdeps(o: &Opts) -> Result<ExitCode, String> {
     let asked = show_attr(&option);
     let mut files = Vec::new();
     // Keeps a copy of uncommitted files as long as it is needed.
-    let mut flake: Option<Flake> = None;
+    let source;
     if paths.is_empty() {
-        let root = match (o.value("--nixpkgs"), checkout()) {
-            (None, Some(dir)) => dir,
-            (given, _) => {
-                let given =
-                    given.map_or_else(|| nixpkgs_for(Path::new("flake.nix")), |f| Ok(f.to_owned()))?;
-                match source::directory().and_then(|dir| source::find(&given, &dir)) {
-                    Ok(found) => flake.insert(found).path.clone(),
-                    Err(e) => return fail(e, json),
-                }
-            }
+        source = match nixpkgs(o)? {
+            Ok(found) => found,
+            Err(e) => return fail(e, json),
         };
-        let nixos = root.join("nixos");
-        collect(&nixos, "nixos", &mut files).map_err(|e| format!("{}: {e}", nixos.display()))?;
+        files = nixos_files(&source.root)?;
     } else if o.has("--nixpkgs") {
         return Err("module rdeps: --nixpkgs has no meaning with paths".into());
     }
@@ -92,33 +110,18 @@ pub fn rdeps(o: &Opts) -> Result<ExitCode, String> {
     files.sort_by(|a, b| a.1.cmp(&b.1));
     files.dedup();
 
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let mut done = Vec::new();
-        while let Some((file, name)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-            match uses_in(file, &option) {
-                Ok(Some(uses)) if uses.is_empty() => {}
-                uses => done.push((name, uses)),
-            }
-        }
-        done
-    };
-    let jobs = std::thread::available_parallelism().map_or(1, |n| n.get()).min(files.len().max(1));
-    let mut found: Vec<_> = std::thread::scope(|s| {
-        let spawn = |_| std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, work);
-        let threads: Result<Vec<_>, _> = (0..jobs).map(spawn).collect();
-        let threads = threads.map_err(|e| format!("cannot start a thread: {e}"))?;
-        Ok::<_, String>(threads.into_iter().flat_map(|t| t.join().expect("the search panicked")).collect())
-    })?;
-    found.sort_by_key(|(name, _)| *name);
+    let found = threads::each(&files, || (), |(), (file, _)| uses_in(file, &option))?;
 
     let (mut declared, mut users, mut unparsed) = (0, 0, Vec::new());
     let mut lines = Vec::new();
-    for (file, uses) in found {
+    for ((_, file), uses) in files.iter().zip(found) {
         let Some(mut uses) = uses.map_err(|e| format!("{file}: {e}"))? else {
             unparsed.push(file);
             continue;
         };
+        if uses.is_empty() {
+            continue;
+        }
         // What a module does with its own options is no dependency.
         if uses.iter().any(|(u, _)| u.kind == UseKind::Declares) {
             uses.retain(|(u, _)| u.kind == UseKind::Declares);

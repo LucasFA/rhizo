@@ -40,6 +40,7 @@ mod profile;
 mod query;
 mod run;
 mod sbom;
+mod threads;
 
 use std::io::{self, Write};
 use std::path::Path;

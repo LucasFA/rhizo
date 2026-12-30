@@ -12,7 +12,7 @@ use rhizo_core::flake_ref;
 use rhizo_core::json::{self, Json};
 use rhizo_nix::{Definition, Diagnostic, Prelude, Probe, Session, Span};
 
-use crate::check::{self, STACK};
+use crate::check;
 use crate::mcp::{object, string};
 use crate::{Opts, USAGE};
 
@@ -38,7 +38,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     });
     let serve =
         move || Server { nixpkgs, preludes: BTreeMap::new(), files: BTreeMap::new() }.serve(&messages);
-    let thread = std::thread::Builder::new().stack_size(STACK).spawn(serve);
+    let thread = std::thread::Builder::new().stack_size(crate::threads::STACK).spawn(serve);
     let thread = thread.map_err(|e| format!("cannot start a thread: {e}"))?;
     Ok(thread.join().expect("the language server panicked"))
 }

@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rhizo_build::BuildError;
 use rhizo_build::checkout::{self, Checkout};
@@ -18,7 +17,7 @@ use rhizo_nix::ast::{Expr, Kind};
 use rhizo_nix::{Diagnostic, LazyOptions, Names, Prelude, Session, Shape, position};
 
 use crate::query::fail;
-use crate::{Opts, USAGE, json_str};
+use crate::{Opts, USAGE, json_str, threads};
 
 /// The names of what nixpkgs has, and what kind of thing each is. A package is
 /// a list of its attributes, without those that every derivation has.
@@ -43,10 +42,8 @@ in { inherit common; pkgs = inside names 0 pkgs // { config = "any"; }; lib = in
 /// Changes when [`NAMES`] does.
 const FORMAT: u32 = 4;
 
-/// A type checker needs more stack than a thread has, but only for files that
-/// are nested deeply. What isn't used costs nothing.
+/// How often a file is checked again after fixes.
 const ROUNDS: usize = 10;
-pub const STACK: usize = 256 << 20;
 
 /// Attributes that this many packages have are not listed for each. This keeps
 /// the list small.
@@ -260,14 +257,20 @@ fn is_test(mut e: &Expr) -> bool {
     }
 }
 
-/// Whether nixpkgs lists this file as a module of NixOS. The others in that
-/// directory are parts of modules, or only used by some configurations.
+/// What nixpkgs lists as modules of NixOS in `nixos/modules`: files, or
+/// directories with a `default.nix`. The other files there are parts of modules,
+/// or only used by some configurations.
+pub fn module_list(dir: &Path) -> Option<Vec<String>> {
+    let list = fs::read_to_string(dir.join("module-list.nix")).ok()?;
+    Some(list.lines().filter_map(|l| l.trim().strip_prefix("./")).map(str::to_owned).collect())
+}
+
+/// Whether this file is one of those.
 fn is_listed(file: &Path) -> bool {
     let list = |dir: &Path| {
-        let list = fs::read_to_string(dir.join("module-list.nix")).ok()?;
         let file = file.strip_prefix(dir).ok()?.to_str()?;
         let names = [Some(file), file.strip_suffix("/default.nix")];
-        Some(list.lines().filter_map(|l| l.trim().strip_prefix("./")).any(|l| names.contains(&Some(l))))
+        Some(module_list(dir)?.iter().any(|l| names.contains(&Some(l))))
     };
     let modules = file.ancestors().find(|d| d.ends_with("nixos/modules"));
     modules.and_then(list).unwrap_or(false)
@@ -422,27 +425,12 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         }
         files.push((*file, nixpkgs));
     }
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let mut sessions = BTreeMap::new();
-        let mut done = Vec::new();
-        while let Some((file, nixpkgs)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-            let new = || Session::new(Prelude::new(Some(&known[nixpkgs])));
-            let session = sessions.entry(nixpkgs).or_insert_with(new);
-            done.push((*file, check_file(file, session, expected, json, fix)));
-        }
-        done
-    };
-    let jobs = std::thread::available_parallelism().map_or(1, |n| n.get()).min(o.args.len());
-    let mut results: BTreeMap<&str, _> = std::thread::scope(|s| {
-        let spawn = |_| std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, work);
-        let threads: Result<Vec<_>, _> = (0..jobs).map(spawn).collect();
-        let threads = threads.map_err(|e| format!("cannot start a thread: {e}"))?;
-        Ok::<_, String>(threads.into_iter().flat_map(|t| t.join().expect("the checker panicked")).collect())
+    let results = threads::each(&files, BTreeMap::new, |sessions, (file, nixpkgs)| {
+        let new = || Session::new(Prelude::new(Some(&known[nixpkgs])));
+        check_file(file, sessions.entry(nixpkgs.clone()).or_insert_with(new), expected, json, fix)
     })?;
     let (mut errors, mut fixed) = (0, 0);
-    for file in &o.args {
-        let Some(result) = results.remove(file) else { continue };
+    for result in results {
         let (text, [left, done]) = result?;
         out!("{text}");
         errors += left;
