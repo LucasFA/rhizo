@@ -26,6 +26,21 @@ Every change makes a new generation, and `rhizo undo` goes back to the one
 before. `rhizo upgrade` installs what the flakes have now, and `rhizo clean`
 removes what no generation of the last 30 days needs.
 
+Both `install` and `upgrade` say first which packages change. With `--dry-run`,
+that is all they do:
+
+```console
+$ rhizo upgrade --dry-run
+plan: substitute 15 paths (15.6 MiB), copy 0 sources, import 0 from the host store, build 0 derivations
+  apply exactly this with --plan=002ildi26l944467h0pjhsiwjfxfd51r
+  changed  ripgrep  15.1.0 → 16.0.0
+  rebuilt  jq  1.8.2
+  changed  fd  10.4.2 → 10.5.2
+```
+
+`rebuilt` means that the version is the same, but something it is built from has
+changed.
+
 ```console
 $ rhizo install nixpkgs#ripgrep nixpkgs#jq
 generation 1 (current): install nixpkgs#ripgrep nixpkgs#jq

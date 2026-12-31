@@ -102,6 +102,13 @@ impl Package {
     }
 }
 
+/// The packages in `new` that `old` doesn't have like this, each with the one
+/// it replaces.
+pub fn changes<'a>(old: &'a [Package], new: &'a [Package]) -> Vec<(Option<&'a Package>, &'a Package)> {
+    let pairs = new.iter().map(|n| (old.iter().find(|o| o.name == n.name), n));
+    pairs.filter(|(o, n)| o.is_none_or(|o| o.paths != n.paths)).collect()
+}
+
 impl Generation {
     pub fn to_json(&self) -> Json {
         let number = |n: u64| Json::Number(n.to_string());

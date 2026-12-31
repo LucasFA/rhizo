@@ -3,11 +3,13 @@
 use std::process::ExitCode;
 
 use rhizo_build::BuildError;
-use rhizo_build::profile::{Generation, Package, Profile};
+use rhizo_build::installable::Instances;
+use rhizo_build::profile::{self, Generation, Package, Profile};
+use rhizo_build::realise::Plan;
 use rhizo_core::json::Json;
 
 use crate::query::fail;
-use crate::{Opts, USAGE, build};
+use crate::{Opts, USAGE, build, json_str};
 
 /// `rhizo install <installable>...`
 pub fn install(o: &Opts) -> Result<ExitCode, String> {
@@ -64,11 +66,19 @@ fn put(
     let store = store.to_str().ok_or("the profile's path is not Unicode")?;
     // Who approves the plan has seen what was installed then.
     let after = format!("{command} after generation {}", base.as_ref().map_or(0, |g| g.number));
-    let (plan, instances) = match build::realise(o, store, installables, &[after])? {
+    let old = base.as_ref().map_or(&[][..], |g| &g.packages);
+    let show = |plan: &Plan, instances: &Instances| print_changes(o, old, &with_new(old, plan, instances));
+    let (plan, instances) = match build::realise(o, store, installables, &[after], show)? {
         Ok(done) => done,
         Err(code) => return Ok(code),
     };
-    let mut packages = base.as_ref().map(|g| g.packages.clone()).unwrap_or_default();
+    let change = [&[command], &o.args[..]].concat().join(" ");
+    done(o, profile, profile.change(base.as_ref(), &change, with_new(old, &plan, &instances)))
+}
+
+/// What is installed once a plan is done.
+fn with_new(old: &[Package], plan: &Plan, instances: &Instances) -> Vec<Package> {
+    let mut packages = old.to_vec();
     for (origin, (drv, outputs)) in instances.origins.iter().zip(&plan.targets) {
         let new = Package::new(origin, drv.clone(), outputs.values().cloned().collect());
         match packages.iter_mut().find(|p| p.name == new.name) {
@@ -76,8 +86,38 @@ fn put(
             None => packages.push(new),
         }
     }
-    let change = [&[command], &o.args[..]].concat().join(" ");
-    done(o, profile, profile.change(base.as_ref(), &change, packages))
+    packages
+}
+
+/// Says which packages a plan adds or replaces, and their versions.
+fn print_changes(o: &Opts, old: &[Package], new: &[Package]) {
+    let changes = profile::changes(old, new);
+    if changes.is_empty() && !o.has("--json") {
+        outln!("  no package changes");
+    }
+    for (before, after) in changes {
+        let (name, version) = (&after.name, after.version());
+        let kind = match before.map(Package::version) {
+            None => "added",
+            Some(before) if before != version => "changed",
+            Some(_) => "rebuilt",
+        };
+        if o.has("--json") {
+            let before = before.map_or("null".into(), |p| json_str(p.version()));
+            outln!(
+                r#"{{"package":{{"name":{},"kind":"{kind}","before":{before},"after":{}}}}}"#,
+                json_str(name),
+                json_str(version)
+            );
+            continue;
+        }
+        let shown = |v: &str| if v.is_empty() { "no version".to_owned() } else { v.to_owned() };
+        let what = match before {
+            Some(before) if kind == "changed" => format!("{} → {}", shown(before.version()), shown(version)),
+            _ => shown(version),
+        };
+        outln!("  {kind:<8} {name}  {what}");
+    }
 }
 
 fn position(packages: &[Package], name: &str) -> Result<usize, BuildError> {

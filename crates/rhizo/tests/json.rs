@@ -337,7 +337,8 @@ fn every_kind_of_line_matches_the_schema() {
       refused = dep // { drvPath = throw "no"; };
       aborts = dep // { drvPath = abort "no"; };
     }; }; }"#;
-    c.write("flake/flake.nix", &flake.replace("SYSTEM", &system));
+    let flake_text = flake.replace("SYSTEM", &system);
+    c.write("flake/flake.nix", &flake_text);
     c.write("flake/fix-CVE-2024-12345.patch", "");
     let flake = format!("path:{}", c.dir.join("flake").display());
     let (app, before) = (&*format!("{flake}#app"), &*format!("{flake}#before"));
@@ -512,6 +513,9 @@ fn every_kind_of_line_matches_the_schema() {
     assert_eq!(c.check("installed", &[], 0).len(), 1);
     let planned = c.check("install", &["--dry-run", &from[0], &from[1], app], 0);
     let id = planned[0].get("plan").and_then(|p| p.get("id")).unwrap().as_str().unwrap().to_owned();
+    let added = planned[1].get("package").unwrap();
+    assert_eq!(added.get("kind").and_then(Json::as_str), Some("added"));
+    assert!(matches!(added.get("before"), Some(Json::Null)));
     assert!(!c.dir.join("data").exists());
     c.check("install", &[&format!("--plan={id}"), &from[0], &from[1], app], 0);
     // What is installed is part of the plan.
@@ -520,6 +524,7 @@ fn every_kind_of_line_matches_the_schema() {
     // With an empty store, so that all has to be done again.
     rhizo_core::nar::remove_tree(&c.dir.join("data/rhizo/store")).unwrap();
     let same = c.check("upgrade", &[&from[0], &from[1]], 0);
+    assert!(same.iter().all(|line| line.get("package").is_none()));
     let generation = same.last().unwrap().get("generation").unwrap();
     assert_eq!(generation.get("number").and_then(Json::as_u64), Some(1));
     let package = &generation.get("packages").unwrap().as_array().unwrap()[0];
@@ -530,6 +535,14 @@ fn every_kind_of_line_matches_the_schema() {
     assert_eq!(code(&c.check("remove", &["app"], 1)), "profile.none");
     c.check("undo", &[], 0);
     assert_eq!(c.check("installed", &["--all"], 0).len(), 4);
+    // The flake has another version now.
+    let newer = flake_text.replace("rhizo-json-app", "rhizo-json-app-2");
+    c.write("flake/flake.nix", &newer);
+    let planned = c.check("upgrade", &["--dry-run", &from[0], &from[1]], 0);
+    assert_eq!(
+        planned[1].get("package").unwrap().dump(),
+        r#"{"after":"2","before":"","kind":"changed","name":"app"}"#
+    );
 
     // In the test's own cache, a path that nobody used since 1970.
     let old = format!("{}-old", "1".repeat(32));

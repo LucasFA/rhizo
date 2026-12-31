@@ -90,7 +90,7 @@ commands:
   upgrade [--json] [--dry-run] [--plan=ID] [--jobs=N] [--profile=DIR] [--cache=URL]
         [--trusted-key=NAME:KEY]... [<name>...]
                                       install what the flakes of all packages, or of these,
-                                      have now
+                                      have now; --dry-run says which versions change
   remove [--json] [--profile=DIR] <name>...
                                       uninstall packages; `clean` frees the space once
                                       they can't come back

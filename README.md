@@ -52,7 +52,8 @@ $ rhizo remove jq
 $ rhizo undo
 ```
 
-With `--dry-run`, `rhizo install` only says what it would download and build.
+With `--dry-run`, `rhizo install` only says what it would download and build, and
+`rhizo upgrade` also which versions change, as in `ripgrep  15.1.0 → 16.0.0`.
 
 **Check a file.** This `package.nix` has three mistakes:
 

@@ -29,14 +29,14 @@
       "oneOf": [
         {"$ref": "#/$defs/buildPlan"}, {"$ref": "#/$defs/fetching"}, {"$ref": "#/$defs/importing"},
         {"$ref": "#/$defs/building"}, {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/valid"},
-        {"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}
+        {"$ref": "#/$defs/packageChange"}, {"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}
       ]
     },
     "upgrade": {
       "oneOf": [
         {"$ref": "#/$defs/buildPlan"}, {"$ref": "#/$defs/fetching"}, {"$ref": "#/$defs/importing"},
         {"$ref": "#/$defs/building"}, {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/valid"},
-        {"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}
+        {"$ref": "#/$defs/packageChange"}, {"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}
       ]
     },
     "remove": {"oneOf": [{"$ref": "#/$defs/generation"}, {"$ref": "#/$defs/error"}]},
@@ -740,6 +740,26 @@
       },
       "required": ["input", "follows", "node", "flake", "url", "storePath", "lastModified", "locked"],
       "additionalProperties": false
+    },
+    "packageChange": {
+      "description": "A package that the plan adds or replaces. Those that stay as they are aren't listed.",
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "object",
+          "properties": {
+            "name": {"type": "string"},
+            "kind": {
+              "description": "`rebuilt` has the same version, but other store paths.",
+              "enum": ["added", "changed", "rebuilt"]
+            },
+            "before": {"description": "The version; empty if it has none, null if added.", "type": ["string", "null"]},
+            "after": {"type": "string"}
+          },
+          "required": ["name", "kind", "before", "after"], "additionalProperties": false
+        }
+      },
+      "required": ["package"], "additionalProperties": false
     },
     "generation": {
       "description": "What is installed after a change.",

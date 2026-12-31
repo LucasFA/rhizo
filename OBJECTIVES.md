@@ -662,8 +662,9 @@ Open:
       paths that only they need.
   - Open:
     - What packages have besides programs (manuals, completions, desktop
-      files) isn't installed. A dry run of `rhizo upgrade` doesn't say yet
-      which versions would change.
+      files) isn't installed.
+    - The plan of an upgrade says which versions of the installed packages
+      change, but not what changes among their dependencies.
     - Finer capabilities. `--read-only` and the fixed options bound what
       rhizo does, but evaluating a caller's flake still lets Nix fetch into
       the host store, and build there for import-from-derivation.

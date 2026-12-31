@@ -21,7 +21,7 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     if o.args.is_empty() {
         return Err(format!("build: expected an installable\n\n{USAGE}"));
     }
-    let plan = match realise(o, root, &o.args, &[])? {
+    let plan = match realise(o, root, &o.args, &[], |_, _| {})? {
         Ok((plan, _)) => plan,
         Err(code) => return Ok(code),
     };
@@ -65,13 +65,14 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
 }
 
 /// Prints the plan for the installables, and does it. `more` is what comes
-/// after it, for the plan's ID. Returns the plan, or the exit code if there is
-/// nothing left to do.
+/// after it, for the plan's ID, and `show` prints what that is. Returns the
+/// plan, or the exit code if there is nothing left to do.
 pub fn realise(
     o: &Opts,
     root: &str,
     installables: &[&str],
     more: &[String],
+    show: impl FnOnce(&Plan, &Instances),
 ) -> Result<Result<(Plan, Instances), ExitCode>, String> {
     let json = o.has("--json");
     // Every build may use all CPUs, so half as many builds as CPUs is plenty.
@@ -116,6 +117,7 @@ pub fn realise(
     };
     let id = plan::id(root, [steps(&plan, &sandbox), more.to_vec()].concat());
     print_plan(&plan, &id, &sandbox, json);
+    show(&plan, &instances);
     if !plan::is_approved(o, &id) {
         return Ok(Err(ExitCode::from(1)));
     }

@@ -290,12 +290,26 @@ fn installs_and_undoes() {
     let text = fs::read_to_string(&file).unwrap();
     let text = text.replace(r#"make "lacks" [ "b" "a" ]"#, r#"make "lacks-2" [ "b" ]"#);
     fs::write(&file, text.replace(r#"make "named""#, r#"make "named-2""#)).unwrap();
+    // What would change, which a dry run doesn't do.
+    let preview = |names: &[&str]| {
+        let args = [&["upgrade", &option, "--dry-run"], names].concat();
+        let found = run(Command::new(RHIZO).current_dir("/").args(args));
+        assert_eq!(found.0, Some(0), "{found:?}");
+        found.1.lines().skip_while(|l| !l.contains("--plan=")).skip(1).collect::<Vec<_>>().join("\n")
+    };
+    let changed = ["  changed  lacks  no version → 2", "  changed  named  no version → 2"];
+    assert_eq!(preview(&[]), changed.join("\n"));
+    assert_eq!(preview(&["lacks"]), changed[0]);
     let upgraded = run(Command::new(RHIZO).current_dir("/").args(["upgrade", &option, "lacks"]));
     let shown = |name: &str| format!("  {name}  {}#{}: ", dir.0.join("flake").display(), &name[..5]);
     assert!(upgraded.1.contains(&(shown("lacks 2") + "b\n")), "{upgraded:?}");
     assert!(upgraded.1.contains(&(shown("named") + "main, named\n")), "{upgraded:?}");
     let upgraded = run(Command::new(RHIZO).current_dir("/").args(["upgrade", &option]));
     assert!(upgraded.1.contains(&(shown("named 2") + "main, named\n")), "{upgraded:?}");
+    assert_eq!(preview(&[]), "  no package changes");
+    fs::write(&file, fs::read_to_string(&file).unwrap().replace(r#""lacks-2" ["#, r#""lacks-2" [ "c""#))
+        .unwrap();
+    assert_eq!(preview(&[]), "  rebuilt  lacks  2");
 
     // Long ago, `lacks` was still installed.
     let age = |file: PathBuf| {

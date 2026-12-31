@@ -356,8 +356,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "upgrade",
         read_only: false,
-        help: "Install what the flakes of installed packages have now. Use dry-run first to see the plan; `undo` \
-               takes it back.",
+        help: "Install what the flakes of installed packages have now. Use dry-run first to see the plan and \
+               which versions change; `undo` takes it back.",
         params: &[
             param("names", Args, false, "The packages' names, from `installed`; default is all"),
             DRY_RUN,
