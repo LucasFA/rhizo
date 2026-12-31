@@ -4,373 +4,142 @@
 [![checks](https://github.com/LucasFA/rhizo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LucasFA/rhizo/actions/workflows/ci.yml)
 [![audit](https://github.com/LucasFA/rhizo/actions/workflows/audit.yml/badge.svg?branch=main)](https://github.com/LucasFA/rhizo/actions/workflows/audit.yml)
 
-A typed, agent-first package manager that uses nixpkgs and flakes, and aims to
-replace Nix eventually. It is a research prototype for now. See
-[OBJECTIVES.md](OBJECTIVES.md) for goals, decisions and progress.
+**rhizo is a package manager that works like Nix, and is built for AI agents as
+well as people.** It uses the packages of nixpkgs and your flakes as they are,
+and aims to replace Nix one day. For now it is a research prototype, for Linux
+only.
 
-## Status
+- **See what will happen first.** Builds and installs can show a plan with an
+  ID. Approve that ID, and rhizo does exactly that or nothing. One command
+  undoes an install.
+- **Find mistakes early.** `rhizo check` finds typos and wrong types in Nix
+  files without running them. The files stay plain Nix.
+- **Easy to use from programs.** Commands can answer in JSON, errors have stable
+  codes, and agents can use rhizo as a set of tools (MCP).
 
-- **`rhizo-core`** implements the data model rhizo shares with Nix: Nix base
-  32, store paths, NAR serialization and unpacking, narinfo, and `.drv`
-  parsing, printing and hashing. It matches Nix exactly on every derivation in
-  the closures of `hello`, `python3`, `git`, `ripgrep`, `ghc`, `firefox` and
-  `texliveMedium`.
-- **`rhizo-cache`** substitutes from binary caches (`https://` or `file://`)
-  into a store root, checking signatures and NAR hashes.
-- **`rhizo-build`** realises installables: it plans what to substitute,
-  import or build, then builds in a bubblewrap sandbox that matches Nix's.
-  It evaluates with `rhizo-eval`, and leaves what that can't do to `nix`.
-- **`rhizo-nix`** parses Nix (the same syntax trees as `nix-instantiate
-  --parse` for every file in nixpkgs) and checks types in it. The checker is
-  young: most of nixpkgs has no types yet, and what has none isn't checked.
-- **`rhizo-eval`** evaluates Nix, without `nix`. Every top-level package of
-  nixpkgs gets the same derivation as from Nix. What an evaluation imports from
-  a derivation, `rhizo-build` builds.
+It is written in Rust and evaluates Nix code itself. Every top-level package of
+nixpkgs gets the same result as from Nix.
+
+## Try it
+
+With Nix, you need to have
+[flakes turned on](https://wiki.nixos.org/wiki/Flakes#Setup): rhizo doesn't work
+with a Nix that has them off. This runs a program with rhizo and installs nothing:
 
 ```console
-$ rhizo drv check --closure $(nix eval --raw nixpkgs#firefox.drvPath)
-3474 ok, 0 mismatched, 0 errors (3474 derivations)
-
-$ rhizo build --store-root=/tmp/r --rebuild nixpkgs#hello
-plan: substitute 64 paths (97.5 MiB), import 0 from the host store, build 1 derivations
-  build /nix/store/nm13s2fd5nw0jfw20kn4zbcbqkhfwqh8-hello-2.12.3.drv
-  sandbox: bubblewrap 0.13.1, /bin/sh = /nix/store/zsr6…-busybox-1.37.0/bin/busybox
-building /nix/store/nm13s2fd5nw0jfw20kn4zbcbqkhfwqh8-hello-2.12.3.drv
-  | …
-/nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3  (bit-identical to cache.nixos.org)
-
-$ unshare -rm sh -c 'mount --rbind /tmp/r/nix/store /nix/store &&
-    exec /nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3/bin/hello'
+$ nix run github:LucasFA/rhizo -- run nixpkgs#hello
+rhizo: to download: 5 (8 MiB), to build: 0
 Hello, world!
 ```
 
-`rhizo substitute` downloads store paths without building, and `--dry-run`
-(on `build` and `substitute`) prints the plan without doing anything. The plan
-has an ID, and with `--plan=ID` rhizo does exactly that plan. If anything in it
-has changed since, it does nothing and says so.
+For the rest of this page, get a shell that has rhizo:
 
-Closure queries need nothing installed; they read narinfos from the host
-store or the cache:
-
-```console
-$ rhizo closure nixpkgs#git | head -4
-87 paths, 386.1 MiB
-     added        size  path
- 386.1 MiB    59.8 MiB  b532kbnryf5cnyzrvbwvrzw0qp14vq5y-git-2.56.1
- 153.5 MiB   137.5 MiB  phzh0ymkfypfmmcgcdmj6rhd73iypiax-python3-3.14.10
-
-$ rhizo why nixpkgs#hello libunistring
-f2i0dpmh1pbk1mbjn4kbp1ddixm946ma-libunistring-1.4.2
-  chain: hello-2.12.3 → glibc-2.44-79 → libidn2-2.3.8 → libunistring-1.4.2
-  referred to directly by 1: libidn2-2.3.8
-
-$ rhizo diff nixpkgs#gitMinimal nixpkgs#git | head -3
-31 paths, 153.7 MiB → 87 paths, 386.1 MiB (+232.5 MiB)
-added    bzip2                             1.0.8                 +86.9 KiB
-added    gdbm                              1.26-lib             +452.6 KiB
+```sh
+nix shell github:LucasFA/rhizo
 ```
 
-"Added" is what would leave the closure without that path: python3 is 153.5
-MiB of git's closure.
+Without Nix, see the [FAQ](FAQ.md#do-i-need-nix).
 
-`rhizo rebuilds` answers the same kind of question about building: what has to
-be built again if something changes.
-
-```console
-$ rhizo rebuilds nixpkgs#git zlib | sed -n 5,7p
-473 of 1252 derivations rebuild, at least 93 of them one after another
-   1  python-3.14.6  (uses zlib-1.4)
-   2  glibc-2.44  (uses python-3.14.6)
-```
-
-`rhizo sbom` lists what a package consists of: every program and library in its
-closure, with the addresses and hashes of the sources and with the patches,
-those for CVEs marked. It is a CycloneDX document, which vulnerability scanners
-read, or one line for each package with `--json`. Libraries that a package
-brings along in its own sources, such as Rust crates, are not listed.
-
-```console
-$ rhizo sbom nixpkgs#git > git.cdx.json
-```
-
-`rhizo run` and `rhizo shell` do what `nix run` and `nix shell` do, also on
-machines that don't have Nix. What they need is downloaded or built into rhizo's
-cache, and only the program itself sees it in `/nix/store`:
-
-```console
-$ rhizo run nixpkgs#hello -- --greeting=hey
-hey
-$ rhizo shell nixpkgs#jq nixpkgs#ripgrep
-```
-
-`rhizo develop` gives the environment of the flake's `devShells`, or of a
-package's build, as `nix develop` does: the same variables and functions.
-`rhizo develop -- make` runs one command in it.
-
-`rhizo install` keeps packages, for the current user and without root. Their
-programs are in `~/.local/share/rhizo/current/bin`, which belongs in the `PATH`.
-Every change makes a new generation, and `rhizo undo` goes back to the one
-before. `rhizo upgrade` installs what the flakes have now, and `rhizo clean`
-removes what no generation of the last 30 days needs.
+**Install something, and undo it.** This needs no root. The programs are in
+`~/.local/share/rhizo/current/bin`, so add that to your `PATH`.
 
 ```console
 $ rhizo install nixpkgs#ripgrep nixpkgs#jq
 generation 1 (current): install nixpkgs#ripgrep nixpkgs#jq
-  ripgrep  nixpkgs#ripgrep: rg
-  jq  nixpkgs#jq: jq
+  ripgrep 16.0.0  nixpkgs#ripgrep: rg
+  jq 1.8.2  nixpkgs#jq: jq
 $ rhizo remove jq
-generation 2 (current): remove jq
-  ripgrep  nixpkgs#ripgrep: rg
 $ rhizo undo
-generation 1 (current): install nixpkgs#ripgrep nixpkgs#jq
-  ripgrep  nixpkgs#ripgrep: rg
-  jq  nixpkgs#jq: jq
 ```
 
-`rhizo index` evaluates every package of a flake once (nixpkgs takes about 5
-minutes) and keeps the output paths. After that, lookups and searches evaluate nothing, and neither do
-`closure`, `why` and `diff`:
+With `--dry-run`, `rhizo install` only says what it would download and build.
 
-```console
-$ rhizo index nixpkgs
-https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1152040.dc6ea0273c33/nixexprs.tar.zst?narHash=…
-x86_64-linux: 140715 packages, 29898 refused (unfree, broken, …), 0 failed to evaluate
+**Check a file.** This `package.nix` has three mistakes:
 
-$ rhizo lookup nixpkgs firefox vscode
-firefox^out  /nix/store/1lgd5di6gs00nzi705rzy6vqsqgn16qw-firefox-162.0.2
-vscode  refused by the flake (unfree, broken, insecure, …)
-
-$ rhizo lookup nixpkgs /nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3
-/nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3  hello^out
-/nix/store/x52lzqsw0akbghagjdk7w9q89ydjdy3j-hello-2.12.3  tests.config.allowPkgsInPermittedInsecurePackages^out
-
-$ rhizo search --most=2 json processor
-cq 2026.01.09-17.19  runs cq
-  Clojure Query: A Command-line Data Processor for JSON, YAML, EDN, XML and more
-jq 1.8.2  runs jq
-  Lightweight and flexible command-line JSON processor
-2 of 6 packages; --most=N shows more
-```
-
-`rhizo provides` finds packages by the files in them: programs, libraries,
-headers, and what pkg-config and CMake read. It needs `rhizo index --files`,
-which takes a minute or two to get the lists of files that the cache has.
-
-```console
-$ rhizo provides nslookup zlib.h --most=2
-dig^dnsutils  bin/nslookup
-bind^dnsutils  bin/nslookup  (and 2 other names)
-2 of 3 files; --most=N shows more
-zlib^dev  include/zlib.h  (and 1 other names)
-lzham^out  include/zlib.h
-2 of 34 files; --most=N shows more
-```
-
-`rhizo check` finds mistakes in Nix files without evaluating them, also in
-branches that are never taken. Types are comments, so the files stay plain Nix:
-
-```console
-$ cat tool.nix
-#: type System = "x86_64-linux" | "aarch64-linux"
-#: { pkgs : Nixpkgs, system : System } -> Drv
-{ pkgs, system }:
-let
-  #: { name : String, script : String, deps? : [Drv] } -> Drv
-  mkTool = { name, script, deps ? [ ] }:
-    pkgs.runCommand name { nativeBuildInputs = deps; } script;
-in
-mkTool {
-  name = "greeting-${system}";
-  script = "${pkgs.helo}/bin/hello > $out";
-  dpes = [ pkgs.ripgrep ];
+```nix
+{ lib, stdenv, cmake, zlibb }:
+stdenv.mkDerivation {
+  pname = "demo";
+  version = "1.0";
+  src = ./demo.tar.gz;
+  nativeBuildInputs = cmake;
+  buildInputs = [ zlibb ];
+  cmakeFlag = [ "-DFOO=ON" ];
 }
-
-$ rhizo check tool.nix
-tool.nix:11:20: Nixpkgs has no attribute 'helo'; did you mean 'halo'? [type.no-attribute]
-    script = "${pkgs.helo}/bin/hello > $out";
-                     ^^^^
-tool.nix:12:3: attribute 'dpes' is not expected; did you mean 'deps'? [type.unexpected]
-    dpes = [ pkgs.ripgrep ];
-    ^^^^
-1 files, 2 errors
 ```
-
-A `#:` comment stands above the binding, argument or expression it describes:
-
-| Type | Meaning |
-|------|---------|
-| `String`, `Path`, `Int`, `Float`, `Bool`, `Null`, `Any` | |
-| `"a" \| "b"` | one of these |
-| `[T]`, `T -> U` | a list, a function |
-| `{ a : T, b? : U }` | a set with `a`, perhaps `b`, and nothing else |
-| `{ a : T, ... }`, `{ ... : T }` | with other attributes, and those of type `T` |
-| `A & { b : U }` | the set type `A` with `b` added or replaced |
-| `a -> [a]` | small letters: any type, but the same one each time |
-| `Fix T` | a `T`, or a function `finalAttrs: T` |
-| `Drv`, `Nixpkgs`, `Lib`, `Stdenv`, `PythonPackages` | a derivation, and the sets of nixpkgs |
-
-`#: type System = "x86_64-linux" | "aarch64-linux"` names a type, and
-`#: import System from ./types.nix` takes it from another file. Values that are
-imported with `import` or `callPackage` keep their types.
-
-Files without types are checked too, for names and for what is wrong whatever
-the values are. A `package.nix` is checked as `callPackage` would call it, and a
-`flake.nix` as a flake; `--as=Package` does so for other files. Files for the
-`callPackage` of `python3Packages` are a `PythonPackage` (likewise
-`HaskellPackage`, `OcamlPackage`, …), and those of a set of your own, which has
-names that nixpkgs doesn't, a `ScopePackage`. In nixpkgs itself, the directory
-says which set a `package.nix` is for. What a `default.nix` or `flake.nix` next
-to it or above it gives to a `package.nix`, as in `callPackage ./package.nix {
-version = "1"; }`, is known too. `--fix` corrects misspelt names in
-the files, where it is clear what was meant.
-
-Modules of NixOS are checked against the options of the nixpkgs they are for:
 
 ```console
-$ rhizo check configuration.nix
-configuration.nix:3:3: 'hostNme' looks like a misspelt 'hostName' [type.misspelt]
-    networking.hostNme = "nixos";
-    ^^^^^^^^^^^^^^^^^^
-configuration.nix:4:43: expected Int, found "80" [type.mismatch]
-    networking.firewall.allowedTCPPorts = [ "80" 443 ];
-                                            ^^^^
-1 files, 2 errors
+$ rhizo check package.nix
+package.nix:1:23: nixpkgs has no 'zlibb'; did you mean 'zlib'? [type.no-package]
+  { lib, stdenv, cmake, zlibb }:
+                        ^^^^^
+package.nix:6:23: expected [DrvInput], found the package cmake [type.mismatch]
+    nativeBuildInputs = cmake;
+                        ^^^^^
+package.nix:8:3: 'cmakeFlag' looks like a misspelt 'cmakeFlags' [type.misspelt]
+    cmakeFlag = [ "-DFOO=ON" ];
+    ^^^^^^^^^
+1 files, 3 errors
 ```
 
-This is so for `hardware-configuration.nix`, the `configuration.nix` next to it,
-the modules in a `nixosSystem` of a `flake.nix`, the machines of NixOS tests, and
-files that start with `#: NixosModule`. Options that nixpkgs doesn't have are
-allowed, since other modules may add them, unless they look misspelt.
+`rhizo check --fix` corrects typos where it is clear what was meant.
 
-`rhizo module rdeps` lists what sets or reads an option of NixOS, or one below
-it: what would be affected if a module changed or went away. It looks in the
-nixpkgs that you are in, or else in the locked one, or only in the files and
-directories that you name, such as your own configuration:
+**Ask why a package needs another.** Nothing is installed for this:
 
 ```console
-$ rhizo module rdeps services.dysnomia
-nixos/modules/services/misc/dysnomia.nix:96:5: declares services.dysnomia
-nixos/modules/services/misc/disnix.nix:48:5: sets services.dysnomia.enable
-nixos/modules/services/misc/disnix.nix:93:11: reads services.dysnomia.package
-1 of 4289 files use services.dysnomia
+$ rhizo why nixpkgs#hello libunistring
+iy4s6cy61z5bpwd7w00pf6vhxh3v50yd-libunistring-1.4.2
+  chain: hello-2.12.3 → glibc-2.44-94 → libidn2-2.3.8 → libunistring-1.4.2
+  referred to directly by 1: libidn2-2.3.8
 ```
 
-It reads the files without evaluating them, in well under a second, and so also
-finds what only some configurations do. It doesn't find names that are computed,
-nor what a file does through a function of another file.
+## If you know Nix
 
-`rhizo module list` lists the modules of NixOS: their options, whether they have
-a maintainer, what uses and tests them, and the errors that `check` finds in
-them. Filters pick some, and with several a module has to fit all of them:
+| Nix | rhizo | |
+|-----|-------|-|
+| `nix run`, `nix shell`, `nix develop` | `rhizo run`, `rhizo shell`, `rhizo develop` | |
+| `nix profile add`, `nix profile rollback` | `rhizo install`, `rhizo undo` | |
+| `nix build` | `rhizo build --store-root=DIR` | Builds into `DIR`, not `/nix/store` |
+| `nix build --dry-run` | `rhizo build --dry-run --store-root=DIR` | Both give the download size; rhizo's plan also has an ID to approve |
+| `nix flake lock` | `rhizo flake lock` | Writes the same file |
+| `nix eval` | `rhizo eval` | |
+| `nix why-depends` | `rhizo why` | Works before anything is downloaded |
+| | `rhizo check` | See below |
 
-| Filter | Only modules |
-|--------|--------------|
-| `--unmaintained` | without a maintainer |
-| `--untested` | whose options no test of NixOS sets or reads |
-| `--unused` | whose options no other module sets or reads, or only modules that fit these filters as well |
-| `--errors` | with errors. This comes last, so it doesn't change what counts as unused |
+There is more, such as searching packages and listing what an update rebuilds:
+see the [reference](docs/reference.md).
 
-What uses or tests a module without options can't be told, so `--untested` and
-`--unused` leave those out. All of the first three together give the modules
-that nobody seems to look after:
+## Doesn't Nix already check this?
 
-```console
-$ rhizo module list --unmaintained --untested --unused
-…
-nixos/modules/services/misc/disnix.nix: services.disnix (no maintainer)
-…
-nixos/modules/services/misc/dysnomia.nix: services.dysnomia (no maintainer)
-  used by nixos/modules/services/misc/disnix.nix
-  293:15: expected [String], found "final.target" [type.mismatch]
-…
-473 of the 2155 modules in NixOS are listed, and 9 of those have errors
-```
+Only in part. NixOS options have types, but Nix checks a value only when it needs
+it. What a module does when a service is on isn't checked while that service is
+off, and a misspelt `cmakeFlag` in a package is no error at all.
 
-`disnix` uses `dysnomia`, but nothing uses `disnix`, so both count as unused.
-These are worth a look, no more: people may use a module that nothing in nixpkgs
-does. An error may be a false alarm, and `check` misses others, such as a package
-that is gone but is named through `mkPackageOption`. This is a list, not a check,
-so errors don't change the exit code.
+`rhizo check` reads the code instead of running it, so it also sees the parts
+that are switched off:
 
-`rhizo lsp` is a language server: an editor that starts it for Nix files shows
-these errors and their fixes, types, and the names that could be somewhere. In
-Neovim:
+- **Names** are compared with those that exist in the nixpkgs your project uses.
+  So `pkgs.helo` is an error, but only in packages and flakes: in a NixOS
+  configuration, you may have added a package of that name yourself.
+  Where unknown names are allowed, as for settings of packages, it only reports
+  those that look like a slip of a known one.
+- **Types** come from the options of NixOS, from a list that is part of rhizo, and
+  from comments that you can add to your own files.
 
-```lua
-vim.lsp.config("rhizo", { cmd = { "rhizo", "lsp" }, filetypes = { "nix" }, root_markers = { "flake.nix" } })
-vim.lsp.enable("rhizo")
-```
+Where it doesn't know a type, it says nothing. So it raises few false alarms but
+doesn't find everything, and it can't tell whether a package builds. The
+reference says [what it checks](docs/reference.md#checking-nix-files).
 
-`rhizo eval` evaluates a flake, a file or an expression with rhizo's own
-evaluator. It fetches what `flake.lock` names, and builds and writes nothing:
+## What it can't do yet
 
-```console
-$ rhizo eval .
-«derivation /nix/store/vi3chi11srjsb9g3jjpsbd4z6vvrc36i-rhizo-0.0.1.drv»
+- Switch a NixOS system to a new configuration.
+- Run on macOS.
+- Write to `/nix/store` itself. rhizo keeps its own store in your home directory.
+- Install manuals, shell completions and desktop files. Only programs are
+  installed.
 
-$ rhizo eval --json nixpkgs#hello.version
-{"value":"2.12.3"}
-
-$ rhizo eval --expr='{ a = 1 + 1; b = throw "lazy"; }'
-{ a = 2; b = «error: lazy»; }
-```
-
-If `flake.nix` has changed since the inputs were locked, that is an error, and
-`rhizo flake lock` fixes it. It writes the same file as `nix flake lock`:
-
-```console
-$ rhizo flake lock --update=nixpkgs
-update  nixpkgs: … -> https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1152040.dc6ea0273c33/nixexprs.tar.zst?…
-wrote /home/me/project/flake.lock
-```
-
-`rhizo flake inputs` reads a `flake.lock` (no evaluation, no fetching),
-resolves `follows`, and flags sources locked at more than one version:
-
-```console
-$ rhizo flake inputs ~/src/nixvim
-flake-parts              github:hercules-ci/flake-parts/ea2630b7470978622c7689a1ff75d2b389175399 (2026-11-01)
-flake-parts/nixpkgs-lib  follows nixpkgs
-nixpkgs                  github:NixOS/nixpkgs/7687e73ff4391c39d61e37f5628756e47bfb0cdf (2026-11-30)
-systems                  github:nix-systems/default/d36eeed142f88b5a636f2e3856a53c61654cf29b (2026-10-05) [not a flake]
-```
-
-With `follows`, an input gets another version of its own inputs than its
-authors have locked, and so probably tried. `rhizo flake follows` says which,
-and how far apart they are:
-
-```console
-$ rhizo flake follows
-treefmt/nixpkgs: 93 days newer, follows nixpkgs
-  is   github:NixOS/nixpkgs/dc6ea0273c338051f4e9a3cbfc6f6525e1a04aa0 (2026-12-26)
-  was  github:nixos/nixpkgs/8825bebf6324e0579d012936eff73379af284b6d (2026-09-23) in the lock file of treefmt
-```
-
-Sources, indexes and what evaluations need to have built are kept in
-`~/.cache/rhizo`. `rhizo clean` removes what wasn't used for 30 days, or
-`--older-than=DAYS`; `--dry-run` only says how much that is.
-
-Every command takes `--json` and prints one object per line. `rhizo schema`
-prints the JSON Schema of those lines, and errors carry a stable `code`.
-
-`rhizo mcp` serves the same commands as tools for agents, over the Model
-Context Protocol. For Claude Code: `claude mcp add rhizo -- rhizo mcp --read-only`.
-Without `--read-only` it can also build into the `--store-root=DIR` that you
-give it, install packages for you (or into another `--profile=DIR`), and update
-lock files.
-
-`scripts/audit` checks rhizo's dependencies for known vulnerabilities, licences
-and sources, checks the CI workflows, and writes an SBOM. CI also runs it every
-week. The `rhizo` binary from `nix build` lists the crates it is made of, which
-`cargo audit bin` and other scanners read.
-
-`scripts/schedules` runs the tests of threads and processes under many thread
-schedules in [Rewind VM](https://rewindvm.dev/). It needs KVM, and CI also runs
-it.
-
-Until rhizo has its own daemon, it writes to a separate *store root*
-(`DIR/nix/store/…`) rather than to `/nix/store` itself. Store paths, and
-therefore hashes, are unchanged.
+The [FAQ](FAQ.md) answers more questions, and [OBJECTIVES.md](OBJECTIVES.md) has
+the goals, decisions and progress.
 
 ## Development
 
