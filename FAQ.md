@@ -3,6 +3,8 @@
 ### Do I need Nix?
 
 No, but it is the easiest way to get rhizo: see [Try it](README.md#try-it).
+If you do have Nix, it needs to have flakes turned on, however you got rhizo.
+
 Without Nix, you need Linux, Rust, a C compiler and
 [bubblewrap](https://github.com/containers/bubblewrap):
 
