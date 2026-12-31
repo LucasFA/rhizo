@@ -62,6 +62,7 @@ I searched the open issues and pull requests of NixOS/nixpkgs and found none abo
 
 - [ ] Fits [CONTRIBUTING.md], [pkgs/README.md], [maintainers/README.md] and other READMEs.
 - [ ] Follows the [automation/AI policy]. (Not yet, see the end.)
+- [ ] Placeholders to fill in: `FILE`, … <!-- What each has to say. Remove this if there are none. -->
 - Tested, as applicable:
   - [x] …
   - [ ] Not tested: …

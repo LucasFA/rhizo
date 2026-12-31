@@ -75,6 +75,13 @@ use its options (`rhizo module rdeps services.NAME`). To remove a package, see
   ```
 - As small as possible. Format with the `nixfmt` of that checkout.
 - Add a release note if users have to change something.
+- **Leave new prose in the diff to the user**: release notes, the manual, an
+  option's `description`, the reason in `mkRemovedOptionModule`. Put a
+  placeholder where it goes, which names the subject and drafts nothing:
+  `TODO: the password of a remote database`. Write it yourself only if there is
+  essentially one way to say it, such as a corrected name or "The port to listen
+  on." List the placeholders in the pull request, with the facts that each
+  text needs.
 
 ## 4. Get evidence
 
