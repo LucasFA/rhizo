@@ -199,8 +199,8 @@ candidate and planting mistakes in code that never runs.
 | TypeScript 7 | The best checker of these, but it is a Go program that rhizo can't embed, and it doesn't restrict side effects |
 | A new language | The same checker, plus an evaluator of its own and a bridge to nixpkgs |
 
-Prior art: TypeNix (Nix on the TypeScript checker, types in comments) and tynix
-(a Haskell compiler from typed Nix to Nix).
+Prior art: tix, TypeNix (Nix on the TypeScript checker, types in comments) and
+tynix (a Haskell compiler from typed Nix to Nix). See §10.
 
 ### D3 Evaluating nixpkgs
 
@@ -784,7 +784,9 @@ Open:
 - Does "typed" need soundness guarantees? A Lean model of the type system could
   prove it, while the implementation stays in Rust.
 
-## 10. Prior art (mostly fzakaria.com)
+## 10. Prior art
+
+### Ideas (mostly fzakaria.com)
 
 Taken from a survey of 93 posts. All posts are on https://fzakaria.com.
 
@@ -807,3 +809,32 @@ Taken from a survey of 93 posts. All posts are on https://fzakaria.com.
 | Software built for Nix | `2026/12/04/software-purpose-built-for-nix`, `2026/12/03/stop-linking-by-symbol` | Later: precompute lookups at build time |
 | Functional VCS (drvcs) | `2026/12/14/a-purely-functional-version-control-system` | §6: record commands for replay |
 | Agents and languages | `2026/11/27/programming-languages-are-for-humans`, `2026/11/28/keep-it-ssa-stupid`, `2026/10/28/reading-the-code-is-the-hard-part` | D2 |
+
+### Tools that do some of the same
+
+Searched for on 2027-01-01. Only what is marked with * was run, the rest is from
+descriptions. Much of rhizo exists elsewhere in parts, so what is said to be new
+about it should be checked against these first.
+
+| Topic | Tools | Compared with rhizo |
+|-------|-------|---------------------|
+| Nix without Nix | [jdix](https://github.com/jdx/jdix) | The closest: evaluator, store and builder in Rust, without Nix, root, a daemon or `/nix`. Also on macOS |
+| Parts of Nix in Rust | [Snix](https://snix.dev), a fork of Tvix; [iets](https://github.com/numtide/iets) | Snix is made of parts to build on. iets evaluates fast, and builds on a Nix daemon or a remote builder |
+| Types for Nix | [tix](https://github.com/JRMurr/tix)*, [TypeNix](https://github.com/ryanrasti/typenix), [tynix](https://github.com/ubugeeei-prod/tynix), [ptyx](https://github.com/thufschmitt/ptyx) | tix infers types from how values are used, and knows the options of NixOS and Home Manager. See below |
+| Editors and linters | [nixd](https://github.com/nix-community/nixd), [nil](https://github.com/oxalica/nil), [statix](https://github.com/oppiliappan/statix), [nixpkgs-vet](https://github.com/NixOS/nixpkgs-vet) | Not compared with `rhizo check` yet |
+| Evaluating many things | [nix-eval-jobs](https://github.com/NixOS/nix-eval-jobs)* | Finds modules that fail once they are enabled, but not mistakes in what only some settings reach |
+| Graphs of modules | [NixoScope](https://github.com/giomf/NixoScope), [optgraph](https://github.com/ilqqy/optgraph) | Of one configuration. `rhizo module` is about all of nixpkgs |
+| What changed, what has a file, what is in it | nvd, dix, [nh](https://github.com/nix-community/nh); [nix-index](https://github.com/NixOS/nix-index); [sbomnix](https://github.com/tiiuae/sbomnix), [bombon](https://github.com/nikstur/bombon) | `rhizo diff`, `provides` and `sbom` |
+| Nix for agents | [mcp-nixos](https://github.com/utensils/mcp-nixos), [nix-agent](https://github.com/JEFF7712/nix-agent) | `rhizo mcp` |
+
+**tix** (dc1325b, with the types it generates) and `rhizo check` were run on all
+modules of NixOS. Of the 42 errors that rhizo reports, tix has 10. It accepts names
+that it doesn't know, of packages, options and functions in `lib`. It has 246
+other reports for those files. Of about 80 that were looked at, most seem to be
+false alarms, such as values that are only null where they aren't used, but two
+are mistakes that rhizo misses (`rethinkdb`, `hostapd`).
+
+**nix-eval-jobs** evaluated a system for each of 29 modules with errors that rhizo
+reports, with the module enabled. 16 evaluate without an error, 9 need more
+settings, and 4 fail because of a mistake. Of 46 others, one fails because of a
+mistake that rhizo misses (`scollector`).
