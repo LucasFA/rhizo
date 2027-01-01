@@ -209,14 +209,14 @@ nixos/modules/services/misc/dysnomia.nix: services.dysnomia (no maintainer)
   used by nixos/modules/services/misc/disnix.nix
   293:15: expected [String], found "final.target" [type.mismatch]
 …
-473 of the 2155 modules in NixOS are listed, and 8 of those have errors
+473 of the 2155 modules in NixOS are listed, and 11 of those have errors
 ```
 
 `disnix` uses `dysnomia`, but nothing uses `disnix`, so both count as unused.
 These are worth a look, no more: people may use a module that nothing in nixpkgs
-does. `check` also misses some errors, such as a package
-that is gone but is named through `mkPackageOption`. This is a list, not a check,
-so errors don't change the exit code.
+does. `check` also misses some errors, such as a package that nixpkgs removed but
+still has a message for. This is a list, not a check, so errors
+don't change the exit code.
 
 ## What a package needs
 

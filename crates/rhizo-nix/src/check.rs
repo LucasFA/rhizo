@@ -119,6 +119,8 @@ struct Checker<'a> {
     comments: Vec<Comment>,
     lazies: Vec<Lazy<'a>>,
     out: BTreeSet<Diagnostic>,
+    /// The function in `f a // { default = b; }`, whose `default` isn't used.
+    replaced: Option<Span>,
     /// Types of arguments that Nix takes other values for as well.
     loose: Vec<Type>,
     /// Has type comments. Without them, only what is wrong in every case is an
@@ -207,6 +209,7 @@ impl Session {
             comments: Vec::new(),
             lazies: Vec::new(),
             out: BTreeSet::new(),
+            replaced: None,
             loose: Vec::new(),
             typed: !file.comments.is_empty(),
             probe: None,
@@ -1330,6 +1333,11 @@ impl<'a> Checker<'a> {
     }
 
     fn binary(&mut self, op: Op, sides: &'a [Expr; 2], env: &Env) -> Type {
+        if let (Op::Update, [Expr { kind: Kind::Call(f, _), .. }, more]) = (op, sides) {
+            let keeps = matches!(&more.kind, Kind::Attrs(set)
+                if set.dynamic.is_empty() && !set.attrs.contains_key("default"));
+            self.replaced = (!keeps).then_some(f.span);
+        }
         let [a, b] = sides;
         match op {
             Op::And | Op::Or | Op::Impl => {
@@ -1775,6 +1783,11 @@ impl<'a> Checker<'a> {
         if args.is_empty() {
             return callee;
         }
+        if let (Some("mkPackageOption"), [pkgs, name, more, ..]) = (last_name(f), args)
+            && self.replaced != Some(f.span)
+        {
+            self.package_option(pkgs, name, more, env);
+        }
         if last_name(f) == Some("pathExists") {
             return Type::Bool; // Whatever the path is.
         }
@@ -1856,6 +1869,34 @@ impl<'a> Checker<'a> {
             return self.filtered(l, list, &env).unwrap_or(result);
         }
         self.resolve(&result)
+    }
+
+    /// `mkPackageOption pkgs "hello" { }` has the default `pkgs.hello`. Another
+    /// one may be in the set, also as a list of names, or `null` for none.
+    fn package_option(&mut self, pkgs: &'a Expr, name: &'a Expr, more: &'a Expr, env: &Env) {
+        let Kind::Attrs(more) = &more.kind else { return };
+        let default = match more.attrs.get("default").map(|a| &a.value) {
+            None if more.dynamic.is_empty() => name,
+            Some(Value::Expr(default)) => default,
+            _ => return,
+        };
+        let path = match &default.kind {
+            Kind::List(path) => &path[..],
+            _ => std::slice::from_ref(default),
+        };
+        let mut set = self.infer(pkgs, env);
+        for part in path {
+            let Kind::Str(name) = &part.kind else { return };
+            set = self.attr(&set, name, part.span);
+            // More often a package that was removed than a typo, so `--fix`
+            // should not take another one.
+            let wrong = self.out.iter().find(|d| d.start == part.span.start && d.fix.is_some()).cloned();
+            if let Some(mut d) = wrong {
+                self.out.remove(&d);
+                d.fix = None;
+                self.out.insert(d);
+            }
+        }
     }
 
     /// `filter (x: x != null) list`: a list of what the condition says.

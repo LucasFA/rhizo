@@ -235,9 +235,7 @@ const TOOLS: &[Tool] = &[
         read_only: true,
         help: "List the modules of NixOS: their options, whether they have a maintainer, what uses and tests them, \
                and the errors that `check` finds in them. Without filters that is all of them, over 2,000; with \
-               several, those that fit all. That nothing in NixOS uses a module is no proof: people may. \
-               `check` misses some errors, such as a package that is gone but is named through \
-               mkPackageOption.",
+               several, those that fit all. That nothing in NixOS uses a module is no proof: people may.",
         params: &[
             param("unmaintained", Flag, false, "Only modules without a maintainer"),
             param(

@@ -40,6 +40,7 @@ fn names() -> Names {
         "mkForce",
         "mkDefault",
         "mkEnableOption",
+        "mkPackageOption",
     ]
     .map(|n| (n, "lambda")))
     {
@@ -99,6 +100,45 @@ fn errors_and_hints() {
     }
     one("{ runCommand }: runCommand \"a\" { } 1", Some("Package"), &["hint type.mismatch", "found Int"]);
     one("{ runCommand }: runCommand 1 { } \"a\"", Some("Package"), &["type.mismatch: 1:"]);
+}
+
+/// The package that `mkPackageOption` names.
+#[test]
+fn package_options() {
+    let option = |args: &str| format!("{{ lib, pkgs, ... }}: {{ a = lib.mkPackageOption {args}; }}");
+    for right in [
+        r#"pkgs "hello" { }"#,
+        r#"pkgs "Hi" { default = "hello"; }"#,
+        r#"pkgs "Hi" { default = [ "python3Packages" "numpy" ]; }"#,
+        r#"pkgs [ "python3Packages" "numpy" ] { nullable = true; }"#,
+        r#"pkgs "Hi" { default = null; }"#,
+        r#"pkgs.python3Packages "numpy" { }"#,
+        // Nobody knows these.
+        r#"pkgs "Hi" { default = lib.nothing or "a"; }"#,
+        r#"pkgs "h${"i"}" { }"#,
+        r#"pkgs "Hi" (import ./x.nix)"#,
+        // Another default takes its place, or may do so.
+        r#"pkgs "Hi" { } // { default = 1; }"#,
+        r#"pkgs "Hi" { } // import ./x.nix"#,
+    ] {
+        let found = errors(&option(right), Some("{ pkgs : Nixpkgs, lib : Lib, ... } -> Any"));
+        assert!(found.iter().all(|e| !e.contains("Nixpkgs has")), "{right}: {found:#?}");
+    }
+    for (wrong, name) in [
+        (r#"pkgs "helo" { }"#, "helo"),
+        (r#"pkgs "hello" { default = "helo"; }"#, "helo"),
+        (r#"pkgs "helo" { } // { description = "a"; }"#, "helo"),
+        (r#"pkgs "python3Packages.numpy" { }"#, "python3Packages.numpy"),
+        (r#"pkgs [ "python3Packages" "nunpy" ] { }"#, "nunpy"),
+    ] {
+        let src = option(wrong);
+        let file = parse(&src).unwrap();
+        let ty = Some("{ pkgs : Nixpkgs, lib : Lib, ... } -> Any");
+        let found = Session::new(prelude()).check(&file, &src, None, ty).unwrap();
+        let one = found.iter().filter(|d| d.message.contains(&format!("no attribute '{name}'")));
+        // Another package may be what is meant, or not.
+        assert!(one.clone().count() == 1 && one.clone().all(|d| !d.hint && d.fix.is_none()), "{found:#?}");
+    }
 }
 
 #[track_caller]

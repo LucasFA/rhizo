@@ -508,8 +508,8 @@ Open:
     they have a maintainer, what uses and tests them, and the errors that
     `check` finds in them. Filters combine: of 2,155 modules, 1,186 have no
     maintainer (`--unmaintained`), no test uses 952 (`--untested`), no
-    module uses 1,763, or only others of those (`--unused`), and 30 have errors
-    (`--errors`). The first three together give 473, eight with errors; none of
+    module uses 1,763, or only others of those (`--unused`), and 37 have errors
+    (`--errors`). The first three together give 473, eleven with errors; none of
     these has a maintainer according to the module system. All modules take
     2.4 seconds. 46 have no options that can be seen, so what uses them isn't
     known.
@@ -605,10 +605,15 @@ Open:
       `module-list.nix` may only use options that exist; elsewhere, unknown ones
       are allowed unless they look misspelt. NixOS tests and the modules in a
       `nixosSystem` are checked too. All 2,155 modules take 2.5 seconds and
-      have 37 errors and 5 hints, and 1,687 files of tests have 4 and 8. Of 1,879 typos planted in names that modules set,
+      have 45 errors and 5 hints, and 1,687 files of tests have 4 and 8. Of 1,879 typos planted in names that modules set,
       1,345 are noticed; most others are in names that the module chooses
       itself, such as that of a service. Of 1,423 lists that were replaced by
       their only element, 1,338 are.
+    - **Packages named by `mkPackageOption`** are looked up. Of 1,350 uses in
+      NixOS, eight name one that nixpkgs doesn't have, in seven modules, which so
+      fail once they are enabled. Those that nixpkgs has removed but still has a
+      message for (`soundmodem`) aren't found: `throw` looks the same as what
+      is unfree or broken.
     - Not known to it: the options of Home Manager and nix-darwin, and what
       settings that are passed on to a program may contain.
   - Open:

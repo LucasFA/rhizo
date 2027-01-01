@@ -197,9 +197,8 @@ commands:
                                         so it doesn't change what counts as unused
                                       --hints isn't a filter: it shows the hints of `check`
                                       too, and --errors then also means modules with hints.
-                                      `check` misses some errors, such as a package that is
-                                      gone but is named through mkPackageOption. --untested and --unused leave
-                                      out modules without options: nobody can tell for those.
+                                      --untested and --unused leave out modules without
+                                      options: nobody can tell for those.
                                       This is a list, not a check: errors don't change the
                                       exit code
   eval [--json] [--impure] [--system=SYSTEM] <flake>[#<attr>]
