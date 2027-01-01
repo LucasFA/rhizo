@@ -65,7 +65,9 @@ fn real_packages() {
     .unwrap();
     let (code, out) = check(&["--as=NixosModule", &nixpkgs, file.to_str().unwrap()]);
     std::fs::remove_file(&file).unwrap();
-    for part in ["expected Int, found", "expected [String], found", "misspelt 'hostName'", r#""errors":3"#] {
+    for part in
+        ["expected Int, found", "expected [String], found", "misspelt 'hostName'", r#""errors":2,"hints":1"#]
+    {
         assert!(code == Some(1) && out.contains(part), "{part}: {out}");
     }
 }
@@ -104,7 +106,8 @@ fn locked_nixpkgs() {
     command.args(["check", "--json"]).args(&files).env("XDG_CACHE_HOME", dir.join("cache"));
     let (code, out) = answer(&mut command);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(code, Some(1), "{out}");
+    // Only a hint, since a caller that isn't known may give it.
+    assert!(code == Some(0) && out.contains(r#""errors":0,"hints":1"#), "{out}");
     assert_eq!(out.matches("nixpkgs has no 'old'").count(), 1, "{out}");
     assert!(out.contains("b/pkgs/package.nix"), "{out}");
 }

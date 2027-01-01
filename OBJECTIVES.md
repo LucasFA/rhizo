@@ -182,6 +182,10 @@ candidate and planting mistakes in code that never runs.
   that isn't a type, or describes nothing, is an error, so that a typo cannot
   switch checking off. `lib` in nixpkgs has 396 `# Type` sections in its
   documentation to start its signatures from.
+- **An error is surely wrong.** What `rhizo check` calls an error makes Nix fail if
+  it gets there, or breaks the types that the file itself declares. What may be
+  right is a hint, and doesn't make the check fail. If an error turns out to be
+  one that Nix accepts, that is a bug in rhizo.
 - **Prototype: passed.** The test was to catch a misspelt argument, a wrong
   type, an unknown system, and a misspelt package both in code and inside a
   string, and to type one real `finalAttrs` package, in not much more than
@@ -504,8 +508,8 @@ Open:
     they have a maintainer, what uses and tests them, and the errors that
     `check` finds in them. Filters combine: of 2,155 modules, 1,186 have no
     maintainer (`--unmaintained`), no test uses 952 (`--untested`), no
-    module uses 1,763, or only others of those (`--unused`), and 34 have errors
-    (`--errors`). The first three together give 473, nine with errors; none of
+    module uses 1,763, or only others of those (`--unused`), and 30 have errors
+    (`--errors`). The first three together give 473, eight with errors; none of
     these has a maintainer according to the module system. All modules take
     2.4 seconds. 46 have no options that can be seen, so what uses them isn't
     known.
@@ -531,19 +535,25 @@ Open:
       `python3.withPackages`. What the packages in them have is not known.
     - `import ./x.nix` and `callPackage ./x.nix { … }` have the type that the
       file declares, or else the one that the checker finds, and paths that lead
-      nowhere are errors. Named types belong to their file, and others take them
+      nowhere give hints. Named types belong to their file, and others take them
       with `#: import Name from ./types.nix`. `flake.nix` is checked as a flake.
     - A file without types only gets errors for what is wrong whatever the
       values are. A file with types also gets those for what may be null or
       missing, and may use `with` only on `lib`.
     - `A & B` extends a set type, which is how the builders' arguments
       (`buildGoModule`, `buildRustPackage`, …) are described.
-    - **False alarms:** all 22,721 `by-name` packages take 15 seconds, and 45
-      get errors. Those looked at are mistakes in branches that nobody takes
-      (`pass` still wants `tomb`, which is `pass-tomb` now), typos that Nix
-      ignores (`cmakeFlag`, `subPackage`, `executable`, `postFixUp`, and `ldFlags` for
-      `ldflags` in five packages), or values that work but have another type
-      than the rest of nixpkgs uses.
+    - **Errors and hints** (D2) in a nixpkgs of 2026-12: the 22,973 `by-name`
+      packages have 20 errors, in branches that nobody takes, and 31 hints:
+      typos that Nix ignores (`cmakeFlag`, `subPackage`, `executable`,
+      `postFixUp`, and `ldFlags` for `ldflags` in five packages), and values
+      that work but have another type than the rest of nixpkgs uses.
+      - To see that errors are right, the functions of `lib` and `builtins`
+        that have a type were given arguments of other types, 1,405 calls in
+        all. Nix accepts some in five functions, for which they are hints now,
+        as they are for `writeText` and `runCommand`. The other functions of
+        `pkgs` take sets. Of those, arguments that end up as variables of a
+        build only give hints, except for lists of inputs, which `stdenv`
+        checks. That wasn't tried for each.
     - **What it catches:** of 3,976 mistakes planted in those packages, 3,942.
     - **Fixes** (G2): `check --fix` corrects misspelt names where only one other
       is close. Of 2,726 planted mistakes in names it corrects 2,617, and
@@ -555,8 +565,8 @@ Open:
     - **Packages of other sets** are checked with what the `callPackage` of
       their set gives (`PythonPackage`, `OcamlPackage`, … and `ScopePackage` for
       a set that isn't known). All 10,947 files in `python-modules` and
-      `ocaml-modules` take 35 seconds, and 14 get errors, most of them mistakes
-      such as `buildInput`, `doChecks` and `pypriject`.
+      `ocaml-modules` take 35 seconds, and have one error and 12 hints, most of
+      them for mistakes such as `buildInput`, `doChecks` and `pypriject`.
     - **Which set a `package.nix` is for** goes by its directory: components of
       Home Assistant, plugins of NetBox and pretix, the BSDs, CUDA, Emacs and
       the parts of Nix. The names in those sets come from the nixpkgs, as all
@@ -594,9 +604,8 @@ Open:
       (3 seconds) and only when a file needs them. In nixpkgs, the files in
       `module-list.nix` may only use options that exist; elsewhere, unknown ones
       are allowed unless they look misspelt. NixOS tests and the modules in a
-      `nixosSystem` are checked too. All 2,153 modules take 2.5 seconds and
-      have 41 errors, and 1,685 files of tests have 12, nearly all of them
-      mistakes in nixpkgs. Of 1,879 typos planted in names that modules set,
+      `nixosSystem` are checked too. All 2,155 modules take 2.5 seconds and
+      have 37 errors and 5 hints, and 1,687 files of tests have 4 and 8. Of 1,879 typos planted in names that modules set,
       1,345 are noticed; most others are in names that the module chooses
       itself, such as that of a service. Of 1,423 lists that were replaced by
       their only element, 1,338 are.

@@ -60,14 +60,45 @@ fn prelude() -> Prelude {
     Prelude::new(Some(&names()))
 }
 
-/// The errors in a file, as `code: marked text: message`.
+/// The errors and hints for a file, as `code: marked text: message`, and with
+/// `hint ` before a hint.
 fn errors(src: &str, ty: Option<&str>) -> Vec<String> {
     let file = parse(src).unwrap_or_else(|e| panic!("{}: {src}", e.message));
     let found = Session::new(prelude()).check(&file, src, None, ty).unwrap();
     found
         .iter()
-        .map(|d| format!("{}: {}: {}", d.code, &src[d.start as usize..d.end as usize], d.message))
+        .map(|d| {
+            let (hint, marked) = (if d.hint { "hint " } else { "" }, &src[d.start as usize..d.end as usize]);
+            format!("{hint}{}: {marked}: {}", d.code, d.message)
+        })
         .collect()
+}
+
+/// An error is surely wrong. What Nix may accept is a hint.
+#[test]
+fn errors_and_hints() {
+    let package =
+        |args: &str| format!("{{ lib, stdenv, hello, runCommand }}: stdenv.mkDerivation {{ {args} }}");
+    for (hint, args, part) in [
+        (true, "dontStrip = 1;", "expected Bool, found Int"),
+        (true, "postFixup = lib.optional true \"a\";", "found [\"a\"]"),
+        (true, "hardeningDisable = \"all\";", "expected [String]"),
+        (true, "cmakeFlag = [ ];", "misspelt 'cmakeFlags'"),
+        (true, "buildInputs = [ (lib.optionals true hello) ];", "found the package hello"),
+        // `stdenv` goes through this list, and Nix can't make a string of a function.
+        (false, "buildInputs = hello;", "found the package hello"),
+        (false, "postFixup = x: x;", "expected String"),
+        // What is inside is for another function.
+        (false, "postFixup = lib.concatStringsSep 1 [ ];", "expected String, found Int"),
+        (false, "postFixup = \"${1}\";", "can't be put in a string"),
+        (false, "buildInputs = [ nothing ];", "undefined variable"),
+    ] {
+        let found = errors(&package(args), Some("Package"));
+        let ok = found.len() == 1 && found[0].starts_with("hint ") == hint && found[0].contains(part);
+        assert!(ok, "{args}: {found:#?}");
+    }
+    one("{ runCommand }: runCommand \"a\" { } 1", Some("Package"), &["hint type.mismatch", "found Int"]);
+    one("{ runCommand }: runCommand 1 { } \"a\"", Some("Package"), &["type.mismatch: 1:"]);
 }
 
 #[track_caller]
@@ -452,7 +483,7 @@ fn imports() {
         check("import ./other.nix", "1 +")[0],
         "type.import: ./other.nix: DIR/./other.nix:1:4: expected an expression, found the end of the file"
     );
-    assert_eq!(check("import ./othr.nix", "1")[0], "type.import: ./othr.nix: there is no DIR/./othr.nix");
+    assert_eq!(check("import ./othr.nix", "1")[0], "type.no-file: ./othr.nix: there is no DIR/./othr.nix");
     // Files that import each other.
     assert_eq!(check("{ a = 1; b = (import ./other.nix).c; }", "{ c = (import ./main.nix).a; }"), [""; 0]);
     let dir = [("a/main.nix", "(import ../b).c"), ("b/default.nix", "{ c = 1; }")];

@@ -24,6 +24,9 @@ pub struct Diagnostic {
     pub message: String,
     /// What to write there instead, if that is clear.
     pub fix: Option<String>,
+    /// It may be right. What isn't a hint is an error: Nix fails if it gets
+    /// there, or the types that the file declares don't allow it.
+    pub hint: bool,
 }
 
 type Vars = BTreeMap<Name, Type>;
@@ -116,6 +119,8 @@ struct Checker<'a> {
     comments: Vec<Comment>,
     lazies: Vec<Lazy<'a>>,
     out: BTreeSet<Diagnostic>,
+    /// Types of arguments that Nix takes other values for as well.
+    loose: Vec<Type>,
     /// Has type comments. Without them, only what is wrong in every case is an
     /// error, not what may be null or missing, and any `with` is allowed.
     typed: bool,
@@ -202,6 +207,7 @@ impl Session {
             comments: Vec::new(),
             lazies: Vec::new(),
             out: BTreeSet::new(),
+            loose: Vec::new(),
             typed: !file.comments.is_empty(),
             probe: None,
         };
@@ -364,7 +370,12 @@ fn predicate(name: &str) -> Option<fn(&Type) -> bool> {
 impl<'a> Checker<'a> {
     fn error(&mut self, span: Span, code: &'static str, message: impl Into<String>) {
         let (start, end) = (span.start, span.end);
-        self.out.insert(Diagnostic { start, end, code, message: message.into(), fix: None });
+        self.out.insert(Diagnostic { start, end, code, message: message.into(), fix: None, hint: false });
+    }
+
+    fn hint(&mut self, span: Span, code: &'static str, message: impl Into<String>) {
+        let (start, end) = (span.start, span.end);
+        self.out.insert(Diagnostic { start, end, code, message: message.into(), fix: None, hint: true });
     }
 
     /// An error about a name that may be misspelt.
@@ -373,7 +384,9 @@ impl<'a> Checker<'a> {
         // It may be written as `"name"`, or be a part of `a.b = …`.
         let whole = (end - start) as usize == meant.len;
         let fix = meant.name.filter(|n| whole && !meant.unclear && meant.len > 2 && is_name(n));
-        self.out.insert(Diagnostic { start, end, code, message, fix: fix.map(|n| n.to_string()) });
+        // Any name is allowed where one only looks wrong.
+        let hint = code == "type.misspelt";
+        self.out.insert(Diagnostic { start, end, code, message, fix: fix.map(|n| n.to_string()), hint });
     }
 
     fn globals(&self) -> Env {
@@ -399,6 +412,10 @@ impl<'a> Checker<'a> {
     /// The type of an imported file.
     fn import(&mut self, path: &str, span: Span) -> Type {
         let Some(path) = self.find(path) else { return Type::Any };
+        if !path.exists() {
+            self.no_file(span, &path.display().to_string());
+            return Type::Any;
+        }
         match self.session.module(&path) {
             Ok(m) => {
                 self.aliases.extend(m.aliases.iter().map(|(n, t)| (n.clone(), t.clone())));
@@ -409,6 +426,11 @@ impl<'a> Checker<'a> {
                 Type::Any
             }
         }
+    }
+
+    /// A hint, since files can be put there later, or this one elsewhere.
+    fn no_file(&mut self, span: Span, path: &str) {
+        self.hint(span, "type.no-file", format!("there is no {path}"));
     }
 
     /// A type that doesn't need this checker. What is deeper than `depth` or
@@ -812,9 +834,26 @@ impl<'a> Checker<'a> {
     }
 
     fn expect(&mut self, span: Span, found: &Type, expected: &Type) {
-        if let Err(message) = self.assignable(found, expected, 0) {
+        let Err(message) = self.assignable(found, expected, 0) else { return };
+        let any = Type::Named("DrvEnv".into());
+        if self.loose.contains(expected) && self.assignable(found, &any, 0).is_ok() {
+            self.hint(span, "type.mismatch", message);
+        } else {
             self.error(span, "type.mismatch", message);
         }
+    }
+
+    /// Notes that values of other types than `t` work too, if a derivation can
+    /// have them: `dontStrip = 1`, or a list of strings for a string.
+    fn loosen(&mut self, t: &Type) {
+        let t = self.resolve(t);
+        for part in self.expand(&t).parts() {
+            if let Type::List(item) = part {
+                let item = self.resolve(item);
+                self.loose.push(item);
+            }
+        }
+        self.loose.push(t);
     }
 
     /// Checks that `${…}` or `toString` can make a string of it.
@@ -1216,7 +1255,7 @@ impl<'a> Checker<'a> {
             Kind::Str(s) => Type::Text(s.clone()),
             Kind::Path(p) => {
                 if self.find(p).is_some_and(|p| !p.exists()) && env.fact(p, "").is_none() {
-                    self.error(e.span, "type.no-file", format!("there is no {p}"));
+                    self.no_file(e.span, p);
                 }
                 Type::Path
             }
@@ -1470,6 +1509,10 @@ impl<'a> Checker<'a> {
     fn check_attrs(&mut self, e: &'a Expr, set: &'a Attrs, expected: &Record, env: &Env) {
         let (inner, record) = self.attrs(set, set.rec, false, env);
         let mut misspelt = Vec::new();
+        // The arguments of builders, fetchers and `mkShell`. They become
+        // variables of the build, which Nix makes from most values.
+        let builds = ["dontStrip", "curlOpts", "shellHook", "fetchSubmodules", "sha256", "desktopName"];
+        let builds = builds.iter().any(|n| expected.fields.contains_key(*n));
         for (name, attr) in &set.attrs {
             let want = match (expected.fields.get(name), &expected.rest) {
                 (Some(f), _) => f.ty.clone(),
@@ -1497,6 +1540,12 @@ impl<'a> Checker<'a> {
                 self.could_be(absent.map(|(n, f)| (n, &f.ty)));
                 self.probed(attr.span, &want);
             }
+            let strict = self.loose.len();
+            // `stdenv` goes through the lists of inputs itself.
+            let inputs = Type::list(Type::Named("DrvInput".into()));
+            if builds && want != inputs {
+                self.loosen(&want);
+            }
             match (&attr.value, attr.comment) {
                 (Value::Expr(value), None) => self.check(value, &want, &inner),
                 _ => {
@@ -1504,6 +1553,7 @@ impl<'a> Checker<'a> {
                     self.expect(attr.span, &found, &want);
                 }
             }
+            self.loose.truncate(strict);
         }
         if !set.dynamic.is_empty() {
             return;
@@ -1751,7 +1801,18 @@ impl<'a> Checker<'a> {
                 }
             };
             let param = &fun.0;
+            let strict = self.loose.len();
+            // These give back what they get, or make a string of it.
+            let passes = matches!(
+                (last_name(f), i),
+                (Some("optionals" | "optionalString" | "writeText"), 1)
+                    | (Some("runCommand"), 2)
+                    | (Some("splitString" | "nameValuePair" | "addErrorContext"), 0)
+            );
             if !param.has_vars() {
+                if passes {
+                    self.loosen(param);
+                }
                 self.check(arg, param, &env);
             } else if matches!(arg.kind, Kind::Lambda(_)) {
                 waiting.push((arg, param.clone()));
@@ -1759,8 +1820,12 @@ impl<'a> Checker<'a> {
                 let t = self.infer(arg, &env);
                 self.bind(param, &t, &mut found, 0);
                 let param = param.replace(&|v| found.get(v).cloned().unwrap_or(Type::Any));
+                if passes {
+                    self.loosen(&param);
+                }
                 self.expect(arg.span, &t, &param);
             }
+            self.loose.truncate(strict);
             if i == 0 && lazy_arg {
                 env = env.facts(self.facts(arg, true, &env));
             }

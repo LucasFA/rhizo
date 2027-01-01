@@ -192,7 +192,8 @@ const TOOLS: &[Tool] = &[
         name: "check",
         read_only: true,
         help: "Find mistakes in Nix files without evaluating them: misspelt names, attributes and packages, \
-               and values that don't fit the types in `#:` comments or what nixpkgs expects. The first \
+               and values that don't fit the types in `#:` comments or what nixpkgs expects. An `error` is \
+               surely wrong, a `hint` may be right. The first \
                check against a version of nixpkgs takes about 15 seconds longer.",
         params: &[
             param("files", Args, true, "Paths of .nix files"),

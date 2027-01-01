@@ -293,7 +293,8 @@ fn publish(uri: &str, found: Vec<Json>) {
 fn diagnostic(src: &str, d: &Diagnostic) -> Json {
     object([
         ("range", range(src, Span { start: d.start, end: d.end })),
-        ("severity", Json::Number("1".into())),
+        // An error, or a warning: editors hardly show what they call a hint.
+        ("severity", Json::Number(if d.hint { "2" } else { "1" }.into())),
         ("source", string("rhizo")),
         ("code", string(d.code)),
         ("message", string(&d.message)),

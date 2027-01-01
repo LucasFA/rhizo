@@ -385,7 +385,7 @@ fn given(file: &Path) -> BTreeSet<Name> {
     found
 }
 
-/// The errors in a file at `path`.
+/// The errors and hints for a file at `path`.
 pub fn find(
     src: &str,
     path: &Path,
@@ -403,24 +403,28 @@ pub fn find(
             } else if expected.is_none() && found.iter().any(unknown) {
                 let given = given(path);
                 found.retain(|d| !unknown(d) || !given.contains(&src[d.start as usize..d.end as usize]));
+                // Callers further away may give more, but not in `pkgs/by-name`.
+                let listed = path.ancestors().nth(3).is_some_and(|d| d.ends_with("pkgs/by-name"));
+                found.iter_mut().filter(|d| unknown(d)).for_each(|d| d.hint = !listed);
             }
             Ok(found)
         }
         Err(e) => {
             let (start, end) = (e.span.start, e.span.end);
-            Ok(vec![Diagnostic { start, end, code: "syntax", message: e.message, fix: None }])
+            Ok(vec![Diagnostic { start, end, code: "syntax", message: e.message, fix: None, hint: false }])
         }
     }
 }
 
-/// What is printed for one file, and how many errors it has.
+/// What is printed for one file, and how many errors and hints it has, and how
+/// many were fixed.
 fn check_file(
     file: &str,
     session: &Session,
     expected: Option<&str>,
     json: bool,
     fix: bool,
-) -> Result<(String, [usize; 2]), String> {
+) -> Result<(String, [usize; 3]), String> {
     let src = fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let mut src = String::from_utf8(src).map_err(|_| format!("{file}: not UTF-8"))?;
     let mut found = find(&src, Path::new(file), session, expected)?;
@@ -451,7 +455,8 @@ fn check_file(
         fs::write(file, &src).map_err(|e| format!("{file}: {e}"))?;
     }
     out += &show(file, &src, &found, json, false);
-    Ok((out, [found.len(), fixed]))
+    let hints = found.iter().filter(|d| d.hint).count();
+    Ok((out, [found.len() - hints, hints, fixed]))
 }
 
 fn show(file: &str, src: &str, found: &[Diagnostic], json: bool, fixed: bool) -> String {
@@ -460,8 +465,9 @@ fn show(file: &str, src: &str, found: &[Diagnostic], json: bool, fixed: bool) ->
         let ((line, column), (end_line, end_column)) = (position(src, d.start), position(src, d.end));
         if json {
             out += &format!(
-                r#"{{"file":{},"line":{line},"column":{column},"endLine":{end_line},"endColumn":{end_column},"code":"{}","message":{}"#,
+                r#"{{"file":{},"line":{line},"column":{column},"endLine":{end_line},"endColumn":{end_column},"severity":"{}","code":"{}","message":{}"#,
                 json_str(file),
+                if d.hint { "hint" } else { "error" },
                 d.code,
                 json_str(&d.message)
             );
@@ -476,7 +482,11 @@ fn show(file: &str, src: &str, found: &[Diagnostic], json: bool, fixed: bool) ->
             let indent: String =
                 text.chars().take(column - 1).map(|c| if c == '\t' { c } else { ' ' }).collect();
             let marks = "^".repeat(to.saturating_sub(column).max(1));
-            let how = if fixed { "fixed: " } else { "" };
+            let how = match (fixed, d.hint) {
+                (true, _) => "fixed: ",
+                (_, true) => "hint: ",
+                _ => "",
+            };
             out += &format!(
                 "{file}:{line}:{column}: {how}{} [{}]\n  {text}\n  {indent}{marks}\n",
                 d.message, d.code
@@ -512,20 +522,21 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
         let new = || Session::new(Prelude::new(Some(&known[nixpkgs])));
         check_file(file, sessions.entry(nixpkgs.clone()).or_insert_with(new), expected, json, fix)
     })?;
-    let (mut errors, mut fixed) = (0, 0);
+    let (mut errors, mut hints, mut fixed) = (0, 0, 0);
     for result in results {
-        let (text, [left, done]) = result?;
+        let (text, [wrong, unsure, done]) = result?;
         out!("{text}");
-        errors += left;
+        errors += wrong;
+        hints += unsure;
         fixed += done;
     }
     let files = o.args.len();
     if json {
-        outln!(r#"{{"summary":{{"files":{files},"errors":{errors},"fixed":{fixed}}}}}"#);
+        outln!(r#"{{"summary":{{"files":{files},"errors":{errors},"hints":{hints},"fixed":{fixed}}}}}"#);
     } else if fix {
-        outln!("{files} files, {fixed} errors fixed, {errors} left");
+        outln!("{files} files, {fixed} fixed, {errors} errors and {hints} hints left");
     } else {
-        outln!("{files} files, {errors} errors");
+        outln!("{files} files, {errors} errors, {hints} hints");
     }
     Ok(ExitCode::from(if errors == 0 { 0 } else { 1 }))
 }

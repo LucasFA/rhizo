@@ -174,7 +174,8 @@ commands:
                                       Package, what callPackage takes; PythonPackage is
                                       one for python3Packages.callPackage); --fix corrects
                                       misspelt names in the files, where it is clear what
-                                      was meant; exit 1 if anything is wrong still
+                                      was meant. Exit 1 if there are errors left, which
+                                      are surely wrong; hints may be right
   module rdeps [--json] [--nixpkgs=FLAKE] <option> [<path>...]
                                       list the modules and tests of NixOS that set or read
                                       an option such as services.redis, or one below it,

@@ -55,7 +55,7 @@ $ rhizo undo
 With `--dry-run`, `rhizo install` only says what it would download and build, and
 `rhizo upgrade` also which versions change, as in `ripgrep  15.1.0 → 16.0.0`.
 
-**Check a file.** This `package.nix` has three mistakes:
+**Check a file.** This `package.nix` has one sure mistake, and two likely ones:
 
 ```nix
 { lib, stdenv, cmake, zlibb }:
@@ -71,17 +71,21 @@ stdenv.mkDerivation {
 
 ```console
 $ rhizo check package.nix
-package.nix:1:23: nixpkgs has no 'zlibb'; did you mean 'zlib'? [type.no-package]
+package.nix:1:23: hint: nixpkgs has no 'zlibb'; did you mean 'zlib'? [type.no-package]
   { lib, stdenv, cmake, zlibb }:
                         ^^^^^
 package.nix:6:23: expected [DrvInput], found the package cmake [type.mismatch]
     nativeBuildInputs = cmake;
                         ^^^^^
-package.nix:8:3: 'cmakeFlag' looks like a misspelt 'cmakeFlags' [type.misspelt]
+package.nix:8:3: hint: 'cmakeFlag' looks like a misspelt 'cmakeFlags' [type.misspelt]
     cmakeFlag = [ "-DFOO=ON" ];
     ^^^^^^^^^
-1 files, 3 errors
+1 files, 1 errors, 2 hints
 ```
+
+An error is surely wrong: Nix fails if it gets there. A hint may be right: here,
+whoever calls this file could pass a `zlibb`, and Nix ignores `cmakeFlag`. Only
+errors make the check fail.
 
 `rhizo check --fix` corrects typos where it is clear what was meant.
 
@@ -122,14 +126,15 @@ that are switched off:
 - **Names** are compared with those that exist in the nixpkgs your project uses.
   So `pkgs.helo` is an error, but only in packages and flakes: in a NixOS
   configuration, you may have added a package of that name yourself.
-  Where unknown names are allowed, as for settings of packages, it only reports
-  those that look like a slip of a known one.
+  Where unknown names are allowed, as for settings of packages, it only gives a
+  hint for those that look like a slip of a known one.
 - **Types** come from the options of NixOS, from a list that is part of rhizo, and
   from comments that you can add to your own files.
 
-Where it doesn't know a type, it says nothing. So it raises few false alarms but
-doesn't find everything, and it can't tell whether a package builds. The
-reference says [what it checks](docs/reference.md#checking-nix-files).
+Where it doesn't know a type, it says nothing, and where Nix may accept something,
+it only gives a hint. So an error is worth fixing, but rhizo doesn't find
+everything, and it can't tell whether a package builds. The reference says
+[what it checks](docs/reference.md#checking-nix-files).
 
 ## What it can't do yet
 

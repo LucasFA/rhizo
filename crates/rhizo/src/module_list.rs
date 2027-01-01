@@ -54,13 +54,14 @@ impl Nixos {
         Ok((src, parsed))
     }
 
-    /// What `rhizo check` finds in each of these files.
+    /// The errors that `rhizo check` finds in each of these files, without its
+    /// hints.
     fn errors(&self, files: &[usize]) -> Result<Vec<Errors>, String> {
         let new = || Session::new(Prelude::new(Some(&self.names)));
         let found = threads::each(files, new, |session, &i| {
             let (src, _) = self.read(i)?;
             let found = check::find(&src, &self.files[i].0, session, None)?;
-            Ok(found.into_iter().map(|d| (position(&src, d.start), d)).collect())
+            Ok(found.into_iter().filter(|d| !d.hint).map(|d| (position(&src, d.start), d)).collect())
         })?;
         found.into_iter().collect()
     }

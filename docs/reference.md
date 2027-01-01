@@ -83,8 +83,20 @@ tool.nix:11:20: Nixpkgs has no attribute 'helo'; did you mean 'halo'? [type.no-a
 tool.nix:12:3: attribute 'dpes' is not expected; did you mean 'deps'? [type.unexpected]
     dpes = [ pkgs.ripgrep ];
     ^^^^
-1 files, 2 errors
+1 files, 2 errors, 0 hints
 ```
+
+What it finds is an error or a hint:
+
+- An **error** is surely wrong. Nix fails if it gets there, even if it never does
+  with your settings. In a file with types, what these don't allow is an error too.
+- A **hint** may be right. Hints are for names that look misspelt where any name is
+  allowed, for files that aren't there (yet), for arguments of a `package.nix` that
+  its caller may give, and for values that are unusual but work, such as
+  `dontStrip = 1`.
+
+Only errors make the exit code 1. With `--json`, each line has a `severity`, and in
+an editor hints are warnings.
 
 A `#:` comment stands above the binding, argument or expression it describes:
 
@@ -121,13 +133,13 @@ Modules of NixOS are checked against the options of the nixpkgs they are for:
 $ ls
 configuration.nix  hardware-configuration.nix
 $ rhizo check configuration.nix
-configuration.nix:3:3: 'hostNme' looks like a misspelt 'hostName' [type.misspelt]
+configuration.nix:3:3: hint: 'hostNme' looks like a misspelt 'hostName' [type.misspelt]
     networking.hostNme = "nixos";
     ^^^^^^^^^^^^^^^^^^
 configuration.nix:4:43: expected Int, found "80" [type.mismatch]
     networking.firewall.allowedTCPPorts = [ "80" 443 ];
                                             ^^^^
-1 files, 2 errors
+1 files, 1 errors, 1 hints
 ```
 
 This is so for `hardware-configuration.nix`, the `configuration.nix` next to it,
@@ -194,12 +206,12 @@ nixos/modules/services/misc/dysnomia.nix: services.dysnomia (no maintainer)
   used by nixos/modules/services/misc/disnix.nix
   293:15: expected [String], found "final.target" [type.mismatch]
 …
-473 of the 2155 modules in NixOS are listed, and 9 of those have errors
+473 of the 2155 modules in NixOS are listed, and 8 of those have errors
 ```
 
 `disnix` uses `dysnomia`, but nothing uses `disnix`, so both count as unused.
 These are worth a look, no more: people may use a module that nothing in nixpkgs
-does. An error may be a false alarm, and `check` misses others, such as a package
+does. Hints of `check` aren't listed, and it misses some errors, such as a package
 that is gone but is named through `mkPackageOption`. This is a list, not a check,
 so errors don't change the exit code.
 
