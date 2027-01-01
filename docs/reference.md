@@ -193,6 +193,9 @@ them. Filters pick some, and with several a module has to fit all of them:
 | `--unused` | whose options no other module sets or reads, or only modules that fit these filters as well |
 | `--errors` | with errors. This comes last, so it doesn't change what counts as unused |
 
+`--hints` isn't a filter: it also shows the hints of `check`, which may be right.
+Together with `--errors`, it lists the modules that have either.
+
 What uses or tests a module without options can't be told, so `--untested` and
 `--unused` leave those out. All of the first three together give the modules
 that nobody seems to look after:
@@ -211,7 +214,7 @@ nixos/modules/services/misc/dysnomia.nix: services.dysnomia (no maintainer)
 
 `disnix` uses `dysnomia`, but nothing uses `disnix`, so both count as unused.
 These are worth a look, no more: people may use a module that nothing in nixpkgs
-does. Hints of `check` aren't listed, and it misses some errors, such as a package
+does. `check` also misses some errors, such as a package
 that is gone but is named through `mkPackageOption`. This is a list, not a check,
 so errors don't change the exit code.
 

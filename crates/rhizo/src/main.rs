@@ -183,7 +183,8 @@ commands:
                                       the current directory, or else in the one that `check`
                                       would take, or only in the files and directories
                                       given; exit 1 if none has it
-  module list [--json] [--unmaintained] [--untested] [--unused] [--errors] [--nixpkgs=FLAKE]
+  module list [--json] [--unmaintained] [--untested] [--unused] [--errors] [--hints]
+        [--nixpkgs=FLAKE]
                                       list the modules of NixOS: their options, whether they
                                       have a maintainer, what uses and tests them, and the
                                       errors that `check` finds in them. With filters, only
@@ -194,9 +195,10 @@ commands:
                                         fit these filters as well
                                       --errors: `check` finds errors in it. This comes last,
                                         so it doesn't change what counts as unused
-                                      An error may be a false alarm, and `check` misses
-                                      others, such as a package that is gone but is named
-                                      through mkPackageOption. --untested and --unused leave
+                                      --hints isn't a filter: it shows the hints of `check`
+                                      too, and --errors then also means modules with hints.
+                                      `check` misses some errors, such as a package that is
+                                      gone but is named through mkPackageOption. --untested and --unused leave
                                       out modules without options: nobody can tell for those.
                                       This is a list, not a check: errors don't change the
                                       exit code
@@ -411,7 +413,8 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         }
         ["check", rest @ ..] => check::run(&Opts::parse(rest, &["--json", "--fix", "--nixpkgs=", "--as="])?),
         ["module", "list", rest @ ..] => {
-            let options = ["--json", "--unmaintained", "--untested", "--unused", "--errors", "--nixpkgs="];
+            let options =
+                ["--json", "--unmaintained", "--untested", "--unused", "--errors", "--hints", "--nixpkgs="];
             module_list::run(&Opts::parse(rest, &options)?)
         }
         ["module", "rdeps", rest @ ..] => module::rdeps(&Opts::parse(rest, &["--json", "--nixpkgs="])?),

@@ -54,14 +54,14 @@ impl Nixos {
         Ok((src, parsed))
     }
 
-    /// The errors that `rhizo check` finds in each of these files, without its
-    /// hints.
-    fn errors(&self, files: &[usize]) -> Result<Vec<Errors>, String> {
+    /// The errors that `rhizo check` finds in each of these files, and its hints
+    /// if they are wanted.
+    fn errors(&self, files: &[usize], hints: bool) -> Result<Vec<Errors>, String> {
         let new = || Session::new(Prelude::new(Some(&self.names)));
         let found = threads::each(files, new, |session, &i| {
             let (src, _) = self.read(i)?;
             let found = check::find(&src, &self.files[i].0, session, None)?;
-            Ok(found.into_iter().filter(|d| !d.hint).map(|d| (position(&src, d.start), d)).collect())
+            Ok(found.into_iter().filter(|d| hints || !d.hint).map(|d| (position(&src, d.start), d)).collect())
         })?;
         found.into_iter().collect()
     }
@@ -192,7 +192,7 @@ fn modules(nixos: &Nixos) -> Result<Vec<Module>, String> {
 }
 
 /// `rhizo module list [--unmaintained] [--untested] [--unused] [--errors]
-/// [--nixpkgs=FLAKE]`
+/// [--hints] [--nixpkgs=FLAKE]`
 pub fn run(o: &Opts) -> Result<ExitCode, String> {
     let json = o.has("--json");
     if let Some(a) = o.args.first() {
@@ -217,13 +217,16 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
     if o.has("--unused") {
         modules = unused(modules);
     }
-    let errors = nixos.errors(&modules.iter().map(|m| m.file).collect::<Vec<_>>())?;
+    let hints = o.has("--hints");
+    let errors = nixos.errors(&modules.iter().map(|m| m.file).collect::<Vec<_>>(), hints)?;
     let mut lines: Vec<_> = modules.iter().zip(errors).collect();
     if o.has("--errors") {
         lines.retain(|(_, errors)| !errors.is_empty());
     }
 
-    let (listed, wrong) = (lines.len(), lines.iter().filter(|(_, errors)| !errors.is_empty()).count());
+    let with =
+        |hint: bool| lines.iter().filter(|(_, found)| found.iter().any(|(_, d)| d.hint == hint)).count();
+    let (listed, wrong, unsure) = (lines.len(), with(false), with(true));
     for (module, errors) in lines {
         let names = |of: &[usize]| of.iter().map(|&i| nixos.name(i).to_owned()).collect::<Vec<_>>();
         let (file, options) = (nixos.name(module.file), module.names());
@@ -233,14 +236,18 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
                 let message = json_str(&d.message);
                 format!(r#"{{"line":{line},"column":{column},"code":"{}","message":{message}}}"#, d.code)
             };
+            let all = |hint: bool| {
+                errors.iter().filter(|(_, d)| d.hint == hint).map(error).collect::<Vec<_>>().join(",")
+            };
+            let unsure = if hints { format!(r#","hints":[{}]"#, all(true)) } else { String::new() };
             outln!(
-                r#"{{"file":{},"options":{},"maintained":{},"usedBy":{},"testedBy":{},"errors":[{}]}}"#,
+                r#"{{"file":{},"options":{},"maintained":{},"usedBy":{},"testedBy":{},"errors":[{}]{unsure}}}"#,
                 json_str(file),
                 json_list(&options),
                 module.maintained.map_or("null".to_owned(), |m| m.to_string()),
                 json_list(&users),
                 json_list(&tests),
-                errors.iter().map(error).collect::<Vec<_>>().join(",")
+                all(false)
             );
         } else {
             let options =
@@ -257,14 +264,19 @@ pub fn run(o: &Opts) -> Result<ExitCode, String> {
                 }
             }
             for ((line, column), d) in errors {
-                outln!("  {line}:{column}: {} [{}]", d.message, d.code);
+                let hint = if d.hint { "hint: " } else { "" };
+                outln!("  {line}:{column}: {hint}{} [{}]", d.message, d.code);
             }
         }
     }
     if json {
-        outln!(r#"{{"summary":{{"modules":{total},"listed":{listed},"withErrors":{wrong}}}}}"#);
+        let unsure = if hints { format!(r#","withHints":{unsure}"#) } else { String::new() };
+        outln!(r#"{{"summary":{{"modules":{total},"listed":{listed},"withErrors":{wrong}{unsure}}}}}"#);
     } else {
-        outln!("{listed} of the {total} modules in NixOS are listed, and {wrong} of those have errors");
+        let unsure = if hints { format!(", and {unsure} have hints") } else { String::new() };
+        outln!(
+            "{listed} of the {total} modules in NixOS are listed, and {wrong} of those have errors{unsure}"
+        );
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -683,7 +683,19 @@
         "usedBy": {"description": "Other files that set or read its options, tests apart.", "type": "array", "items": {"type": "string"}},
         "testedBy": {"description": "Tests of NixOS that do so.", "type": "array", "items": {"type": "string"}},
         "errors": {
-          "description": "What `check` finds in it. An error may be a false alarm, and `check` misses others.",
+          "description": "The errors that `check` finds in it. It misses some.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "line": {"type": "integer"}, "column": {"type": "integer"},
+              "code": {"type": "string"}, "message": {"type": "string"}
+            },
+            "required": ["line", "column", "code", "message"], "additionalProperties": false
+          }
+        },
+        "hints": {
+          "description": "Only with `--hints`: what `check` finds that may be right.",
           "type": "array",
           "items": {
             "type": "object",
@@ -705,7 +717,8 @@
           "properties": {
             "modules": {"description": "All modules that NixOS has.", "type": "integer"},
             "listed": {"type": "integer"},
-            "withErrors": {"description": "Listed ones that have errors.", "type": "integer"}
+            "withErrors": {"description": "Listed ones that have errors.", "type": "integer"},
+            "withHints": {"description": "Listed ones that have hints, with `--hints`.", "type": "integer"}
           },
           "required": ["modules", "listed", "withErrors"], "additionalProperties": false
         }

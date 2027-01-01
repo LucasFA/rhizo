@@ -283,6 +283,19 @@ fn modules_of_nixos() {
         assert_eq!(lines.iter().collect::<Vec<_>>(), expected, "{filters}");
     }
 
+    // A file that isn't there is only a hint, and `c` has no errors.
+    module("c", "imports = [ ./nowhere.nix ];");
+    let found = c.check("module list", &["--errors", &nixpkgs], 0);
+    assert!(found.iter().all(|l| l.get("hints").is_none() && !l.dump().contains("nixos/modules/c.nix")));
+    let found = c.check("module list", &["--errors", "--hints", &nixpkgs], 0);
+    let hints = |l: &Json| l.get("hints").and_then(Json::as_array).map_or(0, |h| h.len());
+    let with: Vec<_> = found.iter().filter(|l| hints(l) > 0).collect();
+    assert!(with.len() == 1 && text(with[0], "file") == "nixos/modules/c.nix", "{with:?}");
+    assert_eq!(with[0].get("errors").map(Json::dump).as_deref(), Some("[]"));
+    let summary = r#"{"summary":{"listed":7,"modules":9,"withErrors":6,"withHints":1}}"#;
+    assert_eq!(found.last().unwrap().dump(), summary);
+    module("c", "");
+
     let list = |args: &[&str]| {
         let mut list = Command::new(RHIZO);
         list.arg("module").args(args).arg(&nixpkgs).env("XDG_CACHE_HOME", c.dir.join("cache"));
