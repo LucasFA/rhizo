@@ -862,7 +862,11 @@ impl<'a> Checker<'a> {
     /// Checks that `${…}` or `toString` can make a string of it.
     fn coerce(&mut self, e: &'a Expr, env: &Env) {
         let t = self.infer(e, env);
-        let expanded = self.expand(&t);
+        self.coercible(e.span, &t);
+    }
+
+    fn coercible(&mut self, span: Span, t: &Type) {
+        let expanded = self.expand(t);
         let mut bad = None;
         for part in expanded.parts() {
             let ok = match part {
@@ -881,10 +885,10 @@ impl<'a> Checker<'a> {
         if let Some(part) = bad {
             let hint = match part {
                 Type::Int | Type::Float => "; use `toString`",
-                Type::Null if t != Type::Null => "; it may be null",
+                Type::Null if *t != Type::Null => "; it may be null",
                 _ => "",
             };
-            self.error(e.span, "type.not-a-string", format!("{t} can't be put in a string{hint}"));
+            self.error(span, "type.not-a-string", format!("{t} can't be put in a string{hint}"));
         }
     }
 
@@ -1362,18 +1366,24 @@ impl<'a> Checker<'a> {
                     _ => self.infer(a, env),
                 };
                 let tb = self.infer(b, env);
-                let number = |t: &Type| matches!(t, Type::Int | Type::Float);
+                let number = |t: &Type| t.parts().iter().all(|t| matches!(t, Type::Int | Type::Float));
                 match (&ta, &tb) {
                     (Type::Any, _) => Type::Any,
                     (Type::Int, Type::Int) => Type::Int,
-                    (a, b) if number(a) && (number(b) || *b == Type::Any) => Type::Float,
+                    (Type::Float, b) if number(b) => Type::Float,
+                    (a, Type::Float) if number(a) => Type::Float,
+                    (a, b) if number(a) && (number(b) || *b == Type::Any) => {
+                        Type::union([Type::Int, Type::Float])
+                    }
+                    // It may be numbers, or else strings.
+                    (a, b) if !self.typed && [a, b].iter().all(|t| t.parts().iter().any(number)) => Type::Any,
                     (Type::Path, _) => {
-                        self.coerce(b, env);
+                        self.coercible(b.span, &tb);
                         Type::Path
                     }
                     _ => {
-                        self.coerce(a, env);
-                        self.coerce(b, env);
+                        self.coercible(a.span, &ta);
+                        self.coercible(b.span, &tb);
                         Type::Str
                     }
                 }
@@ -1830,7 +1840,8 @@ impl<'a> Checker<'a> {
             } else if matches!(arg.kind, Kind::Lambda(_)) {
                 waiting.push((arg, param.clone()));
             } else {
-                let t = self.infer(arg, &env);
+                // Another generic function has type variables of its own.
+                let t = self.infer(arg, &env).replace(&|_| Type::Any);
                 self.bind(param, &t, &mut found, 0);
                 let param = param.replace(&|v| found.get(v).cloned().unwrap_or(Type::Any));
                 if passes {

@@ -102,6 +102,15 @@ fn errors_and_hints() {
     one("{ runCommand }: runCommand 1 { } \"a\"", Some("Package"), &["type.mismatch: 1:"]);
 }
 
+#[test]
+fn sums() {
+    good("x: builtins.genList (i: i) (1 + x)");
+    good("builtins.head [ 1 \"a\" ] + 1");
+    bad("builtins.head [ 1 \"a\" ] + null", &["type.not-a-string"]);
+    // This took twice as long with each part.
+    good(&format!("x: \"a\"{}", " + \"${x}\"".repeat(200)));
+}
+
 /// The package that `mkPackageOption` names.
 #[test]
 fn package_options() {
