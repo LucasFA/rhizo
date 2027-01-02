@@ -201,6 +201,7 @@ candidate and planting mistakes in code that never runs.
 
 Prior art: tix, TypeNix (Nix on the TypeScript checker, types in comments) and
 tynix (a Haskell compiler from typed Nix to Nix). See §10.
+How others write types in comments: [type notation](docs/type-notation.md).
 
 ### D3 Evaluating nixpkgs
 

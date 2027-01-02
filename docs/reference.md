@@ -116,6 +116,9 @@ A `#:` comment stands above the binding, argument or expression it describes:
 `#: import System from ./types.nix` takes it from another file. Values that are
 imported with `import` or `callPackage` keep their types.
 
+The comments in nixpkgs use a similar notation, which has no official definition:
+see [type notation](type-notation.md).
+
 Files without types are checked too, for names and for what is wrong whatever
 the values are. A `package.nix` is checked as `callPackage` would call it, and a
 `flake.nix` as a flake; `--as=Package` does so for other files. Files for the
