@@ -508,7 +508,7 @@ Open:
     they have a maintainer, what uses and tests them, and the errors that
     `check` finds in them. Filters combine: of 2,155 modules, 1,186 have no
     maintainer (`--unmaintained`), no test uses 952 (`--untested`), no
-    module uses 1,763, or only others of those (`--unused`), and 37 have errors
+    module uses 1,763, or only others of those (`--unused`), and 38 have errors
     (`--errors`). The first three together give 473, eleven with errors; none of
     these has a maintainer according to the module system. All modules take
     2.4 seconds. 46 have no options that can be seen, so what uses them isn't
@@ -533,6 +533,12 @@ Open:
       that is checked against, evaluated once. That goes for sets such as
       `python3Packages` too (260,000 names), also as the argument of
       `python3.withPackages`. What the packages in them have is not known.
+    - **Types of `lib`** come from its documentation, where 383 comments have a
+      `# Type`. Of the 188 for functions in `lib` itself that could be read, 149
+      are in `nixpkgs.types`, next to 59 written by hand. They were tried in Nix
+      first: 39 were left out, since they don't hold or couldn't be tried, and for
+      about a third of the rest Nix takes more than they say. They aren't read from the nixpkgs that is checked against,
+      since nobody would have tried those.
     - `import ./x.nix` and `callPackage ./x.nix { … }` have the type that the
       file declares, or else the one that the checker finds, and paths that lead
       nowhere give hints. Named types belong to their file, and others take them
@@ -543,13 +549,13 @@ Open:
     - `A & B` extends a set type, which is how the builders' arguments
       (`buildGoModule`, `buildRustPackage`, …) are described.
     - **Errors and hints** (D2) in a nixpkgs of 2026-12: the 22,973 `by-name`
-      packages have 20 errors, in branches that nobody takes, and 31 hints:
+      packages have 22 errors, in branches that nobody takes, and 31 hints:
       typos that Nix ignores (`cmakeFlag`, `subPackage`, `executable`,
       `postFixUp`, and `ldFlags` for `ldflags` in five packages), and values
       that work but have another type than the rest of nixpkgs uses.
-      - To see that errors are right, the functions of `lib` and `builtins`
-        that have a type were given arguments of other types, 1,405 calls in
-        all. Nix accepts some in five functions, for which they are hints now,
+      - To see that errors are right, a test gives the functions of `lib` and
+        `builtins` that have a type arguments of other types, over 2,000 calls.
+        Nix accepts some in five functions, for which they are hints,
         as they are for `writeText` and `runCommand`. The other functions of
         `pkgs` take sets. Of those, arguments that end up as variables of a
         build only give hints, except for lists of inputs, which `stdenv`
@@ -605,7 +611,7 @@ Open:
       `module-list.nix` may only use options that exist; elsewhere, unknown ones
       are allowed unless they look misspelt. NixOS tests and the modules in a
       `nixosSystem` are checked too. All 2,155 modules take 2.5 seconds and
-      have 45 errors and 5 hints, and 1,687 files of tests have 4 and 8. Of 1,879 typos planted in names that modules set,
+      have 46 errors and 5 hints, and 1,687 files of tests have 4 and 8. Of 1,879 typos planted in names that modules set,
       1,345 are noticed; most others are in names that the module chooses
       itself, such as that of a service. Of 1,423 lists that were replaced by
       their only element, 1,338 are.

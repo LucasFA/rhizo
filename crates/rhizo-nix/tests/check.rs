@@ -41,6 +41,13 @@ fn names() -> Names {
         "mkDefault",
         "mkEnableOption",
         "mkPackageOption",
+        "max",
+        "const",
+        "genList",
+        "concatStrings",
+        "foldl'",
+        "foldr",
+        "converge",
     ]
     .map(|n| (n, "lambda")))
     {
@@ -102,11 +109,28 @@ fn errors_and_hints() {
     one("{ runCommand }: runCommand 1 { } \"a\"", Some("Package"), &["type.mismatch: 1:"]);
 }
 
+/// What a fold makes may look different after each step.
+#[test]
+fn folds() {
+    for right in [
+        "(lib.foldl' (acc: x: { v = acc; }) { } [ 1 2 ]).v.v",
+        "(lib.foldr (x: acc: [ acc ]) 1 [ 1 ]) ++ [ 2 ]",
+        "(lib.converge (x: if x ? a then x else { a = 1; }) { }).a",
+    ] {
+        let found = errors(&format!("{{ lib }}: {right}"), Some("Package"));
+        assert_eq!(found, [""; 0], "{right}");
+    }
+    one("{ lib }: lib.foldl' (acc: x: acc) 1 2", Some("Package"), &["expected [", "found Int"]);
+}
+
 #[test]
 fn sums() {
+    let line = "{ lib }: lib.concatStrings (lib.genList (lib.const \"=\") (lib.max 1 2 + 5))";
+    assert_eq!(errors(line, Some("Package")), [""; 0]);
     good("x: builtins.genList (i: i) (1 + x)");
     good("builtins.head [ 1 \"a\" ] + 1");
     bad("builtins.head [ 1 \"a\" ] + null", &["type.not-a-string"]);
+    one("{ lib }: \"a\" + lib.max 1 2", Some("Package"), &["type.not-a-string", "Int | Float"]);
     // This took twice as long with each part.
     good(&format!("x: \"a\"{}", " + \"${x}\"".repeat(200)));
 }

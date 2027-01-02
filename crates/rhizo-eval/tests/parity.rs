@@ -6,6 +6,8 @@
 //! top-level package.
 
 use rhizo_eval::{Options, run};
+use rhizo_nix::Span;
+use rhizo_nix::types::{Type, parse_comment};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
@@ -142,4 +144,126 @@ fn all_of_nixpkgs_as_in_nix() {
         )
     };
     compare(&nixpkgs(), &(0..60).map(part).collect::<Vec<_>>(), 2);
+}
+
+/// A value of each kind, where `LIB` is a directory.
+const VALUES: [(&str, &str); 10] = [
+    ("Int", "1"),
+    ("Float", "1.5"),
+    ("Bool", "true"),
+    ("Null", "null"),
+    ("String", "\"a\""),
+    ("Path", "LIB/default.nix"),
+    ("Drv", r#"{ type = "derivation"; name = "n"; outPath = "/x"; drvPath = "/d"; meta = { }; }"#),
+    ("List", "[ \"a\" ]"),
+    ("Set", "{ k = \"a\"; }"),
+    ("Fun", "(x: x)"),
+];
+
+fn takes(t: &Type, kind: &str) -> bool {
+    match t {
+        Type::Union(parts) => parts.iter().any(|t| takes(t, kind)),
+        Type::Null | Type::Bool | Type::Int | Type::Path | Type::List(_) | Type::Fun(_) => {
+            kind == value_of(t).0
+        }
+        Type::Float => ["Int", "Float"].contains(&kind),
+        Type::Str | Type::Text(_) => kind == "String",
+        Type::Record(_) => ["Set", "Drv"].contains(&kind),
+        Type::Named(n) if &**n == "Drv" => kind == "Drv",
+        _ => true,
+    }
+}
+
+/// The name of a type's kind, and a value of that type.
+fn value_of(t: &Type) -> (&'static str, String) {
+    let kind = match t {
+        Type::Union(parts) => return value_of(&parts[0]),
+        Type::List(t) => return ("List", format!("[ {} ]", value_of(t).1)),
+        Type::Fun(f) => return ("Fun", format!("(x: builtins.deepSeq x {})", value_of(&f.1).1)),
+        Type::Record(r) => {
+            let fields = r.fields.iter().filter(|(_, f)| !f.optional);
+            let fields = fields.map(|(n, f)| format!("{n} = {}; ", value_of(&f.ty).1)).collect::<String>();
+            let rest = r.rest.as_ref().map(|t| format!("k = {}; ", value_of(t).1)).unwrap_or_default();
+            return ("Set", format!("{{ {fields}{rest}}}"));
+        }
+        Type::Null => "Null",
+        Type::Bool => "Bool",
+        Type::Int => "Int",
+        Type::Float => "Float",
+        Type::Path => "Path",
+        Type::Named(n) if &**n == "Drv" => "Drv",
+        _ => "String",
+    };
+    (kind, VALUES.iter().find(|(k, _)| *k == kind).unwrap().1.to_owned())
+}
+
+/// What `rhizo check` calls an error has to be one. So the functions of `lib`
+/// and the builtins are given arguments that their types don't allow.
+#[test]
+fn functions_refuse_what_their_types_do() {
+    if !have_nix() {
+        return;
+    }
+    if std::env::var("RHIZO_PARITY_NIXPKGS").as_deref() == Ok("0") {
+        return eprintln!("skipping: RHIZO_PARITY_NIXPKGS=0");
+    }
+    let lib = nixpkgs() + "/lib";
+
+    let mut calls: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for line in include_str!("../../rhizo-nix/src/nixpkgs.types").lines() {
+        let Some((name, ty)) = line.split_once(" : ") else { continue };
+        if !(name.starts_with("lib.") || name.starts_with("builtins.")) || ty.ends_with(',') {
+            continue;
+        }
+        let comment = parse_comment(ty, Span::new(0, ty.len())).unwrap();
+        let mut ty = comment.ty.expect("it has a type");
+        let mut params = Vec::new();
+        while let Type::Fun(f) = &ty {
+            params.push(f.0.clone());
+            ty = f.1.clone();
+        }
+        let good: Vec<_> = params.iter().map(|p| value_of(p).1).collect();
+        let call = |args: &[String]| format!("{name} {}", args.join(" ")).replace("LIB", &lib);
+        let mut wrong = Vec::new();
+        for (i, param) in params.iter().enumerate() {
+            let mut with = |kind: String, value: String| {
+                let mut args = good.clone();
+                args[i] = value;
+                wrong.push((format!("{name}, argument {}: {kind}", i + 1), call(&args)));
+            };
+            for (kind, value) in VALUES {
+                if !takes(param, kind) {
+                    with(kind.to_owned(), value.to_owned());
+                }
+                if let Type::List(t) = param
+                    && !takes(t, kind)
+                {
+                    with(format!("[{kind}]"), format!("[ {value} ]"));
+                }
+            }
+        }
+        calls.push((call(&good), wrong));
+    }
+
+    let (tried, accepted) = run(Options::default(), |eval| {
+        let works = |call: &str| {
+            let v = eval.eval_str(&format!("let lib = import {lib}; in {call}"), "/");
+            v.and_then(|v| eval.force_deep(&v)).is_ok()
+        };
+        // If a call fails anyway, it says nothing.
+        let wrong: Vec<_> = calls.iter().filter(|(good, _)| works(good)).flat_map(|(_, w)| w).collect();
+        let accepted = wrong.iter().filter(|(_, call)| works(call)).map(|(what, _)| what.clone());
+        (wrong.len(), accepted.collect::<Vec<_>>())
+    });
+    // For these, `check` only gives hints (`passes` in check.rs).
+    let hints = [
+        "lib.optionals, argument 2",
+        "lib.optionalString, argument 2",
+        "lib.splitString, argument 1",
+        "lib.nameValuePair, argument 1",
+        "builtins.addErrorContext, argument 1",
+    ];
+    let wrong: Vec<_> = accepted.iter().filter(|what| !hints.iter().any(|h| what.starts_with(h))).collect();
+    assert!(wrong.is_empty(), "these work: {wrong:#?}");
+    assert!(tried > 2000, "only {tried} were tried");
 }

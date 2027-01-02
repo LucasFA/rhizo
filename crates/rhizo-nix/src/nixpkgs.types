@@ -330,7 +330,7 @@ builtins.fetchTarball : (String | { ... }) -> String
 builtins.fetchTree : (String | { ... }) -> { ... }
 builtins.fetchurl : (String | { ... }) -> String
 builtins.filter : (a -> Bool) -> [a] -> [a]
-builtins.filterSource : (Path -> String -> Bool) -> (Path | String | Drv) -> String
+builtins.filterSource : (Path -> String -> Bool) -> (String | Path | Drv) -> String
 builtins.findFile : [{ ... }] -> String -> Path
 builtins.flakeRefToString : { ... } -> String
 builtins.floor : Float -> Int
@@ -378,11 +378,11 @@ builtins.parseDrvName : String -> { name : String, version : String }
 builtins.parseFlakeRef : String -> { ... }
 builtins.partition : (a -> Bool) -> [a] -> { right : [a], wrong : [a] }
 builtins.path : { path : Path | String, ... } -> String
-builtins.pathExists : (Path | String | Drv) -> Bool
+builtins.pathExists : (String | Path | Drv) -> Bool
 builtins.placeholder : String -> String
-builtins.readDir : (Path | String | Drv) -> { ... : String }
-builtins.readFile : (Path | String | Drv) -> String
-builtins.readFileType : (Path | String | Drv) -> String
+builtins.readDir : (String | Path | Drv) -> { ... : String }
+builtins.readFile : (String | Path | Drv) -> String
+builtins.readFileType : (String | Path | Drv) -> String
 builtins.removeAttrs : { ... : a } -> [String] -> { ... : a }
 builtins.replaceStrings : [String | Path | Drv] -> [String | Path | Drv] -> (String | Path | Drv) -> String
 builtins.scopedImport : Any -> Any -> Any
@@ -407,7 +407,7 @@ builtins.traceVerbose : Any -> a -> a
 builtins.true : Bool
 builtins.tryEval : a -> { success : Bool, value : Any }
 builtins.typeOf : Any -> String
-builtins.unsafeDiscardOutputDependency : String -> String
+builtins.unsafeDiscardOutputDependency : (String | Path | Drv) -> String
 builtins.unsafeDiscardStringContext : (String | Path | Drv) -> String
 builtins.unsafeGetAttrPos : String -> { ... } -> { ... } | Null
 builtins.warn : String -> a -> a
@@ -449,12 +449,12 @@ lib.versions.major : String -> String
 lib.versions.minor : String -> String
 lib.versions.patch : String -> String
 lib.versions.majorMinor : String -> String
-lib.versions.pad : Int -> String -> String
-lib.hasPrefix : (String | Path) -> (String | Path | Drv) -> Bool
-lib.hasSuffix : (String | Path) -> (String | Path | Drv) -> Bool
+lib.versions.pad : Int -> (String | Path | Drv) -> String
+lib.hasPrefix : (String | Path | Drv) -> (String | Path | Drv) -> Bool
+lib.hasSuffix : (String | Path | Drv) -> (String | Path | Drv) -> Bool
 lib.hasInfix : (String | Path) -> (String | Path | Drv) -> Bool
-lib.removePrefix : (String | Path) -> (String | Path | Drv) -> String
-lib.removeSuffix : (String | Path) -> (String | Path | Drv) -> String
+lib.removePrefix : (String | Path | Drv) -> (String | Path | Drv) -> String
+lib.removeSuffix : (String | Path | Drv) -> (String | Path | Drv) -> String
 lib.splitString : String -> (String | Path | Drv) -> [String]
 lib.toUpper : String -> String
 lib.toLower : String -> String
@@ -478,7 +478,162 @@ lib.mesonEnable : String -> Bool -> String
 lib.mesonOption : String -> String -> String
 lib.makeBinPath : [Any] -> String
 lib.makeLibraryPath : [Any] -> String
-lib.makeSearchPath : String -> [Any] -> String
+lib.makeSearchPath : (String | Path | Drv) -> [Any] -> String
+
+# From the documentation of lib (the `# Type` in its comments), with what Nix
+# takes besides that. A test in rhizo-eval gives all functions of lib arguments
+# of other types, which have to fail. What a fold makes can have another type in
+# each step, so that is `Any`.
+
+lib.addContextFrom : (String | Path | Drv) -> (String | Path | Drv) -> String
+lib.addMetaAttrs : { ... } -> Any -> Any
+lib.allUnique : [a] -> Bool
+lib.appendToName : (String | Path | Drv) -> Drv -> Any
+lib.attrByPath : [String] -> Any -> Any -> Any
+lib.attrsToList : { ... : a } -> [{ name : String, value : a }]
+lib.bitNot : (Int | Float) -> (Int | Float)
+lib.boolToYesNo : Bool -> String
+lib.cartesianProduct : { ... } -> [{ ... : a }]
+lib.catAttrs : String -> [{ ... : a }] -> [a]
+lib.checkListOfEnum : Any -> [a] -> [a] -> ((b -> b) | Any)
+lib.chooseDevOutputs : [Any] -> [Drv]
+lib.compare : a -> a -> Int
+lib.compareLists : (a -> a -> Any) -> [a] -> [a] -> Int
+lib.concat : [a] -> [a] -> [a]
+lib.concatAttrValues : { ... } -> [a]
+lib.concatImapStrings : (Int -> a -> (String | Path | Drv)) -> [a] -> String
+lib.concatMapAttrs : (String -> Any -> { ... }) -> { ... } -> { ... }
+lib.concatMapAttrsStringSep : String -> (String -> a -> (String | Path | Drv)) -> { ... : a } -> String
+lib.const : a -> b -> a
+lib.converge : (Any -> Any) -> Any -> Any
+lib.count : (a -> Bool) -> [a] -> Int
+lib.defaultTo : a -> (b | Null) -> (b | a)
+lib.dontDistribute : Any -> Any
+lib.dontRecurseIntoAttrs : { ... } -> { ... }
+lib.drop : (Int | Float) -> [a] -> [a]
+lib.dropEnd : (Int | Float) -> [a] -> [a]
+lib.escape : [String] -> String -> String
+lib.escapeRegex : String -> String
+lib.escapeURL : String -> String
+lib.escapeXML : String -> String
+lib.fileContents : (String | Path | Drv) -> String
+lib.filterAttrsRecursive : (String -> Any -> Bool) -> { ... } -> { ... }
+lib.findFirst : (a -> Bool) -> a -> [a] -> a
+lib.findSingle : (a -> Bool) -> a -> a -> [a] -> a
+lib.fixedWidthNumber : Int -> Any -> String
+lib.fixedWidthString : Int -> Any -> String -> String
+lib.flip : (a -> b -> c) -> b -> a -> c
+lib.foldAttrs : (a -> Any -> Any) -> Any -> [{ ... : a }] -> { ... }
+lib.foldl : (Any -> a -> Any) -> Any -> [a] -> Any
+lib.foldl' : (Any -> a -> Any) -> Any -> [a] -> Any
+lib.foldlAttrs : (Any -> String -> a -> Any) -> Any -> { ... : a } -> Any
+lib.foldr : (a -> Any -> Any) -> Any -> [a] -> Any
+lib.forEach : [a] -> (a -> b) -> [b]
+lib.fromHexString : String -> Int
+lib.genAttrs' : [a] -> (a -> { value : b, ... }) -> { ... : b }
+lib.getFiles : [{ file : a, ... }] -> [a]
+lib.getFirstOutput : [String] -> Any -> Any
+lib.getInclude : Any -> Any
+lib.getLicenseFromSpdxIdOr : String -> a -> ({ deprecated : Bool, free : Bool, fullName : String, redistributable : Bool, shortName : String, spdxId : String, url : String } | a)
+lib.getMan : Any -> Any
+lib.getName : (String | Drv) -> String
+lib.getStatic : Any -> Any
+lib.getValues : [{ value : a, ... }] -> [a]
+lib.getVersion : (String | Drv) -> String
+lib.groupBy' : (Any -> a -> Any) -> Any -> (a -> String) -> [a] -> { ... }
+lib.hasAttrByPath : [String] -> Any -> Bool
+lib.hiPrio : Any -> Any
+lib.hiPrioSet : { ... } -> { ... : Drv }
+lib.id : a -> a
+lib.ifilter0 : (Int -> a -> Bool) -> [a] -> [a]
+lib.imap0 : (Int -> a -> b) -> [a] -> [b]
+lib.imap1 : (Int -> a -> b) -> [a] -> [b]
+lib.init : [a] -> [a]
+lib.intersectLists : [a] -> [a] -> [a]
+lib.intersperse : a -> [a] -> [a]
+lib.isDerivation : Any -> Bool
+lib.isFunction : Any -> Bool
+lib.isOption : Any -> Bool
+lib.isStorePath : Any -> Bool
+lib.isStringLike : Any -> Bool
+lib.isValidPosixName : String -> Bool
+lib.join : String -> [String | Path | Drv] -> String
+lib.listDfs : Bool -> Any -> [a] -> ({ minimal : a, visited : [a], rest : [a] } | { cycle : a, loops : [a], visited : [a], rest : [a] })
+lib.lowPrio : Any -> Any
+lib.lowPrioSet : { ... } -> { ... : Drv }
+lib.makeIncludePath : [Drv | Null | String] -> String
+lib.makeSearchPathOutput : String -> (String | Path | Drv) -> [Drv | Null | String] -> String
+lib.mapDerivationAttrset : Any -> { ... } -> { ... }
+lib.mapNullable : (a -> b) -> (a | Null) -> (b | Null)
+lib.matchAttrs : { ... } -> Any -> Bool
+lib.max : (Int | Float) -> (Int | Float) -> (Int | Float)
+lib.mergeAttrs : { ... } -> { ... } -> { ... }
+lib.mergeAttrsList : [Any] -> { ... }
+lib.min : (Int | Float) -> (Int | Float) -> (Int | Float)
+lib.mod : (Int | Float) -> (Int | Float) -> Int
+lib.mutuallyExclusive : [a] -> [a] -> Bool
+lib.naturalSort : [Any] -> [String]
+lib.optionalDrvAttr : Bool -> a -> (a | Null)
+lib.or : Bool -> Any -> Bool
+lib.overrideExisting : { ... } -> { ... } -> { ... }
+lib.partition : (a -> Bool) -> [a] -> { right : [a], wrong : [a] }
+lib.pathIsDirectory : (String | Path | Drv) -> Bool
+lib.pathIsRegularFile : (String | Path | Drv) -> Bool
+lib.pathType : (String | Path | Drv) -> String
+lib.range : (Int | Float) -> Int -> [Int]
+lib.recurseIntoAttrs : { ... } -> { ... }
+lib.recursiveUpdate : { ... } -> { ... } -> { ... }
+lib.remove : a -> [a] -> [a]
+lib.replaceString : String -> String -> String -> String
+lib.reverseList : [a] -> [a]
+lib.setAttrByPath : [String | Null] -> Any -> { ... }
+lib.setName : Any -> Any -> Any
+lib.setPrio : Any -> Any -> Any
+lib.showAttrPath : [String] -> String
+lib.showOptionWithDefLocs : { ... } -> String
+lib.singleton : a -> [a]
+lib.sort : (a -> a -> Any) -> [a] -> [a]
+lib.splitByAndCompare : (a -> Bool) -> Any -> Any -> a -> a -> Int
+lib.splitStringBy : (String -> String -> Bool) -> Any -> (String | Path | Drv) -> [String]
+lib.splitVersion : String -> [String]
+lib.stringAsChars : (String -> (String | Path | Drv)) -> (String | Path | Drv) -> String
+lib.stringToCharacters : (String | Path | Drv) -> [String]
+lib.sublist : (Int | Float) -> Any -> [a] -> [a]
+lib.subtractLists : [a] -> [a] -> [a]
+lib.take : (Int | Float) -> [a] -> [a]
+lib.takeEnd : (Int | Float) -> [a] -> [a]
+lib.toCamelCase : String -> String
+lib.toDerivation : (String | Path | Drv) -> Any
+lib.toHexString : Int -> String
+lib.toList : (a | [a]) -> [a]
+lib.toSentenceCase : String -> String
+lib.toShellVar : String -> Any -> String
+lib.toShellVars : { ... } -> String
+lib.toposort : Any -> [a] -> ({ result : [a] } | { cycle : [a], loops : [a] })
+lib.traceFnSeqN : (Int | Float) -> Any -> (a -> b) -> a -> b
+lib.traceIf : Bool -> Any -> a -> a
+lib.traceSeq : a -> b -> b
+lib.traceSeqN : Any -> a -> b -> b
+lib.traceVal : a -> a
+lib.traceValFn : (a -> b) -> a -> a
+lib.traceValSeq : a -> a
+lib.traceValSeqFn : (a -> b) -> a -> a
+lib.traceValSeqN : Any -> a -> a
+lib.traceValSeqNFn : (a -> b) -> Any -> a -> a
+lib.trim : String -> String
+lib.trimWith : { ... } -> String -> String
+lib.uniqueStrings : [String] -> [String]
+lib.updateManyAttrsByPath : [{ ... }] -> { ... } -> { ... }
+lib.updateName : (String -> Any) -> { ... } -> Any
+lib.warn : String -> a -> a
+lib.warnIf : Bool -> Any -> a -> a
+lib.warnIfNot : Bool -> Any -> a -> a
+lib.warnOnInstantiate : String -> Any -> Any
+lib.zipAttrs : [{ ... : a }] -> { ... : [a] }
+lib.zipAttrsWith : (String -> [a] -> b) -> [{ ... : a }] -> { ... : b }
+lib.zipAttrsWithNames : [String] -> (String -> [a] -> b) -> [{ ... : a }] -> { ... : b }
+lib.zipLists : [a] -> [b] -> [{ fst : a, snd : b }]
+lib.zipListsWith : (a -> b -> c) -> [a] -> [b] -> [c]
 
 # stdenv and other parts of nixpkgs
 
