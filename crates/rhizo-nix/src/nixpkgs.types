@@ -496,9 +496,9 @@ lib.boolToYesNo : Bool -> String
 lib.cartesianProduct : { ... } -> [{ ... : a }]
 lib.catAttrs : String -> [{ ... : a }] -> [a]
 lib.checkListOfEnum : Any -> [a] -> [a] -> ((b -> b) | Any)
-lib.chooseDevOutputs : [Any] -> [Drv]
+lib.chooseDevOutputs : [Any] -> [Any]
 lib.compare : a -> a -> Int
-lib.compareLists : (a -> a -> Any) -> [a] -> [a] -> Int
+lib.compareLists : (a -> a -> b) -> [a] -> [a] -> (b | Int)
 lib.concat : [a] -> [a] -> [a]
 lib.concatAttrValues : { ... } -> [a]
 lib.concatImapStrings : (Int -> a -> (String | Path | Drv)) -> [a] -> String
@@ -543,7 +543,7 @@ lib.getVersion : (String | Drv) -> String
 lib.groupBy' : (Any -> a -> Any) -> Any -> (a -> String) -> [a] -> { ... }
 lib.hasAttrByPath : [String] -> Any -> Bool
 lib.hiPrio : Any -> Any
-lib.hiPrioSet : { ... } -> { ... : Drv }
+lib.hiPrioSet : { ... } -> { ... }
 lib.id : a -> a
 lib.ifilter0 : (Int -> a -> Bool) -> [a] -> [a]
 lib.imap0 : (Int -> a -> b) -> [a] -> [b]
@@ -560,7 +560,7 @@ lib.isValidPosixName : String -> Bool
 lib.join : String -> [String | Path | Drv] -> String
 lib.listDfs : Bool -> Any -> [a] -> ({ minimal : a, visited : [a], rest : [a] } | { cycle : a, loops : [a], visited : [a], rest : [a] })
 lib.lowPrio : Any -> Any
-lib.lowPrioSet : { ... } -> { ... : Drv }
+lib.lowPrioSet : { ... } -> { ... }
 lib.makeIncludePath : [Drv | Null | String] -> String
 lib.makeSearchPathOutput : String -> (String | Path | Drv) -> [Drv | Null | String] -> String
 lib.mapDerivationAttrset : Any -> { ... } -> { ... }
@@ -570,7 +570,7 @@ lib.max : (Int | Float) -> (Int | Float) -> (Int | Float)
 lib.mergeAttrs : { ... } -> { ... } -> { ... }
 lib.mergeAttrsList : [Any] -> { ... }
 lib.min : (Int | Float) -> (Int | Float) -> (Int | Float)
-lib.mod : (Int | Float) -> (Int | Float) -> Int
+lib.mod : (Int | Float) -> (Int | Float) -> Any
 lib.mutuallyExclusive : [a] -> [a] -> Bool
 lib.naturalSort : [Any] -> [String]
 lib.optionalDrvAttr : Bool -> a -> (a | Null)

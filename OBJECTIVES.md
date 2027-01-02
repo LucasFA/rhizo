@@ -539,6 +539,13 @@ Open:
       first: 39 were left out, since they don't hold or couldn't be tried, and for
       about a third of the rest Nix takes more than they say. They aren't read from the nixpkgs that is checked against,
       since nobody would have tried those.
+    - **Types are checked** by three tests: Nix has to refuse the arguments that
+      they don't allow (see below), what functions give has to be of the type that
+      they name (2,000 calls of `lib` and `builtins`), and the 204 types of `lib`
+      that are also documented have to agree with that. Calls found five results
+      that were wrong, such as that of `lib.mod`, which is a float for floats;
+      the documentation has the same mistake. Not tried: ten builtins that fetch
+      or make derivations, and functions that aren't in `lib` or `builtins`.
     - `import ./x.nix` and `callPackage ./x.nix { … }` have the type that the
       file declares, or else the one that the checker finds, and paths that lead
       nowhere give hints. Named types belong to their file, and others take them
